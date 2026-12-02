@@ -1,0 +1,19 @@
+# CI only (tests/compose/compose-smoke.sh): the commented-out PostgreSQL
+# service of deploy/docker/docker-compose.yml, switched on.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: mahiru
+      POSTGRES_PASSWORD: ci-only
+      POSTGRES_DB: mahiru
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "mahiru"]
+      interval: 2s
+      retries: 30
+  panel:
+    environment:
+      MAHIRU_PUBLIC_URL: "http://127.0.0.1:1206"
+    depends_on:
+      db:
+        condition: service_healthy

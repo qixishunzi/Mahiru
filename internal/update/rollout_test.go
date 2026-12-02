@@ -1,0 +1,94 @@
+package update
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"mahiru/internal/model"
+)
+
+// The other servers start only after the first one is back with the new
+// binary, Xray running, for the settle time; a failed first upgrade stops it.
+func TestRolloutSteps(t *testing.T) {
+	a := newTestApp(t)
+	m := &module{d: a.d}
+	db := a.d.DB
+	ctx := context.Background()
+	first := model.Server{Name: "hk", Arch: "amd64", Status: model.ServerOnline, AgentSHA256: "old"}
+	other := model.Server{Name: "us", Arch: "amd64"}
+	db.Create(&first)
+	db.Create(&other)
+	task := model.AgentTask{ServerID: first.ID, Kind: agentUpgradeKind, Status: model.TaskRunning}
+	db.Create(&task)
+	now := time.Now().UTC()
+	r := &Rollout{ID: "rol_1", First: first.ID, FirstName: "hk", FirstTask: task.ID, Rest: []string{other.ID}, State: RolloutFirst,
+		Sums: map[string]string{"amd64": "new"}, Started: now, By: "adm_root",
+		Params: map[string]map[string]any{other.ID: {"url": "https://p/x", "sha256": "new", "version": "v1"}}}
+	m.saveRollout(r)
+	step := func(at time.Time) *Rollout {
+		t.Helper()
+		m.step(ctx, m.loadRollout(), at)
+		return m.loadRollout()
+	}
+	if got := step(now); got.State != RolloutFirst {
+		t.Fatalf("still upgrading: %s", got.State)
+	}
+	fin := now.Add(time.Second)
+	db.Model(&task).Updates(map[string]any{"status": model.TaskSucceeded, "finished_at": fin})
+	if got := step(now.Add(2 * time.Second)); got.State != RolloutVerifying {
+		t.Fatalf("verifying: %s", got.State)
+	}
+	// the agent reported success before restarting: still the old binary
+	if got := step(now.Add(10 * time.Second)); got.Healthy != nil {
+		t.Fatal("old binary is not healthy")
+	}
+	hb := fin.Add(5 * time.Second)
+	db.Model(&first).Updates(map[string]any{"agent_sha256": "new", "last_heartbeat_at": hb,
+		"last_metrics": model.J(map[string]any{"cores": []any{map[string]any{"running": true}}})})
+	if got := step(now.Add(20 * time.Second)); got.Healthy == nil || got.State != RolloutVerifying {
+		t.Fatalf("healthy, settling: %+v", got)
+	}
+	var n int64
+	db.Model(&model.AgentTask{}).Where("server_id = ?", other.ID).Count(&n)
+	if n != 0 {
+		t.Fatal("the others wait for the settle time")
+	}
+	got := step(now.Add(20*time.Second + rolloutSettle))
+	db.Model(&model.AgentTask{}).Where("server_id = ?", other.ID).Count(&n)
+	if got.State != RolloutRest || n != 1 || len(got.RestTasks) != 1 {
+		t.Fatalf("the others start: %+v (%d tasks)", got, n)
+	}
+	db.Model(&model.AgentTask{}).Where("id = ?", got.RestTasks[0]).Update("status", model.TaskFailed)
+	if got := step(now.Add(time.Minute)); got.State != RolloutDone || got.Failed != 1 {
+		t.Fatalf("done with one failure: %+v", got)
+	}
+
+	// a failed first upgrade: the others never start
+	task2 := model.AgentTask{ServerID: first.ID, Kind: agentUpgradeKind, Status: model.TaskFailed, Error: "checksum mismatch"}
+	db.Create(&task2)
+	r2 := *r
+	r2.ID, r2.FirstTask, r2.State, r2.RestTasks, r2.Healthy, r2.VerifyFrom = "rol_2", task2.ID, RolloutFirst, nil, nil, nil
+	m.saveRollout(&r2)
+	before := n
+	if got := step(now.Add(2 * time.Minute)); got.State != RolloutFailed || got.Error == "" {
+		t.Fatalf("failed: %+v", got)
+	}
+	db.Model(&model.AgentTask{}).Where("server_id = ?", other.ID).Count(&n)
+	if n != before {
+		t.Fatal("no task for the others after a failure")
+	}
+
+	// back on time or not at all
+	task3 := model.AgentTask{ServerID: first.ID, Kind: agentUpgradeKind, Status: model.TaskSucceeded}
+	db.Create(&task3)
+	db.Model(&first).Update("status", "offline")
+	r3 := r2
+	r3.ID, r3.FirstTask, r3.State = "rol_3", task3.ID, RolloutVerifying
+	v := now
+	r3.VerifyFrom = &v
+	m.saveRollout(&r3)
+	if got := step(now.Add(rolloutVerifyTimeout + time.Second)); got.State != RolloutFailed {
+		t.Fatalf("timed out: %+v", got)
+	}
+}

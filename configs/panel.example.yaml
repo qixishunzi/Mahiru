@@ -1,0 +1,38 @@
+# Mahiru panel configuration. Every key can be overridden with MAHIRU_* env vars
+# (see docs/DEPLOYMENT.md). Copy to /etc/mahiru/panel.yaml.
+listen: ":1206"
+data_dir: /var/lib/mahiru
+# public_url is normally set in the first-run wizard; setting it here pins it.
+public_url: ""
+# base64 32-byte master key; when empty it is generated into <data_dir>/secret.key.
+# Keep a copy of the key: encrypted fields cannot be restored without it.
+secret_key: ""
+# reverse proxies whose X-Forwarded-* headers are trusted
+trusted_proxies: []
+database:
+  driver: sqlite          # sqlite | postgres
+  dsn: ""                 # default <data_dir>/mahiru.db
+tls:
+  cert_file: ""
+  key_file: ""
+log:
+  level: info
+  file: /var/log/mahiru/panel.log
+  json: false
+session:
+  admin_ttl: 12h
+  user_ttl: 720h
+agent:
+  registration_ttl: 30m
+  offline_after: 45s
+  binary_dir: /usr/share/mahiru/agent-binaries
+  # geoip.dat / geosite.dat for geoip:/geosite: rules, downloaded by the panel
+  # (weekly) and served to agents. Empty = Loyalsoldier/v2ray-rules-dat via
+  # jsDelivr, then the GitHub release.
+  # Or place both files in <data_dir>/geodata by hand.
+  # geodata_url: https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download
+subscription:
+  path_prefix: /sub
+  rate_per_min: 30
+  cache_ttl: 5m
+shutdown_grace: 15s

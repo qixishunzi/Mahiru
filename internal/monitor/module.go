@@ -1,0 +1,648 @@
+// Package monitor provides the dashboard, traffic statistics queries, the
+// realtime event stream (SSE), panel logs and data retention.
+package monitor
+
+import (
+	"context"
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"mahiru/internal/auth"
+	"mahiru/internal/clock"
+	"mahiru/internal/deps"
+	"mahiru/internal/httpx"
+	"mahiru/internal/model"
+	"mahiru/internal/quota"
+	"mahiru/pkg/redact"
+)
+
+type module struct {
+	d    *deps.Deps
+	logs *Ring
+}
+
+// Ring is a bounded buffer of recent panel log lines (also an io.Writer).
+type Ring struct {
+	mu    sync.Mutex
+	lines []string
+	max   int
+	part  strings.Builder
+}
+
+// NewRing creates a ring.
+func NewRing(n int) *Ring { return &Ring{max: n} }
+
+func (r *Ring) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.part.Write(p)
+	s := r.part.String()
+	for {
+		i := strings.IndexByte(s, '\n')
+		if i < 0 {
+			break
+		}
+		r.lines = append(r.lines, redact.String(s[:i]))
+		s = s[i+1:]
+	}
+	r.part.Reset()
+	r.part.WriteString(s)
+	if len(r.lines) > r.max {
+		r.lines = r.lines[len(r.lines)-r.max:]
+	}
+	return len(p), nil
+}
+
+// Lines returns matching lines (most recent last).
+func (r *Ring) Lines(level, q string, limit int) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for i := len(r.lines) - 1; i >= 0 && len(out) < limit; i-- {
+		l := r.lines[i]
+		if level != "" && !strings.Contains(l, "level="+strings.ToUpper(level)) {
+			continue
+		}
+		if q != "" && !strings.Contains(strings.ToLower(l), strings.ToLower(q)) {
+			continue
+		}
+		out = append(out, l)
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out
+}
+
+// Register mounts monitoring endpoints.
+func Register(d *deps.Deps, logs *Ring) {
+	m := &module{d: d, logs: logs}
+	a := d.Admin
+	a.GET("/dashboard/summary", auth.Perm("dashboard:read"), httpx.Handler(m.summary))
+	a.GET("/dashboard/topology", auth.Perm("dashboard:read"), httpx.Handler(m.topology))
+	a.GET("/user-stats", auth.Perm("users:read"), httpx.Handler(m.userStats))
+	a.GET("/events/stream", auth.Perm("dashboard:read"), m.stream)
+	a.GET("/traffic/series", auth.Perm("traffic:read"), httpx.Handler(m.series))
+	a.GET("/traffic/top", auth.Perm("traffic:read"), httpx.Handler(m.top))
+	a.GET("/traffic/daily", auth.Perm("traffic:read"), httpx.Handler(m.daily))
+	a.GET("/traffic/ledger", auth.Perm("traffic:read"), httpx.Handler(m.ledger))
+	a.GET("/traffic/export", auth.Perm("traffic:read"), httpx.Handler(m.export))
+	a.GET("/traffic/report/servers", auth.Perm("traffic:read"), httpx.Handler(m.reportServers))
+	a.GET("/traffic/report/user", auth.Perm("traffic:read"), httpx.Handler(m.reportUser))
+	a.GET("/traffic/report/node", auth.Perm("traffic:read"), httpx.Handler(m.reportNode))
+	a.GET("/logs", auth.Perm("logs:read"), httpx.Handler(func(c *gin.Context) error {
+		limit, _ := strconv.Atoi(c.DefaultQuery("limit", "500"))
+		if limit <= 0 || limit > 5000 {
+			limit = 500
+		}
+		httpx.OK(c, m.logs.Lines(c.Query("level"), c.Query("q"), limit))
+		return nil
+	}))
+	d.Background(m.retention)
+}
+
+func parseRange(c *gin.Context, def time.Duration) (time.Time, time.Time) {
+	to := time.Now().UTC()
+	from := to.Add(-def)
+	if v := c.Query("from"); v != "" {
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			from = t.UTC()
+		}
+	}
+	if v := c.Query("to"); v != "" {
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			to = t.UTC()
+		}
+	}
+	return from, to
+}
+
+type sums struct {
+	Up, Down, Billed int64
+}
+
+func (m *module) sumAgg(bucket, dim, id string, from, to time.Time) sums {
+	var s sums
+	m.d.DB.Model(&model.TrafficAggregate{}).Where("bucket = ? AND dim = ? AND dim_id = ? AND ts >= ? AND ts < ?", bucket, dim, id, from, to).
+		Select("COALESCE(SUM(up),0) AS up, COALESCE(SUM(down),0) AS down, COALESCE(SUM(billed),0) AS billed").Scan(&s)
+	return s
+}
+
+func (m *module) summary(c *gin.Context) error {
+	db := m.d.DB
+	now := time.Now().UTC()
+	out := gin.H{}
+	cnt := func(q func() int64) int64 { return q() }
+	count := func(mdl any, where string, args ...any) int64 {
+		var n int64
+		q := db.Model(mdl)
+		if where != "" {
+			q = q.Where(where, args...)
+		}
+		q.Count(&n)
+		return n
+	}
+	// users: status + entitlement derived states
+	var expiredUsers, exhaustedUsers int64
+	db.Raw(`SELECT COUNT(DISTINCT u.id) FROM users u WHERE u.status = 'active' AND NOT EXISTS
+		(SELECT 1 FROM user_entitlements e WHERE e.user_id = u.id AND e.status IN ('active','pending')) AND EXISTS
+		(SELECT 1 FROM user_entitlements e2 WHERE e2.user_id = u.id AND e2.status = 'expired')`).Scan(&expiredUsers)
+	db.Raw(`SELECT COUNT(DISTINCT u.id) FROM users u WHERE u.status = 'active' AND NOT EXISTS
+		(SELECT 1 FROM user_entitlements e WHERE e.user_id = u.id AND e.status IN ('active','pending')) AND EXISTS
+		(SELECT 1 FROM user_entitlements e2 WHERE e2.user_id = u.id AND e2.status = 'exhausted')`).Scan(&exhaustedUsers)
+	out["users"] = gin.H{"total": count(&model.User{}, ""), "active": count(&model.User{}, "status = ?", "active"),
+		"disabled": count(&model.User{}, "status = ?", "disabled"), "banned": count(&model.User{}, "status = ?", "banned"),
+		"expired": expiredUsers, "exhausted": exhaustedUsers}
+	out["servers"] = gin.H{"total": count(&model.Server{}, ""), "online": count(&model.Server{}, "status = ?", "online"),
+		"offline": count(&model.Server{}, "status = ?", "offline"), "pending": count(&model.Server{}, "status = ?", "pending"),
+		"error":       count(&model.Server{}, "status = ? OR (last_apply_error <> '' AND last_apply_error IS NOT NULL)", "error"),
+		"maintenance": count(&model.Server{}, "maintenance = ?", true)}
+	out["nodes"] = gin.H{"total": count(&model.Node{}, ""), "available": count(&model.Node{}, "enabled = ? AND maintenance = ? AND health <> ?", true, false, "unhealthy"),
+		"unhealthy": count(&model.Node{}, "health = ?", "unhealthy"), "maintenance": count(&model.Node{}, "maintenance = ?", true)}
+	out["chains"] = gin.H{"total": count(&model.ForwardChain{}, ""), "active": count(&model.ForwardChain{}, "status = ?", model.ChainActive),
+		"failed": count(&model.ForwardChain{}, "status IN ?", []string{model.ChainPartialFail, model.ChainError})}
+	_ = cnt
+	// live rates from heartbeats (users' proxy traffic)
+	var servers []model.Server
+	db.Select("id", "name", "status", "last_metrics").Order("name").Find(&servers)
+	var rateUp, rateDown int64
+	var resources []gin.H
+	for _, s := range servers {
+		lm := s.LastMetrics.V
+		r := gin.H{"server_id": s.ID, "name": s.Name, "status": s.Status}
+		if lm != nil && s.Status == model.ServerOnline {
+			rx, _ := lm["net_rx_rate"].(float64)
+			tx, _ := lm["net_tx_rate"].(float64)
+			// 速率 is what the users move: their proxy traffic, once each.
+			// The network cards would count it twice and more: in and out of
+			// every server it passes (a routed exit, a relay), and again on
+			// tunnels such as WARP.
+			if users, ok := lm["online"].(map[string]any); ok {
+				for _, v := range users {
+					u, _ := v.(map[string]any)
+					up, _ := u["up_bps"].(float64)
+					down, _ := u["down_bps"].(float64)
+					rateUp += int64(up)
+					rateDown += int64(down)
+				}
+			}
+			r["cpu"] = lm["cpu"]
+			r["rx_rate"], r["tx_rate"] = int64(rx), int64(tx)
+			if mt, _ := lm["mem_total"].(float64); mt > 0 {
+				mu, _ := lm["mem_used"].(float64)
+				r["mem_pct"] = mu * 100 / mt
+			}
+			if dt, _ := lm["disk_total"].(float64); dt > 0 {
+				du, _ := lm["disk_used"].(float64)
+				r["disk_pct"] = du * 100 / dt
+			}
+			tc, _ := lm["tcp_conns"].(float64)
+			uc, _ := lm["udp_conns"].(float64)
+			r["conns"] = int64(tc + uc)
+		}
+		resources = append(resources, r)
+	}
+	out["resources"] = resources
+	dayStart, monthStart := clock.DayStart(now), clock.MonthStart(now) // the panel's calendar (site time zone)
+	today := m.sumAgg("day", model.DimTotal, "all", dayStart, now.Add(time.Hour))
+	month := m.sumAgg("day", model.DimTotal, "all", monthStart, now.Add(time.Hour))
+	total := m.sumAgg("day", model.DimTotal, "all", time.Unix(0, 0), now.Add(time.Hour))
+	if m.d.Hub != nil {
+		// the overview is open: agents report every 3 seconds, and the traffic
+		// they counted but did not send in a batch yet is added live
+		m.d.Hub.Watch()
+		p, _ := m.d.Hub.Pending()
+		today.Up, today.Down = today.Up+p.Up, today.Down+p.Down
+		month.Up, month.Down = month.Up+p.Up, month.Down+p.Down
+		total.Up, total.Down = total.Up+p.Up, total.Down+p.Down
+	}
+	out["traffic"] = gin.H{"rate_up": rateUp, "rate_down": rateDown, "today_up": today.Up, "today_down": today.Down,
+		"month_up": month.Up, "month_down": month.Down, "total_up": total.Up, "total_down": total.Down}
+	from := now.Add(-24 * time.Hour)
+	if r := c.Query("range"); r == "7d" {
+		from = now.Add(-7 * 24 * time.Hour)
+	} else if r == "30d" {
+		from = now.Add(-30 * 24 * time.Hour)
+	}
+	top := gin.H{}
+	for key, dim := range map[string]string{"users": model.DimUser, "nodes": model.DimNode, "servers": model.DimServer,
+		"outbounds": model.DimOutbound, "chains": model.DimChain} {
+		top[key] = m.topRows(dim, from, now, 10)
+	}
+	out["top"] = top
+	totals := gin.H{}
+	for key, dim := range map[string]string{"users": model.DimUser, "nodes": model.DimNode, "servers": model.DimServer,
+		"outbounds": model.DimOutbound, "chains": model.DimChain} {
+		totals[key] = dimTotal(db, dim, from, now)
+	}
+	out["top_totals"] = totals
+	out["daily"] = dailyTraffic(db, now, 30)
+	out["server_quota"] = serverQuotas(db, now)
+	online := onlineUsers(db)
+	devices := 0
+	for _, n := range online {
+		devices += n
+	}
+	out["online"] = gin.H{"users": len(online), "devices": devices}
+	soon := now.Add(7 * 24 * time.Hour)
+	var expiring []gin.H
+	var exSrv []model.Server
+	db.Select("id", "name", "expire_at").Where("expire_at IS NOT NULL AND expire_at < ?", soon).Order("expire_at").Limit(20).Find(&exSrv)
+	for _, s := range exSrv {
+		expiring = append(expiring, gin.H{"kind": "server", "id": s.ID, "name": s.Name, "expire_at": s.ExpireAt})
+	}
+	var certs []model.Certificate
+	db.Select("id", "name", "not_after").Where("not_after IS NOT NULL AND not_after < ?", now.Add(30*24*time.Hour)).Order("not_after").Limit(20).Find(&certs)
+	for _, ct := range certs {
+		expiring = append(expiring, gin.H{"kind": "certificate", "id": ct.ID, "name": ct.Name, "expire_at": ct.NotAfter})
+	}
+	var ents []model.UserEntitlement
+	db.Where("status = ? AND expires_at IS NOT NULL AND expires_at < ?", model.EntActive, soon).Order("expires_at").Limit(20).Find(&ents)
+	for _, e := range ents {
+		expiring = append(expiring, gin.H{"kind": "entitlement", "id": e.ID, "user_id": e.UserID, "name": e.Snapshot.V.Name, "expire_at": e.ExpiresAt})
+	}
+	out["expiring"] = expiring
+	var tasks []model.AgentTask
+	db.Order("created_at desc").Limit(10).Find(&tasks)
+	out["recent_tasks"] = tasks
+	var evs []model.AlertEvent
+	db.Order("fired_at desc").Limit(10).Find(&evs)
+	out["recent_events"] = evs
+	httpx.OK(c, out)
+	return nil
+}
+
+type topRow struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Up     int64  `json:"up"`
+	Down   int64  `json:"down"`
+	Billed int64  `json:"billed"`
+}
+
+func (m *module) topRows(dim string, from, to time.Time, limit int) []topRow {
+	var rows []topRow
+	bucket := "hour"
+	if to.Sub(from) > 72*time.Hour {
+		bucket = "day"
+	}
+	m.d.DB.Model(&model.TrafficAggregate{}).Where("bucket = ? AND dim = ? AND ts >= ? AND ts < ?", bucket, dim, from, to).
+		Select("dim_id AS id, SUM(up) AS up, SUM(down) AS down, SUM(billed) AS billed").Group("dim_id").
+		Order("SUM(up)+SUM(down) DESC").Limit(limit).Scan(&rows)
+	names := m.names(dim, rows)
+	for i := range rows {
+		rows[i].Name = names[rows[i].ID]
+		if rows[i].Name == "" {
+			rows[i].Name = rows[i].ID
+		}
+	}
+	if rows == nil {
+		rows = []topRow{}
+	}
+	return rows
+}
+
+func (m *module) names(dim string, rows []topRow) map[string]string {
+	ids := make([]string, 0, len(rows))
+	for _, r := range rows {
+		ids = append(ids, r.ID)
+	}
+	out := map[string]string{}
+	if len(ids) == 0 {
+		return out
+	}
+	type nm struct{ ID, Name string }
+	var list []nm
+	switch dim {
+	case model.DimUser:
+		m.d.DB.Model(&model.User{}).Select("id, username AS name").Where("id IN ?", ids).Scan(&list)
+	case model.DimNode:
+		m.d.DB.Model(&model.Node{}).Select("id, name").Where("id IN ?", ids).Scan(&list)
+	case model.DimServer:
+		m.d.DB.Model(&model.Server{}).Select("id, name").Where("id IN ?", ids).Scan(&list)
+	case model.DimOutbound:
+		m.d.DB.Model(&model.Outbound{}).Select("id, name").Where("id IN ?", ids).Scan(&list)
+	case model.DimChain:
+		m.d.DB.Model(&model.ForwardChain{}).Select("id, name").Where("id IN ?", ids).Scan(&list)
+	case model.DimForwardRule:
+		m.d.DB.Model(&model.ForwardRule{}).Select("id, name").Where("id IN ?", ids).Scan(&list)
+	case model.DimInbound:
+		m.d.DB.Model(&model.Inbound{}).Select("id, name").Where("id IN ?", ids).Scan(&list)
+	}
+	for _, x := range list {
+		out[x.ID] = x.Name
+	}
+	return out
+}
+
+var dims = map[string]bool{model.DimUser: true, model.DimNode: true, model.DimServer: true, model.DimInbound: true, model.DimOutbound: true,
+	model.DimForwardRule: true, model.DimChain: true, model.DimIface: true, model.DimLink: true, model.DimPlan: true,
+	model.DimEntitlement: true, model.DimTotal: true}
+
+func (m *module) series(c *gin.Context) error {
+	dim, id := c.Query("dim"), c.Query("id")
+	if !dims[dim] {
+		return httpx.InvalidField("dim", "unknown dimension")
+	}
+	if dim == model.DimTotal {
+		id = "all"
+	}
+	bucket := c.DefaultQuery("bucket", "hour")
+	if bucket != "hour" && bucket != "day" {
+		return httpx.InvalidField("bucket", "hour or day")
+	}
+	from, to := parseRange(c, 24*time.Hour)
+	var rows []model.TrafficAggregate
+	if err := m.d.DB.Where("bucket = ? AND dim = ? AND dim_id = ? AND ts >= ? AND ts < ?", bucket, dim, id, from, to).Order("ts").Find(&rows).Error; err != nil {
+		return err
+	}
+	type pt struct {
+		TS     time.Time `json:"ts"`
+		Up     int64     `json:"up"`
+		Down   int64     `json:"down"`
+		Billed int64     `json:"billed"`
+	}
+	out := make([]pt, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, pt{r.TS, r.Up, r.Down, r.Billed})
+	}
+	httpx.OK(c, out)
+	return nil
+}
+
+func (m *module) top(c *gin.Context) error {
+	dim := c.Query("dim")
+	if !dims[dim] {
+		return httpx.InvalidField("dim", "unknown dimension")
+	}
+	from, to := parseRange(c, 24*time.Hour)
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
+	if limit <= 0 || limit > 100 {
+		limit = 10
+	}
+	httpx.OK(c, m.topRows(dim, from, to, limit))
+	return nil
+}
+
+func (m *module) ledger(c *gin.Context) error {
+	page, size := httpx.Page(c)
+	q := m.d.DB.Model(&model.TrafficLedger{})
+	for _, f := range []string{"user_id", "entitlement_id", "node_id", "server_id", "kind"} {
+		if v := c.Query(f); v != "" {
+			q = q.Where(f+" = ?", v)
+		}
+	}
+	var total int64
+	q.Count(&total)
+	var rows []model.TrafficLedger
+	if err := q.Order("id desc").Offset((page - 1) * size).Limit(size).Find(&rows).Error; err != nil {
+		return err
+	}
+	httpx.List(c, rows, httpx.Meta{Page: page, PageSize: size, Total: total})
+	return nil
+}
+
+func (m *module) export(c *gin.Context) error {
+	dim := c.Query("dim")
+	if !dims[dim] {
+		return httpx.InvalidField("dim", "unknown dimension")
+	}
+	from, to := parseRange(c, 30*24*time.Hour)
+	var rows []model.TrafficAggregate
+	if err := m.d.DB.Where("bucket = ? AND dim = ? AND ts >= ? AND ts < ?", "day", dim, from, to).Order("ts, dim_id").Find(&rows).Error; err != nil {
+		return err
+	}
+	c.Header("Content-Type", "text/csv; charset=utf-8")
+	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="mahiru-traffic-%s.csv"`, dim))
+	w := csv.NewWriter(c.Writer)
+	w.Write([]string{"date", "dim", "id", "up_bytes", "down_bytes", "billed_bytes"})
+	for _, r := range rows {
+		w.Write([]string{r.TS.Format("2006-01-02"), r.Dim, r.DimID, strconv.FormatInt(r.Up, 10), strconv.FormatInt(r.Down, 10), strconv.FormatInt(r.Billed, 10)})
+	}
+	w.Flush()
+	return nil
+}
+
+func (m *module) topology(c *gin.Context) error {
+	var servers []model.Server
+	m.d.DB.Select("id", "name", "status", "region", "last_metrics").Find(&servers)
+	var nodes []gin.H
+	for _, s := range servers {
+		n := gin.H{"id": s.ID, "kind": "server", "name": s.Name, "status": s.Status, "region": s.Region}
+		if lm := s.LastMetrics.V; lm != nil {
+			n["cpu"], n["rx_rate"], n["tx_rate"] = lm["cpu"], lm["net_rx_rate"], lm["net_tx_rate"]
+			if mt, _ := lm["mem_total"].(float64); mt > 0 {
+				mu, _ := lm["mem_used"].(float64)
+				n["mem_pct"] = mu * 100 / mt
+			}
+		}
+		nodes = append(nodes, n)
+	}
+	var edges []gin.H
+	seen := map[string]bool{}
+	var rules []model.ForwardRule
+	m.d.DB.Where("chain_id IS NOT NULL AND enabled = ?", true).Find(&rules)
+	// a chain link is unhealthy only when its chain failed
+	chainBad := map[string]bool{}
+	var chains []model.ForwardChain
+	m.d.DB.Select("id", "status").Find(&chains)
+	for _, ch := range chains {
+		chainBad[ch.ID] = ch.Status == model.ChainError || ch.Status == model.ChainRollingBack
+	}
+	addrToServer := map[string]string{}
+	for _, s := range servers {
+		var full model.Server
+		m.d.DB.Select("id", "comm_address", "public_ipv4", "public_ipv6").Where("id = ?", s.ID).Take(&full)
+		for _, a := range []string{full.CommAddress, full.PublicIPv4, full.PublicIPv6} {
+			if a != "" {
+				addrToServer[a] = s.ID
+			}
+		}
+	}
+	for _, r := range rules {
+		for _, t := range r.Targets.V {
+			to := addrToServer[t.Address]
+			if to == "" {
+				to = "ext:" + t.Address
+				if !seen[to] {
+					nodes = append(nodes, gin.H{"id": to, "kind": "external", "name": t.Address, "status": "unknown"})
+					seen[to] = true
+				}
+			}
+			key := r.ServerID + ">" + to
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			edges = append(edges, gin.H{"id": key, "from": r.ServerID, "to": to, "kind": "chain", "ref_id": model.Deref(r.ChainID),
+				"healthy": !chainBad[model.Deref(r.ChainID)]})
+		}
+	}
+	var outs []model.Outbound
+	m.d.DB.Where("kind = ? AND landing_server_id IS NOT NULL", model.OutboundLanding).Find(&outs)
+	for _, o := range outs {
+		from := model.Deref(o.ServerID)
+		to := model.Deref(o.LandingServerID)
+		if from == "" || to == "" {
+			continue
+		}
+		key := from + ">" + to + ":landing"
+		if !seen[key] {
+			seen[key] = true
+			edges = append(edges, gin.H{"id": key, "from": from, "to": to, "kind": "landing", "ref_id": o.ID, "healthy": o.Enabled})
+		}
+	}
+	var links []model.PrivateLink
+	m.d.DB.Find(&links)
+	for _, l := range links {
+		edges = append(edges, gin.H{"id": l.ID, "from": l.ServerAID, "to": l.ServerBID, "kind": "private_link", "ref_id": l.ID, "healthy": l.Status == "up"})
+	}
+	// every node hangs from the server it runs on (external nodes have none)
+	var ns []model.Node
+	m.d.DB.Where("enabled = ? AND type <> ?", true, model.NodeExternal).Order("sort, name").Find(&ns)
+	ibServer := map[string]string{}
+	var ibs []model.Inbound
+	m.d.DB.Select("id", "server_id", "protocol").Find(&ibs)
+	ibProto := map[string]string{}
+	for _, ib := range ibs {
+		ibServer[ib.ID] = ib.ServerID
+		ibProto[ib.ID] = ib.Protocol
+	}
+	known := map[string]bool{}
+	for _, s := range servers {
+		known[s.ID] = true
+	}
+	for _, n := range ns {
+		sid := model.Deref(n.ServerID)
+		if sid == "" {
+			sid = ibServer[model.Deref(n.InboundID)]
+		}
+		if !known[sid] {
+			continue
+		}
+		status := n.Health
+		if n.Maintenance {
+			status = "maintenance"
+		}
+		nodes = append(nodes, gin.H{"id": n.ID, "kind": "node", "name": n.Name, "status": status, "server_id": sid,
+			"protocol": ibProto[model.Deref(n.InboundID)], "latency_ms": n.LatencyMs})
+		edges = append(edges, gin.H{"id": "node:" + n.ID, "from": sid, "to": n.ID, "kind": "node", "ref_id": n.ID, "healthy": n.Health != "unhealthy"})
+	}
+	if nodes == nil {
+		nodes = []gin.H{}
+	}
+	if edges == nil {
+		edges = []gin.H{}
+	}
+	httpx.OK(c, gin.H{"nodes": nodes, "edges": edges})
+	return nil
+}
+
+var streamTopics = []string{"server.", "task.", "deploy", "alert", "traffic.", "access.changed", "resource."}
+
+// stream pushes realtime events to the browser (SSE).
+func (m *module) stream(c *gin.Context) {
+	// what users visit is only for admins allowed to monitor traffic
+	canMonitor := auth.FromGin(c).Has("traffic:monitor")
+	ch, cancel := m.d.Bus.Subscribe("", 256)
+	defer cancel()
+	c.Header("Content-Type", "text/event-stream")
+	c.Header("Cache-Control", "no-cache")
+	c.Header("X-Accel-Buffering", "no")
+	fmt.Fprint(c.Writer, ": connected\n\n")
+	c.Writer.Flush()
+	ping := time.NewTicker(20 * time.Second)
+	defer ping.Stop()
+	c.Stream(func(w io.Writer) bool {
+		select {
+		case <-c.Request.Context().Done():
+			return false
+		case <-ping.C:
+			fmt.Fprint(w, ": ping\n\n")
+			return true
+		case ev := <-ch:
+			ok := false
+			for _, p := range streamTopics {
+				if strings.HasPrefix(ev.Topic, p) {
+					ok = true
+				}
+			}
+			if !ok || ((ev.Topic == "traffic.monitor" || ev.Topic == "traffic.live") && !canMonitor) {
+				return true
+			}
+			b, err := json.Marshal(map[string]any{"topic": ev.Topic, "at": ev.At, "data": ev.Data})
+			if err != nil {
+				return true
+			}
+			fmt.Fprintf(w, "data: %s\n\n", b)
+			return true
+		}
+	})
+}
+
+// retention compacts and prunes historical data hourly.
+func (m *module) retention(ctx context.Context) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		site := m.d.Settings.Site()
+		now := time.Now().UTC()
+		db := m.d.DB
+		// a new quota cycle may have begun on a server without traffic
+		quota.RefreshAll(db, now)
+		// compact raw metrics older than 48h into hourly averages, then drop raw
+		cut := now.Add(-48 * time.Hour).Truncate(time.Hour)
+		db.Exec(`INSERT INTO server_metrics (server_id, ts, cpu, load1, mem_used, mem_total, swap_used, swap_total, disk_used, disk_total, net_rx_rate, net_tx_rate, tcp_conns, udp_conns, bucket)
+			SELECT server_id, MIN(ts), AVG(cpu), AVG(load1), CAST(AVG(mem_used) AS INTEGER), MAX(mem_total), CAST(AVG(swap_used) AS INTEGER), MAX(swap_total),
+			CAST(AVG(disk_used) AS INTEGER), MAX(disk_total), CAST(AVG(net_rx_rate) AS INTEGER), CAST(AVG(net_tx_rate) AS INTEGER),
+			CAST(AVG(tcp_conns) AS INTEGER), CAST(AVG(udp_conns) AS INTEGER), '1h'
+			FROM server_metrics WHERE bucket = 'raw' AND ts < ? GROUP BY server_id, `+hourExpr(db.Dialector.Name()), cut)
+		db.Where("bucket = ? AND ts < ?", "raw", cut).Delete(&model.ServerMetric{})
+		mdays := site.MetricsRetainDays
+		if mdays <= 0 {
+			mdays = 7
+		}
+		db.Where("ts < ?", now.AddDate(0, 0, -mdays)).Delete(&model.ServerMetric{})
+		db.Where("at < ?", now.AddDate(0, 0, -7)).Delete(&model.HealthCheckResult{})
+		db.Where("bucket = ? AND ts < ?", "hour", now.AddDate(0, 0, -31)).Delete(&model.TrafficAggregate{})
+		if d := site.TrafficRetainDays; d > 0 {
+			db.Where("at < ?", now.AddDate(0, 0, -d)).Delete(&model.TrafficLedger{})
+			db.Where("hour < ?", now.AddDate(0, 0, -d)).Delete(&model.TrafficIPRecord{})
+			db.Where("bucket = ? AND ts < ?", "day", now.AddDate(0, 0, -max(d, 730))).Delete(&model.TrafficAggregate{})
+		}
+		db.Where("received_at < ?", now.AddDate(0, 0, -30)).Delete(&model.TrafficBatch{})
+		if d := site.AuditRetainDays; d > 0 {
+			db.Where("created_at < ?", now.AddDate(0, 0, -d)).Delete(&model.AuditLog{})
+			db.Where("at < ?", now.AddDate(0, 0, -d)).Delete(&model.LoginLog{})
+		}
+		db.Where("expires_at < ?", now).Delete(&model.Session{})
+		db.Where("expires_at < ?", now.Add(-24*time.Hour)).Delete(&model.RegistrationToken{})
+		db.Where("expires_at < ?", now.AddDate(0, 0, -7)).Delete(&model.UserInvite{})
+		mon := site.MonitorRetainDays
+		if mon <= 0 {
+			mon = 7
+		}
+		db.Where("hour < ?", now.AddDate(0, 0, -mon)).Delete(&model.TrafficMonitorRecord{})
+		db.Where("finished_at IS NOT NULL AND finished_at < ?", now.AddDate(0, 0, -90)).Delete(&model.AgentTask{})
+	}
+}
+
+func hourExpr(dialect string) string {
+	if dialect == "postgres" {
+		return "date_trunc('hour', ts)"
+	}
+	return "strftime('%Y-%m-%d %H', ts)"
+}

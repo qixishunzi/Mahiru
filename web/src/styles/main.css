@@ -1,0 +1,293 @@
+@import 'tailwindcss';
+
+/* flag emoji (🇭🇰): Windows has no flag glyphs; only flag characters use this
+   font, so it downloads only when a flag is shown (assets/fonts/NOTICE.md) */
+@font-face {
+  font-family: 'Mahiru Flags';
+  src: url('../assets/fonts/TwemojiCountryFlags.woff2') format('woff2');
+  unicode-range: U+1F1E6-1F1FF, U+1F3F4, U+E0062-E007F;
+  font-display: swap;
+}
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Colour tokens are written at runtime by theme/palette.ts (applyPalette).
+ * The fallbacks below match the light palette so the first paint is correct.
+ */
+:root {
+  --m-bg: #f8f6f1;
+  --m-surface: #fffefb;
+  --m-surface-2: #f4f1ea;
+  --m-surface-3: #ece7dc;
+  --m-border: #e7e1d5;
+  --m-border-strong: #d6cebf;
+  --m-text: #29272a;
+  --m-text-2: #5c5852;
+  --m-text-3: #8d877d;
+  --m-brand: #9a7a33;
+  --m-brand-hover: #ad8c42;
+  --m-brand-soft: #f3ead6;
+  --m-brand-softer: #faf5ea;
+  --m-brand-ink: #7a5f22;
+  --m-on-brand: #fffdf7;
+  --m-success: #2f7d55;
+  --m-success-soft: #e3f1e8;
+  --m-warning: #b46a1f;
+  --m-warning-soft: #f8ecdc;
+  --m-danger: #bd3b34;
+  --m-danger-soft: #f8e3e1;
+  --m-info: #3d6ea8;
+  --m-info-soft: #e4ecf6;
+  --m-grid: #eeeae1;
+  --m-series-1: #2a78d6;
+  --m-series-2: #b07d1f;
+  --m-series-3: #6250d6;
+  --m-series-4: #1baf7a;
+}
+
+@theme inline {
+  --color-bg: var(--m-bg);
+  --color-surface: var(--m-surface);
+  --color-surface-2: var(--m-surface-2);
+  --color-surface-3: var(--m-surface-3);
+  --color-line: var(--m-border);
+  --color-line-strong: var(--m-border-strong);
+  --color-ink: var(--m-text);
+  --color-ink-2: var(--m-text-2);
+  --color-ink-3: var(--m-text-3);
+  --color-brand: var(--m-brand);
+  --color-brand-hover: var(--m-brand-hover);
+  --color-brand-soft: var(--m-brand-soft);
+  --color-brand-softer: var(--m-brand-softer);
+  --color-brand-ink: var(--m-brand-ink);
+  --color-on-brand: var(--m-on-brand);
+  --color-ok: var(--m-success);
+  --color-ok-soft: var(--m-success-soft);
+  --color-warn: var(--m-warning);
+  --color-warn-soft: var(--m-warning-soft);
+  --color-bad: var(--m-danger);
+  --color-bad-soft: var(--m-danger-soft);
+  --color-info: var(--m-info);
+  --color-info-soft: var(--m-info-soft);
+  --color-series-1: var(--m-series-1);
+  --color-series-2: var(--m-series-2);
+  --color-series-3: var(--m-series-3);
+  --color-series-4: var(--m-series-4);
+  --font-sans: 'Mahiru Flags', ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', 'Noto Sans CJK SC', 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'Mahiru Flags', ui-monospace, 'SF Mono', 'Cascadia Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #app {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--m-bg);
+    color: var(--m-text);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+  ::selection {
+    background: var(--m-brand-soft);
+    color: var(--m-text);
+  }
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+}
+
+@layer components {
+  /* Tabular figures for any data display. */
+  .num {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: 'tnum' 1;
+  }
+  .mono {
+    font-family: var(--font-mono);
+    font-size: 0.92em;
+  }
+  .m-link {
+    color: var(--m-brand-ink);
+    text-decoration: none;
+    border-bottom: 1px solid transparent;
+    transition: border-color 0.12s ease;
+  }
+  .m-link:hover {
+    border-bottom-color: currentColor;
+  }
+  .m-panel {
+    background: var(--m-surface);
+    border: 1px solid var(--m-border);
+    border-radius: 8px;
+  }
+  .m-eyebrow {
+    font-size: 11.5px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--m-text-3);
+    font-weight: 500;
+  }
+  .m-kv {
+    display: grid;
+    grid-template-columns: minmax(110px, max-content) 1fr;
+    gap: 6px 16px;
+    font-size: 13px;
+  }
+  .m-kv > dt {
+    color: var(--m-text-3);
+  }
+  .m-kv > dd {
+    margin: 0;
+    color: var(--m-text);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .m-code {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    line-height: 1.6;
+    background: var(--m-surface-2);
+    border: 1px solid var(--m-border);
+    border-radius: 6px;
+    padding: 12px 14px;
+    white-space: pre;
+    overflow: auto;
+    color: var(--m-text);
+  }
+  .m-prewrap {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Vue Flow canvas inherits the palette. */
+.vue-flow {
+  --vf-node-bg: var(--m-surface);
+  --vf-node-text: var(--m-text);
+  --vf-connection-path: var(--m-border-strong);
+  --vf-handle: var(--m-brand);
+}
+.vue-flow__minimap {
+  background: var(--m-surface) !important;
+  border: 1px solid var(--m-border);
+  border-radius: 6px;
+}
+.vue-flow__controls {
+  box-shadow: none !important;
+  border: 1px solid var(--m-border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.vue-flow__controls-button {
+  background: var(--m-surface) !important;
+  border-bottom: 1px solid var(--m-border) !important;
+  fill: var(--m-text-2) !important;
+}
+.vue-flow__controls-button:hover {
+  background: var(--m-surface-2) !important;
+}
+
+/* a field's help line keeps its distance from the next field's label */
+.n-form-item .n-form-item-feedback-wrapper:has(.n-form-item-feedback__line) {
+  padding-top: 3px;
+  padding-bottom: 8px;
+  line-height: 1.45;
+}
+
+/* phones: dialogs use the width for fields, not padding */
+@media (max-width: 640px) {
+  .n-modal.n-card > .n-card-header,
+  .n-modal.n-card > .n-card__content,
+  .n-modal.n-card > .n-card__footer {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  .n-modal.n-card > .n-card-header {
+    padding-top: 12px;
+    padding-bottom: 12px;
+  }
+}
+
+/* tables: the first and last columns and the pager keep a margin from the panel edge */
+.n-data-table .n-data-table-th:first-child,
+.n-data-table .n-data-table-td:first-child {
+  padding-left: 16px;
+}
+.n-data-table .n-data-table-th:last-child,
+.n-data-table .n-data-table-td:last-child {
+  padding-right: 16px;
+}
+.n-data-table .n-data-table__pagination {
+  padding: 0 16px 12px;
+}
+/* fixed-layout tables: long content is cut at its column instead of overlapping the next one */
+.n-data-table-table[style*='fixed'] .n-data-table-td {
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+/* lists people scan row by row (nodes) get more air per row */
+.m-table-roomy .n-data-table-td {
+  padding-top: 14px;
+  padding-bottom: 14px;
+}
+
+/* generic forms: short fields share a row when the form is wide enough */
+.n-form {
+  container-type: inline-size;
+}
+.m-form-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: 16px;
+}
+@container (min-width: 480px) {
+  .m-form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .m-form-grid > .m-form-wide {
+    grid-column: 1 / -1;
+  }
+}
+
+
+/* outside @layer: Naive UI's global style sets the body font at runtime and
+   would otherwise win (the font stack carries the flag glyphs) */
+html body {
+  font-family: var(--font-sans);
+}
+
+/* Phones: the small controls keep their look but get a finger-sized hit area
+   (an invisible box around them; at least ~38px tall). */
+@media (pointer: coarse) {
+  .n-button--tiny-type,
+  .n-switch,
+  .n-base-close:not(.n-base-close--absolute) {
+    position: relative;
+  }
+  .n-button--tiny-type::after {
+    content: '';
+    position: absolute;
+    inset: -8px -4px;
+  }
+  .n-switch::after {
+    content: '';
+    position: absolute;
+    inset: -10px -6px;
+  }
+  .n-base-close::after {
+    content: '';
+    position: absolute;
+    inset: -11px;
+  }
+}

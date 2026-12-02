@@ -1,0 +1,51 @@
+[
+  {
+    "key": "repcz-mihomo-regions",
+    "name": "分地区（fake-ip）",
+    "format": "clash",
+    "file": "mihomo-regions.yaml",
+    "remark": "香港 / 美国 / 新加坡 / 日本 / 台湾自动测速分组，AI、流媒体、游戏等分流。基于 Repcz/Tool（MIT）"
+  },
+  {
+    "key": "powerfullz-mihomo-redirhost",
+    "name": "全分流（redir-host）",
+    "format": "clash",
+    "file": "mihomo-full-redirhost.yaml",
+    "remark": "按服务分组（AI、流媒体、社交、游戏、苹果、谷歌、微软等）与地区分组。基于 powerfullz/override-rules（MIT）"
+  },
+  {
+    "key": "powerfullz-mihomo-fakeip",
+    "name": "全分流（fake-ip）",
+    "format": "clash",
+    "file": "mihomo-full-fakeip.yaml",
+    "remark": "按服务分组（AI、流媒体、社交、游戏、苹果、谷歌、微软等）与地区分组。基于 powerfullz/override-rules（MIT）"
+  },
+  {
+    "key": "repcz-singbox",
+    "name": "基础分流（sing-box 1.14+）",
+    "format": "singbox",
+    "file": "singbox.json",
+    "remark": "AI、Telegram、国内直连与兜底分流，需要 sing-box 1.14 或更新版本。基于 Repcz/Tool（MIT）"
+  },
+  {
+    "key": "repcz-surge",
+    "name": "分地区（Surge）",
+    "format": "surge",
+    "file": "surge.conf",
+    "remark": "Smart 地区分组与常用分流。基于 Repcz/Tool（MIT）"
+  },
+  {
+    "key": "repcz-loon",
+    "name": "分地区（Loon）",
+    "format": "loon",
+    "file": "loon.conf",
+    "remark": "地区筛选分组与常用分流。基于 Repcz/Tool（MIT）"
+  },
+  {
+    "key": "repcz-quanx",
+    "name": "分地区（Quantumult X）",
+    "format": "quanx",
+    "file": "quantumultx.conf",
+    "remark": "地区测速分组与常用分流。基于 Repcz/Tool（MIT）"
+  }
+]

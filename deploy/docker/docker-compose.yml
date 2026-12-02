@@ -1,0 +1,31 @@
+# Mahiru panel with SQLite (default). For PostgreSQL uncomment the db service
+# and set MAHIRU_DB_DRIVER / MAHIRU_DB_DSN.
+services:
+  panel:
+    image: mahiru/panel:latest
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "1206:1206"
+    environment:
+      MAHIRU_PUBLIC_URL: "https://panel.example.com"
+      # MAHIRU_TRUSTED_PROXIES: "172.16.0.0/12"
+      # MAHIRU_DB_DRIVER: postgres
+      # MAHIRU_DB_DSN: "host=db user=mahiru password=change-me dbname=mahiru sslmode=disable"
+    volumes:
+      - mahiru-data:/var/lib/mahiru
+      # - ./panel.yaml:/etc/mahiru/panel.yaml:ro
+  # db:
+  #   image: postgres:17-alpine
+  #   restart: unless-stopped
+  #   environment:
+  #     POSTGRES_USER: mahiru
+  #     POSTGRES_PASSWORD: change-me
+  #     POSTGRES_DB: mahiru
+  #   volumes:
+  #     - pg-data:/var/lib/postgresql/data
+volumes:
+  mahiru-data:
+  # pg-data:

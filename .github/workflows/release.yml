@@ -1,0 +1,66 @@
+name: release
+
+# Pushing a tag vX.Y.Z publishes a GitHub Release with the panel binaries
+# (linux amd64 / arm64), the management script and SHA256SUMS. The agent is
+# released from its own repository (qixishunzi/Mahiru-Agent);
+# scripts/mahiru.sh installs its latest release.
+on:
+  push:
+    tags: ["v*"]
+
+env:
+  GONOPROXY: github.com/qixishunzi
+  GONOSUMDB: github.com/qixishunzi
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: web
+        working-directory: web
+        run: npm ci && npm run build
+      - name: test
+        run: go test -count=1 ./...
+      - name: build
+        run: make panel VERSION="${GITHUB_REF_NAME}"
+      # UPX-compressed; each binary must still start (arm64 under qemu)
+      - name: compress
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq upx-ucl >/dev/null || sudo apt-get install -y -qq upx >/dev/null
+          sudo apt-get install -y -qq qemu-user-static >/dev/null || sudo apt-get install -y -qq qemu-user >/dev/null
+          UPX=$(command -v upx || command -v upx-ucl)
+          QEMU=$(command -v qemu-aarch64-static || command -v qemu-aarch64)
+          $UPX --version | head -1
+          $UPX -q --best --lzma dist/mahiru-panel-linux-amd64 dist/mahiru-panel-linux-arm64
+          $UPX -q -t dist/mahiru-panel-linux-amd64 dist/mahiru-panel-linux-arm64
+          dist/mahiru-panel-linux-amd64 version
+          $QEMU dist/mahiru-panel-linux-arm64 version
+          ls -l dist
+      - name: scripts
+        run: |
+          cp scripts/mahiru.sh dist/mahiru.sh
+          cd dist && sha256sum mahiru-* mahiru.sh > SHA256SUMS
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=""
+          case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" $pre --title "Mahiru $GITHUB_REF_NAME" --generate-notes \
+            dist/mahiru-panel-linux-amd64 dist/mahiru-panel-linux-arm64 \
+            dist/mahiru.sh dist/SHA256SUMS

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" href="/branding/icon" />
+    <link rel="apple-touch-icon" href="/branding/icon" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Mahiru</title>
+    <style>
+      /* Boot screen shown until the app mounts (replaced by Vue). */
+      html { background: #f8f6f1; }
+      @media (prefers-color-scheme: dark) { html { background: #151412; } }
+      .m-boot { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+      .m-boot__bar { width: 120px; height: 2px; border-radius: 2px; background: rgba(154, 122, 51, 0.18); overflow: hidden; position: relative; }
+      .m-boot__bar::after { content: ''; position: absolute; inset: 0; width: 40%; background: #9a7a33; border-radius: 2px; animation: m-boot 1.1s ease-in-out infinite; }
+      @keyframes m-boot { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
+      @media (prefers-reduced-motion: reduce) { .m-boot__bar::after { animation: none; width: 100%; } }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <div class="m-boot" role="status" aria-label="Loading"><div class="m-boot__bar"></div></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

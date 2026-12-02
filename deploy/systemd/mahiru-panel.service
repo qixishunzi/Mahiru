@@ -1,0 +1,29 @@
+[Unit]
+Description=Mahiru Panel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mahiru
+Group=mahiru
+ExecStart=/usr/local/bin/mahiru-panel serve --config /etc/mahiru/panel.yaml
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+# hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+ReadWritePaths=/var/lib/mahiru /var/log/mahiru
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target

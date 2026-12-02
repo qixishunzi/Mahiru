@@ -1,0 +1,389 @@
+<script setup lang="ts">
+import { computed, h, ref, shallowRef } from 'vue'
+import { useI18n } from 'vue-i18n'
+import {
+  NAlert,
+  NButton,
+  NDataTable,
+  NInput,
+  NModal,
+  NRadio,
+  NRadioGroup,
+  NStep,
+  NSteps,
+  type DataTableColumns,
+} from 'naive-ui'
+import { DatabaseBackup, Download, Lock, RotateCcw } from '@lucide/vue'
+import type { BackupRecord } from '@/api/types'
+import { systemApi, type RestoreResult } from '@/api/system'
+import { useAsync, usePolling } from '@/composables/useAsync'
+import { useBreakpoint } from '@/composables/useBreakpoint'
+import { useAuthStore } from '@/stores/auth'
+import { feedback, reportError } from '@/services/feedback'
+import { downloadResponse } from '@/utils/browser'
+import { enumLabel } from '@/utils/labels'
+import { formatBytes } from '@/utils/format'
+import PageHeader from '@/components/common/PageHeader.vue'
+import AsyncState from '@/components/common/AsyncState.vue'
+import StatusTag from '@/components/common/StatusTag.vue'
+import TimeText from '@/components/common/TimeText.vue'
+import CopyText from '@/components/common/CopyText.vue'
+import CodeBlock from '@/components/common/CodeBlock.vue'
+import RefLink from '@/components/common/RefLink.vue'
+import BackupSettingsForm from '@/components/system/BackupSettingsForm.vue'
+
+const { t } = useI18n()
+const auth = useAuthStore()
+const { isMobile } = useBreakpoint()
+
+const page = ref(1)
+const pageSize = ref(20)
+const list = useAsync((signal) => systemApi.backups({ page: page.value, page_size: pageSize.value }, signal), { keepData: true })
+usePolling(() => void list.reload(), 30000)
+const rows = computed(() => list.data.value?.items ?? [])
+
+// --- create -----------------------------------------------------------------
+const createShow = ref(false)
+const createKind = ref<'full' | 'config'>('full')
+const creating = ref(false)
+
+async function create() {
+  creating.value = true
+  try {
+    await systemApi.createBackup({ kind: createKind.value })
+    feedback.success(t('bak.created'))
+    createShow.value = false
+    page.value = 1
+    await list.reload()
+  } catch (e) {
+    reportError(e)
+  } finally {
+    creating.value = false
+  }
+}
+
+// --- download ---------------------------------------------------------------
+const downloading = ref<string | null>(null)
+
+async function download(b: BackupRecord) {
+  downloading.value = b.id
+  try {
+    const res = await systemApi.downloadBackup(b.id)
+    await downloadResponse(res, `mahiru-backup-${b.id}.bak`)
+  } catch (e) {
+    reportError(e)
+  } finally {
+    downloading.value = null
+  }
+}
+
+// --- restore (dry run first, then typed confirmation) -----------------------
+const CONFIRM_WORD = 'RESTORE'
+const restoreTarget = shallowRef<BackupRecord | null>(null)
+const restoreShow = ref(false)
+const dryRunning = ref(false)
+const dryResult = ref<RestoreResult | undefined>(undefined)
+const dryError = shallowRef<unknown>(null)
+const confirmText = ref('')
+const restoring = ref(false)
+const restoreResult = ref<RestoreResult | undefined>(undefined)
+
+function openRestore(b: BackupRecord) {
+  restoreTarget.value = b
+  dryResult.value = undefined
+  dryError.value = null
+  confirmText.value = ''
+  restoreResult.value = undefined
+  restoreShow.value = true
+}
+
+async function runDry() {
+  if (!restoreTarget.value) return
+  dryRunning.value = true
+  dryError.value = null
+  try {
+    dryResult.value = await systemApi.restoreBackup(restoreTarget.value.id, true)
+  } catch (e) {
+    dryResult.value = undefined
+    dryError.value = e
+  } finally {
+    dryRunning.value = false
+  }
+}
+
+const restarting = ref(false)
+async function waitForPanel() {
+  await new Promise((r) => setTimeout(r, 2500))
+  const deadline = Date.now() + 120_000
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch('/readyz', { cache: 'no-store' })
+      if (res.ok) return
+    } catch {
+      // still restarting
+    }
+    await new Promise((r) => setTimeout(r, 1500))
+  }
+}
+
+async function runRestore() {
+  if (!restoreTarget.value || confirmText.value !== CONFIRM_WORD) return
+  restoring.value = true
+  try {
+    const r = await systemApi.restoreBackup(restoreTarget.value.id, false)
+    // the panel restarts to swap the database in: wait until it answers again
+    restarting.value = true
+    await waitForPanel()
+    restarting.value = false
+    restoreResult.value = r
+    feedback.success(t('bak.restoreDone'))
+    // the restored database may carry different sessions / permissions
+    await auth.fetchMe(true).catch(() => null)
+  } catch (e) {
+    reportError(e)
+  } finally {
+    restoring.value = false
+  }
+}
+
+const dryOk = computed(() => dryResult.value !== undefined && !dryError.value && (dryResult.value as { ok?: unknown } | null)?.ok !== false)
+const restoreStep = computed(() => (restoreResult.value !== undefined ? 3 : dryOk.value ? 2 : 1))
+const canRestore = computed(() => auth.can('backups:restore'))
+const canWrite = computed(() => auth.can('backups:write'))
+
+// --- table --------------------------------------------------------------------
+// phones: one stacked column (time and status; kind · size · storage; actions)
+const mobileColumns = computed<DataTableColumns<BackupRecord>>(() => [
+  {
+    key: 'entry',
+    title: t('fields.created_at'),
+    render: (b) =>
+      h('div', { class: 'flex min-w-0 flex-col gap-1.5 py-0.5' }, [
+        h('div', { class: 'flex min-w-0 items-center gap-2' }, [
+          h(TimeText, { value: b.created_at, mode: 'both', class: 'min-w-0 flex-1' }),
+          h('span', { title: b.error || undefined, class: 'flex-none' }, [h(StatusTag, { value: b.status })]),
+        ]),
+        h('div', { class: 'flex flex-wrap items-center gap-x-3 text-[12.5px] text-ink-2' }, [
+          h('span', enumLabel(b.kind) || '—'),
+          h('span', { class: 'num' }, b.size ? formatBytes(b.size) : '—'),
+          h('span', { class: 'inline-flex items-center gap-1' }, [
+            enumLabel(b.storage) || '—',
+            b.encrypted ? h(Lock, { size: 13, class: 'text-ink-3', 'aria-label': t('fields.encrypted') }) : null,
+          ]),
+        ]),
+        b.status !== 'failed'
+          ? h('div', { class: 'flex gap-2' }, [
+              h(
+                NButton,
+                { size: 'small', secondary: true, class: 'flex-1', loading: downloading.value === b.id, onClick: () => download(b) },
+                { icon: () => h(Download, { size: 15 }), default: () => t('bak.download') },
+              ),
+              canRestore.value
+                ? h(
+                    NButton,
+                    { size: 'small', secondary: true, type: 'warning', class: 'flex-1', onClick: () => openRestore(b) },
+                    { icon: () => h(RotateCcw, { size: 15 }), default: () => t('bak.restore') },
+                  )
+                : null,
+            ])
+          : null,
+      ]),
+  },
+])
+
+const columns = computed<DataTableColumns<BackupRecord>>(() => [
+  { key: 'created_at', title: t('fields.created_at'), width: 150, render: (b) => h(TimeText, { value: b.created_at, mode: 'both' }) },
+  { key: 'kind', title: t('fields.kind'), width: 80, render: (b) => enumLabel(b.kind) || '—' },
+  { key: 'status', title: t('fields.status'), width: 90, render: (b) => h('span', { title: b.error || undefined }, [h(StatusTag, { value: b.status })]) },
+  { key: 'size', title: t('fields.size'), width: 90, render: (b) => h('span', { class: 'num' }, b.size ? formatBytes(b.size) : '—') },
+  {
+    key: 'storage',
+    title: t('fields.storage'),
+    width: 100,
+    render: (b) =>
+      h('span', { class: 'flex items-center gap-1.5' }, [
+        h('span', null, enumLabel(b.storage) || '—'),
+        b.encrypted ? h(Lock, { size: 13, class: 'text-ink-3', 'aria-label': t('fields.encrypted') }) : null,
+      ]),
+  },
+  {
+    key: 'sha256',
+    title: 'SHA-256',
+    minWidth: 150,
+    render: (b) => (b.sha256 ? h(CopyText, { text: b.sha256, display: `${b.sha256.slice(0, 16)}…` }) : h('span', { class: 'text-ink-3' }, '—')),
+  },
+  { key: 'created_by', title: t('fields.created_by'), width: 110, render: (b) => h(RefLink, { resource: 'admins', id: b.created_by || null }) },
+  {
+    key: 'actions',
+    title: '',
+    width: 170,
+    fixed: isMobile.value ? undefined : 'right',
+    render: (b) =>
+      h('div', { class: 'flex justify-end gap-1' }, [
+        b.status !== 'failed'
+          ? h(
+              NButton,
+              { size: 'tiny', quaternary: true, loading: downloading.value === b.id, onClick: () => download(b) },
+              { icon: () => h(Download, { size: 14 }), default: () => t('bak.download') },
+            )
+          : null,
+        canRestore.value && b.status !== 'failed'
+          ? h(
+              NButton,
+              { size: 'tiny', quaternary: true, type: 'warning', onClick: () => openRestore(b) },
+              { icon: () => h(RotateCcw, { size: 14 }), default: () => t('bak.restore') },
+            )
+          : null,
+      ]),
+  },
+])
+
+const pagination = computed(() => ({
+  page: page.value,
+  pageSize: pageSize.value,
+  itemCount: list.data.value?.meta.total ?? 0,
+  showSizePicker: true,
+  pageSizes: [20, 50, 100],
+  simple: isMobile.value,
+}))
+
+function onPage(p: number) {
+  page.value = p
+  void list.reload()
+}
+
+function onPageSize(s: number) {
+  pageSize.value = s
+  page.value = 1
+  void list.reload()
+}
+</script>
+
+<template>
+  <div class="flex flex-col gap-5">
+    <PageHeader :title="t('bak.title')">
+      <NButton v-if="canWrite" type="primary" @click="createShow = true">
+        <template #icon><DatabaseBackup :size="16" /></template>
+        {{ t('bak.create') }}
+      </NButton>
+    </PageHeader>
+
+    <section class="m-panel overflow-hidden">
+      <div class="border-b border-line px-4 py-2.5">
+        <h2 class="m-0 text-[14px] font-semibold">{{ t('bak.listTitle') }}</h2>
+      </div>
+      <AsyncState
+        :loading="list.loading.value && !rows.length"
+        :error="list.error.value"
+        :empty="!list.loading.value && !list.error.value && !rows.length"
+        path="/api/v1/admin/backups"
+        @retry="list.run"
+      >
+        <NDataTable
+          remote
+          size="small"
+          :bordered="false"
+          :columns="isMobile ? mobileColumns : columns"
+          :data="rows"
+          :loading="list.loading.value"
+          :row-key="(b: BackupRecord) => b.id"
+          :pagination="pagination"
+          :scroll-x="isMobile ? undefined : 940"
+          table-layout="fixed"
+          @update:page="onPage"
+          @update:page-size="onPageSize"
+        />
+      </AsyncState>
+      <div v-if="!canRestore" class="border-t border-line px-4 py-2 text-[12px] text-ink-3">{{ t('bak.noRestorePerm') }}</div>
+    </section>
+
+    <section class="m-panel p-5">
+      <h2 class="m-0 mb-1 text-[15px] font-semibold">{{ t('bak.settingsTitle') }}</h2>
+      <BackupSettingsForm />
+    </section>
+
+    <NModal v-model:show="createShow" preset="card" :title="t('bak.createTitle')" style="width: min(440px, calc(100vw - 32px))">
+      <div class="flex flex-col gap-4">
+        <NRadioGroup v-model:value="createKind" :name="'backup-kind'">
+          <div class="flex flex-col gap-2">
+            <div
+              v-for="k in (['full', 'config'] as const)"
+              :key="k"
+              class="cursor-pointer rounded-md border px-3 py-2.5 transition-colors"
+              :class="createKind === k ? 'border-brand bg-brand-softer' : 'border-line'"
+              @click="createKind = k"
+            >
+              <NRadio :value="k">
+                <span class="font-medium">{{ enumLabel(k) }}</span>
+              </NRadio>
+              
+            </div>
+          </div>
+        </NRadioGroup>
+        <div class="flex justify-end gap-2">
+          <NButton :disabled="creating" @click="createShow = false">{{ t('common.cancel') }}</NButton>
+          <NButton type="primary" :loading="creating" @click="create">{{ t('bak.create') }}</NButton>
+        </div>
+      </div>
+    </NModal>
+
+    <NModal
+      v-model:show="restoreShow"
+      preset="card"
+      :title="t('bak.restoreTitle')"
+      :mask-closable="!restoring && !dryRunning"
+      style="width: min(640px, calc(100vw - 32px))"
+    >
+      <div v-if="restoreTarget" class="flex flex-col gap-4">
+        <dl class="m-kv">
+          <dt>{{ t('fields.created_at') }}</dt>
+          <dd><TimeText :value="restoreTarget.created_at" mode="absolute" /></dd>
+          <dt>{{ t('fields.kind') }}</dt>
+          <dd>{{ enumLabel(restoreTarget.kind) || '—' }}</dd>
+          <dt>{{ t('fields.size') }}</dt>
+          <dd class="num">{{ formatBytes(restoreTarget.size) }}</dd>
+          <dt>SHA-256</dt>
+          <dd class="mono break-all text-[12px]">{{ restoreTarget.sha256 || '—' }}</dd>
+        </dl>
+        <NSteps :current="restoreStep" size="small">
+          <NStep :title="t('bak.dryRun')" />
+          <NStep :title="t('bak.restoreRun')" />
+        </NSteps>
+
+        <div class="flex flex-col gap-2">
+          <div>
+            <NButton secondary :loading="dryRunning" :disabled="restoring || restoreResult !== undefined" @click="runDry">
+              {{ t('bak.dryRunRun') }}
+            </NButton>
+          </div>
+          <AsyncState v-if="dryError" :error="dryError" :path="`/api/v1/admin/backups/${restoreTarget.id}/restore`" compact @retry="runDry" />
+          <template v-else-if="dryResult !== undefined">
+            <NAlert :type="dryOk ? 'success' : 'error'" :show-icon="false" class="text-[12.5px]">
+              {{ dryOk ? t('bak.dryRunOk') : t('bak.dryRunFailed') }}
+            </NAlert>
+            <CodeBlock v-if="dryResult" :code="dryResult" max-height="220px" />
+          </template>
+        </div>
+
+        <div v-if="dryOk && restoreResult === undefined" class="flex flex-col gap-2 rounded-md border border-bad/40 bg-bad-soft p-3">
+          <p class="m-0 text-[12.5px] text-ink">{{ t('bak.restoreConfirm', { word: CONFIRM_WORD }) }}</p>
+          <div class="flex flex-wrap items-center gap-2">
+            <NInput v-model:value="confirmText" class="mono" :placeholder="CONFIRM_WORD" style="max-width: 220px" />
+            <NButton type="error" :loading="restoring" :disabled="confirmText !== CONFIRM_WORD" @click="runRestore">
+              {{ restarting ? t('bak.restarting') : t('bak.restoreRun') }}
+            </NButton>
+          </div>
+        </div>
+
+        <template v-if="restoreResult !== undefined">
+          <NAlert type="success" :show-icon="false" class="text-[12.5px]">{{ t('bak.restoreDone') }}</NAlert>
+          <CodeBlock v-if="restoreResult" :code="restoreResult" max-height="200px" />
+        </template>
+
+        <div class="flex justify-end">
+          <NButton :disabled="restoring" @click="restoreShow = false">{{ t('common.close') }}</NButton>
+        </div>
+      </div>
+    </NModal>
+  </div>
+</template>
