@@ -115,12 +115,15 @@ describe('server cards', () => {
       running: true,
       version: '25.1.30',
       error: '',
+      stopped: false,
     })
     expect(xrayRuntime(server({ last_metrics: { cores: [{ kind: 'xray', running: false, error: 'exit 1' }] } }))).toEqual({
       running: false,
       version: '',
       error: 'exit 1',
+      stopped: false,
     })
+    expect(xrayRuntime(server({ last_metrics: { cores: [{ kind: 'xray', running: false, stopped: true }] } }))?.stopped).toBe(true)
   })
 
   it('reports configuration sync', () => {

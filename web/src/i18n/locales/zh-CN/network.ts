@@ -291,6 +291,10 @@ export default {
     },
   },
   outb: {
+    testAll: '全部测试',
+    testAllNone: '没有可测试的出站',
+    testAllStarted: '已开始测试 {n} 个出站',
+    fallbackHint: '成员都不可用时使用',
     subtitle: '流量的出口：直连、代理、落地、节点、外部节点、WireGuard、出站组与自定义配置。',
     testTitle: '测试出站 {name}',
     testServer: '执行测试的服务器',
@@ -330,7 +334,6 @@ export default {
     kindHint: '落地出站请使用「一键落地」创建',
     proxyParams: '代理参数',
     membersHint: '组内成员出站，按策略选择',
-    lbPolicyHint: '可复用的负载均衡策略，优先于上面的策略',
     customHint: '原始内核出站 JSON，保存前由后端校验',
     viaHint: '通过另一个出站拨号（链式），后端会检测环路',
     sourceIpHint: '从指定本机 IP 发出（sendThrough）',

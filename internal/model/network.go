@@ -59,6 +59,7 @@ type Outbound struct {
 	ViaOutboundID    *string                `gorm:"size:40;index" json:"via_outbound_id"` // chain: dial through
 	Members          JSON[[]string]         `json:"members"`
 	Strategy         string                 `gorm:"size:32" json:"strategy"`
+	FallbackID       *string                `gorm:"size:40" json:"fallback_id"` // group: used when no member can be picked (兜底出站)
 	LBPolicyID       *string                `gorm:"size:40" json:"lb_policy_id"`
 	NodeID           *string                `gorm:"size:40;index" json:"node_id"`
 	ExternalNodeID   *string                `gorm:"size:40;index" json:"external_node_id"`

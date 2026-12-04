@@ -92,6 +92,7 @@
 | DNS 联动 | 健康变化时摘除 / 恢复 A/AAAA；至少慢一个 TTL |
 
 - 已有 TCP 连接不保证无损迁移；维护模式只移走新连接。
+- 可复用的负载均衡策略在“转发 → 负载均衡”。转发链的边选了策略时，这一层转发规则用策略的算法、参数和健康检查；被转发链引用的策略不能删除。
 
 ## 服务端路由
 
@@ -99,7 +100,12 @@
 - 界面只在服务器弹窗里编辑；其他作用域后端支持。
 - 服务器的规则对这台服务器上的全部用户生效，不加用户条件。
 - 动作“指定节点”（`{"type":"node","node_id":…}`）只需选节点，像“从节点创建出站”：保存规则时面板自动建好到该节点的出站。另一台受管服务器的节点建落地出站（内部链路凭据，命名“落地 → 节点”），外部节点建外部出站（“出口 → 节点”）。服务器作用域的出站只属于这台服务器，其他作用域的出站所有服务器可用。不能选同一台服务器上的节点。
-- 快速添加里的“AI 分流”“流媒体分流”只弹出选择节点。
+- 快速添加里的“AI 分流”“流媒体分流”“TikTok 解锁”只弹出选择节点；“防止送中”（google、meta）和“测速分流”（category-speedtest）走本机 WARP，需先安装 WARP。
+- 出站页“全部测试”从这台服务器测试它的全部出站（出站组、拒绝、DNS 除外）。
+- “AI 分流”匹配 geosite：openai、anthropic、google-gemini、xai、perplexity、category-ai-!cn。
+- “流媒体分流”匹配 geosite：netflix、disney、hbo、youtube、tiktok、primevideo、hulu、apple-tvplus、discoveryplus、dazn、spotify、twitch、bbc、abema、niconico、bahamut、viu、tvb、mytvsuper、kktv、litv。
+- 新加的快速规则若只匹配已有规则 geosite 的一部分（TikTok 之于流媒体），放到那条规则前面。
+- 服务器的“负载均衡”是它的出站组（Xray balancer）：成员出站 + 策略（随机、轮询、最低延迟、最低负载、故障转移）+ 可选兜底出站（成员都不可用时使用），规则动作选这个出站组即可。除随机、轮询外都会为成员开启 observatory 探测。故障转移只能是两个出站（主用、备用）；出站组的成员不能是另一个出站组。
 - 按域名 / GeoSite / 规则集 / 协议匹配的规则依赖嗅探：有这类规则时入站一律开启嗅探（不看节点的嗅探开关），客户端只发 IP 也能命中。按域名把流量送去其他服务器的规则还会让入站用嗅探到的域名替换目标（`routeOnly: false`），由出口服务器自己解析：客户端解析出的 IPv6 地址、或只有本机能用的解锁 DNS 地址在出口服务器上不可用。
 
 编译顺序：
@@ -132,8 +138,21 @@
   - `scope=sub` 每个目标建一个路由子节点。
   - 目标：其他服务器的落地节点（`landing_node_ids`，需 `outbounds:write`）、出站 / 出站组、路由策略（仅子节点）。
 
+## Xray 管理
+
+服务器弹窗 → Xray → 配置：
+
+- 服务控制：启动、停止、重启（任务 `core.start` / `core.stop` / `core.restart`）。停止后保持停止，新配置和 Agent 重启都不会让它运行。
+- 指标统计（Xray `metrics`，`127.0.0.1:11111`）、gRPC（Xray `api`，`127.0.0.1:10085`），只监听本机；流量统计始终开启（用户流量靠它计）。需要 Agent 0.1.1。
+- 日志级别。
+- 自定义配置（`core_instances.overrides`）合并到生成的配置上：对象逐键合并，`null` 删除字段；`inbounds` / `outbounds` / `routing.balancers` 按 `tag` 合并（同 tag 合并进原有项，新 tag 加在后面）；`routing.rules` 放在生成的规则前面。用户流量统计的 `stats` / `policy` 开关合并后恢复。Xray 拒绝的配置由 Agent 回滚，错误显示在服务器的同步状态里。
+- “生效配置”是合并后下发给 Agent 的完整配置（凭据已打码）。
+
 ## DNS
 
-- 服务端：`dns_policies` 编译进 Xray。
+- 没有 DNS 策略时按服务器的 DNS 模式：自动（默认）——Agent 检测到系统解析返回 Fake-IP（198.18.0.0/15）或解析不通时改用直连 DoH，见 [AGENT.md](AGENT.md)；系统——不写 `dns` 段。DNS 页显示检测结果，可重新检测。
+- 服务端：`dns_policies` 编译进 Xray。服务器地址支持 `udp://` `tcp://` `https://` `quic://` 和 `local`；Xray 没有 DNS over TLS，`tls://` 只能用于客户端 DNS。
+- 默认服务器排在最前（Xray 按顺序查询）；规则指向 `local` 的域名用系统解析器。
+- 可选：过期缓存先返回（`serveStale`）、并行查询、禁用回退、命中后不回退、读取系统 hosts、客户端子网（EDNS `clientIp`）。
 - 服务器自身域名固定走 `bootstrap` 直连 DNS，防循环。
 - 客户端 DNS 在订阅模板里配。

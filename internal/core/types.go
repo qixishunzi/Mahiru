@@ -42,6 +42,7 @@ type OutboundInput struct {
 	Via            string           `json:"via,omitempty"` // tag of outbound to dial through
 	Members        []string         `json:"members,omitempty"`
 	Strategy       string           `json:"strategy,omitempty"` // group: random round_robin least_ping failover least_load url_test
+	Fallback       string           `json:"fallback,omitempty"` // group: tag used when no member can be picked
 	Custom         map[string]any   `json:"-"`
 	DomainStrategy string           `json:"domain_strategy,omitempty"`
 	ProbeURL       string           `json:"probe_url,omitempty"`
@@ -78,6 +79,9 @@ type DNSInput struct {
 	Strategy     string
 	DisableCache bool
 	Final        string
+	// see model.DNSPolicy
+	ServeStale, ParallelQuery, DisableFallback, DisableFallbackIfMatch, UseSystemHosts bool
+	ClientIP                                                                           string
 }
 
 // Features gates optional core features detected on the server.

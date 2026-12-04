@@ -53,10 +53,10 @@
 | 代理 | 用户凭据、内部链路凭据、REALITY 私钥、SS 2022 密钥、出站代理参数、外部节点、外部订阅 URL |
 | 网络 | WireGuard 私钥和预共享密钥、WARP 令牌 |
 | 证书与域名 | TLS 私钥、DNS 服务商凭据 |
-| 其他 | 通知渠道、Turnstile Secret Key、系统设置里的 Telegram / SMTP / 备份（含 S3、WebDAV 凭据） |
+| 其他 | 通知渠道、Turnstile Secret Key、系统设置里的 Telegram / SMTP / 备份（含 S3、R2、WebDAV、Google Drive 凭据） |
 
 - API 输出里 secret 字段显示 `******`；提交原样 `******` = 不改。
-- 备份可用独立口令加密；恢复敏感字段需要原主密钥。
+- 备份包含主密钥，可用独立口令加密；备份文件要像主密钥一样保管。
 
 ## 输入与网络
 

@@ -91,7 +91,6 @@ export interface CreateUserInput {
   /** Optional plan assigned right after creation. */
   plan_id?: string
   remark?: string
-  parent_id?: string | null
 }
 
 export interface ImportUserResult {

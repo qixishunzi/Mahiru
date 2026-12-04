@@ -53,6 +53,7 @@ export const adminNav: NavSection[] = [
       { key: 'forwardChains', route: 'forward-chains', perms: ['chains:read'] },
       { key: 'privateLinks', route: 'private-links', perms: ['private_links:read', 'wireguard:read'] },
       { key: 'proxyChains', route: 'proxy-chains', perms: ['chains:read', 'outbounds:read'] },
+      { key: 'loadBalance', route: 'lb-policies', perms: ['lb_policies:read'] },
     ],
   },
   {

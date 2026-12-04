@@ -9,13 +9,14 @@ import {
   NModal,
   NRadio,
   NRadioGroup,
+  NSpin,
   NStep,
   NSteps,
   type DataTableColumns,
 } from 'naive-ui'
-import { DatabaseBackup, Download, Lock, RotateCcw } from '@lucide/vue'
+import { CloudDownload, DatabaseBackup, Download, Lock, RotateCcw, Upload } from '@lucide/vue'
 import type { BackupRecord } from '@/api/types'
-import { systemApi, type RestoreResult } from '@/api/system'
+import { systemApi, type RemoteBackupSource, type RestoreResult } from '@/api/system'
 import { useAsync, usePolling } from '@/composables/useAsync'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { useAuthStore } from '@/stores/auth'
@@ -62,6 +63,69 @@ async function create() {
   }
 }
 
+const storageText = (s: string) =>
+  (s || '')
+    .split(',')
+    .filter(Boolean)
+    .map((x) => enumLabel(x))
+    .join(' · ') || '—'
+
+// --- upload -----------------------------------------------------------------
+const fileInput = ref<HTMLInputElement | null>(null)
+const uploading = ref(false)
+
+async function onFile(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  uploading.value = true
+  try {
+    await systemApi.uploadBackup(file)
+    feedback.success(t('bak.uploaded'))
+    page.value = 1
+    await list.reload()
+  } catch (e) {
+    reportError(e)
+  } finally {
+    uploading.value = false
+  }
+}
+
+// --- import from the cloud ----------------------------------------------------
+const cloudShow = ref(false)
+const cloudLoading = ref(false)
+const cloudSources = ref<RemoteBackupSource[] | null>(null)
+const importing = ref<string | null>(null)
+
+async function openCloud() {
+  cloudShow.value = true
+  cloudSources.value = null
+  cloudLoading.value = true
+  try {
+    cloudSources.value = await systemApi.remoteBackups()
+  } catch (e) {
+    reportError(e)
+  } finally {
+    cloudLoading.value = false
+  }
+}
+
+async function importCloud(target: string, name: string) {
+  importing.value = `${target}/${name}`
+  try {
+    await systemApi.importRemoteBackup(target, name)
+    feedback.success(t('bak.imported'))
+    cloudShow.value = false
+    page.value = 1
+    await list.reload()
+  } catch (e) {
+    reportError(e)
+  } finally {
+    importing.value = null
+  }
+}
+
 // --- download ---------------------------------------------------------------
 const downloading = ref<string | null>(null)
 
@@ -85,6 +149,7 @@ const dryRunning = ref(false)
 const dryResult = ref<RestoreResult | undefined>(undefined)
 const dryError = shallowRef<unknown>(null)
 const confirmText = ref('')
+const passphrase = ref('')
 const restoring = ref(false)
 const restoreResult = ref<RestoreResult | undefined>(undefined)
 
@@ -93,6 +158,7 @@ function openRestore(b: BackupRecord) {
   dryResult.value = undefined
   dryError.value = null
   confirmText.value = ''
+  passphrase.value = ''
   restoreResult.value = undefined
   restoreShow.value = true
 }
@@ -102,7 +168,7 @@ async function runDry() {
   dryRunning.value = true
   dryError.value = null
   try {
-    dryResult.value = await systemApi.restoreBackup(restoreTarget.value.id, true)
+    dryResult.value = await systemApi.restoreBackup(restoreTarget.value.id, true, passphrase.value)
   } catch (e) {
     dryResult.value = undefined
     dryError.value = e
@@ -130,7 +196,7 @@ async function runRestore() {
   if (!restoreTarget.value || confirmText.value !== CONFIRM_WORD) return
   restoring.value = true
   try {
-    const r = await systemApi.restoreBackup(restoreTarget.value.id, false)
+    const r = await systemApi.restoreBackup(restoreTarget.value.id, false, passphrase.value)
     // the panel restarts to swap the database in: wait until it answers again
     restarting.value = true
     await waitForPanel()
@@ -167,7 +233,7 @@ const mobileColumns = computed<DataTableColumns<BackupRecord>>(() => [
           h('span', enumLabel(b.kind) || '—'),
           h('span', { class: 'num' }, b.size ? formatBytes(b.size) : '—'),
           h('span', { class: 'inline-flex items-center gap-1' }, [
-            enumLabel(b.storage) || '—',
+            storageText(b.storage),
             b.encrypted ? h(Lock, { size: 13, class: 'text-ink-3', 'aria-label': t('fields.encrypted') }) : null,
           ]),
         ]),
@@ -202,7 +268,7 @@ const columns = computed<DataTableColumns<BackupRecord>>(() => [
     width: 100,
     render: (b) =>
       h('span', { class: 'flex items-center gap-1.5' }, [
-        h('span', null, enumLabel(b.storage) || '—'),
+        h('span', null, storageText(b.storage)),
         b.encrypted ? h(Lock, { size: 13, class: 'text-ink-3', 'aria-label': t('fields.encrypted') }) : null,
       ]),
   },
@@ -262,10 +328,19 @@ function onPageSize(s: number) {
 <template>
   <div class="flex flex-col gap-5">
     <PageHeader :title="t('bak.title')">
+      <NButton v-if="canWrite" @click="openCloud">
+        <template #icon><CloudDownload :size="16" /></template>
+        {{ t('bak.fromCloud') }}
+      </NButton>
+      <NButton v-if="canWrite" :loading="uploading" @click="fileInput?.click()">
+        <template #icon><Upload :size="16" /></template>
+        {{ t('bak.upload') }}
+      </NButton>
       <NButton v-if="canWrite" type="primary" @click="createShow = true">
         <template #icon><DatabaseBackup :size="16" /></template>
         {{ t('bak.create') }}
       </NButton>
+      <input ref="fileInput" type="file" class="hidden" @change="onFile" />
     </PageHeader>
 
     <section class="m-panel overflow-hidden">
@@ -327,6 +402,31 @@ function onPageSize(s: number) {
       </div>
     </NModal>
 
+    <NModal v-model:show="cloudShow" preset="card" :title="t('bak.fromCloud')" style="width: min(640px, calc(100vw - 32px))">
+      <div v-if="cloudLoading" class="flex justify-center py-8"><NSpin /></div>
+      <div v-else-if="cloudSources && !cloudSources.length" class="py-6 text-center text-[13px] text-ink-3">{{ t('bak.noCloudTarget') }}</div>
+      <div v-else-if="cloudSources" class="flex max-h-[60vh] flex-col gap-4 overflow-y-auto">
+        <section v-for="s in cloudSources" :key="s.target">
+          <div class="m-eyebrow mb-2">{{ enumLabel(s.target) }}</div>
+          <div v-if="s.error" class="text-[12.5px] text-bad">{{ s.error }}</div>
+          <div v-else-if="!s.files.length" class="text-[12.5px] text-ink-3">{{ t('bak.noCloudBackups') }}</div>
+          <div v-else class="flex flex-col divide-y divide-line rounded-md border border-line">
+            <div v-for="f in s.files" :key="f.name" class="flex items-center gap-3 px-3 py-2">
+              <div class="min-w-0 flex-1">
+                <div class="mono truncate text-[12.5px]">{{ f.name }}</div>
+                <div class="text-[12px] text-ink-3">
+                  <TimeText :value="f.modified" mode="absolute" /><span v-if="f.size"> · {{ formatBytes(f.size) }}</span>
+                </div>
+              </div>
+              <NButton size="small" :loading="importing === `${s.target}/${f.name}`" :disabled="!!importing" @click="importCloud(s.target, f.name)">
+                {{ t('bak.import') }}
+              </NButton>
+            </div>
+          </div>
+        </section>
+      </div>
+    </NModal>
+
     <NModal
       v-model:show="restoreShow"
       preset="card"
@@ -345,6 +445,16 @@ function onPageSize(s: number) {
           <dt>SHA-256</dt>
           <dd class="mono break-all text-[12px]">{{ restoreTarget.sha256 || '—' }}</dd>
         </dl>
+        <NInput
+          v-if="restoreTarget.encrypted"
+          v-model:value="passphrase"
+          type="password"
+          show-password-on="click"
+          :placeholder="t('bak.passphrase')"
+          :disabled="restoring || restoreResult !== undefined"
+          :input-props="{ autocomplete: 'off' }"
+          @update:value="dryResult = undefined"
+        />
         <NSteps :current="restoreStep" size="small">
           <NStep :title="t('bak.dryRun')" />
           <NStep :title="t('bak.restoreRun')" />

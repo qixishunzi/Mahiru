@@ -8,10 +8,11 @@ import HealthCheckEditor from '@/components/network/HealthCheckEditor.vue'
 import LbParamsEditor from '@/components/network/LbParamsEditor.vue'
 import type { ResourceOverrides } from '@/components/resource/types'
 
-// Reusable load balancing / high availability policies (NETWORK.md):
-// strategy, hysteresis / cooldown / drain parameters and the health check.
+// Reusable load balancing / high availability policies (NETWORK.md) that
+// forward chain edges name: strategy, hysteresis / cooldown / drain
+// parameters and the health check. (A server's Xray balancers are its
+// outbound groups: 服务器 → 路由 → 负载均衡.)
 
-// `embedded`: shown inside a server's routing tab (balancers are shared by every server's rules)
 defineProps<{ embedded?: boolean }>()
 const { t } = useI18n()
 const asPolicy = (r: ResourceRow) => r as unknown as LBPolicy

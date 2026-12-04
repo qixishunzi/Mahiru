@@ -51,6 +51,8 @@ var migrations = []Migration{
 	// daily traffic counters on the panel's calendar days (site time zone),
 	// rebuilt from the hourly ones
 	{Version: 12, Name: "local-days", Up: localDays},
+	// rules made from the AI / 流媒体分流 quick rules get the services added since (TikTok …)
+	{Version: 13, Name: "quick-rule-sites", Up: quickRuleSites},
 }
 
 const fingerprintKey = "schema.fingerprint"

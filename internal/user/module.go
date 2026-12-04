@@ -49,7 +49,6 @@ func Register(d *deps.Deps) {
 		Fields: []crud.Field{
 			{Name: "username", Type: crud.TString, Required: true, List: true, Search: true, Sort: true, Immutable: true},
 			{Name: "email", Type: crud.TString, List: true, Search: true},
-			{Name: "parent_id", Type: crud.TRef, Ref: "users", Filter: true},
 			{Name: "status", Type: crud.TEnum, Enum: []string{"active", "disabled", "banned"}, List: true, Filter: true},
 			{Name: "banned_reason", Type: crud.TString},
 			{Name: "speed_up_bps", Type: crud.TBps, Min: crud.I64(0), Group: "limits"},
@@ -73,9 +72,6 @@ func Register(d *deps.Deps) {
 			}
 			if u.Email != nil && *u.Email == "" {
 				u.Email = nil
-			}
-			if pid := model.Deref(u.ParentID); pid != "" && pid == u.ID {
-				return httpx.InvalidField("parent_id", "a user cannot be its own parent")
 			}
 			return nil
 		},
@@ -231,13 +227,12 @@ func cascadeUser(c *crud.Ctx, tx *gorm.DB, u *model.User) error {
 }
 
 type createInput struct {
-	Username string  `json:"username"`
-	Email    string  `json:"email"`
-	Password string  `json:"password"`
-	GroupID  string  `json:"group_id"`
-	PlanID   string  `json:"plan_id"`
-	Remark   string  `json:"remark"`
-	ParentID *string `json:"parent_id"`
+	Username string `json:"username"`
+	Email    string `json:"email"`
+	Password string `json:"password"`
+	GroupID  string `json:"group_id"`
+	PlanID   string `json:"plan_id"`
+	Remark   string `json:"remark"`
 }
 
 // CreateUser creates a user (shared by admin, registration and import).
@@ -255,7 +250,7 @@ func CreateUser(tx *gorm.DB, in createInput, actor string) (*model.User, error) 
 	if err != nil {
 		return nil, err
 	}
-	u := &model.User{Username: in.Username, PasswordHash: hash, Status: model.StatusActive, RatioNum: 1, RatioDen: 1, Remark: in.Remark, ParentID: in.ParentID}
+	u := &model.User{Username: in.Username, PasswordHash: hash, Status: model.StatusActive, RatioNum: 1, RatioDen: 1, Remark: in.Remark}
 	if e := strings.TrimSpace(in.Email); e != "" {
 		if !strings.Contains(e, "@") {
 			return nil, httpx.InvalidField("email", "invalid email")

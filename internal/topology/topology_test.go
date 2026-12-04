@@ -201,3 +201,29 @@ func TestReverseTunnelToNATLanding(t *testing.T) {
 		t.Fatal("a relay without a tunnel cannot reach a landing with no address")
 	}
 }
+
+// An edge that names a load balancing policy takes its strategy, parameters
+// and health check.
+func TestEdgeLBPolicy(t *testing.T) {
+	g := threeLayer()
+	g.Edges[0].LBPolicyID = "lbp_1"
+	e := env()
+	e.LBPolicies = map[string]*model.LBPolicy{"lbp_1": {Base: model.Base{ID: "lbp_1"}, Strategy: "lowest_latency",
+		Params:      model.J(model.LBParams{HysteresisPct: 20}),
+		HealthCheck: model.J(model.HealthCheckSpec{Enabled: true, Kind: "http", IntervalSec: 5})}}
+	p, err := Compile(g, e, alloc())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range p.Rules {
+		if r.GraphNodeID != "e" {
+			if r.Strategy == "lowest_latency" {
+				t.Fatalf("the policy belongs to the entry layer only: %+v", r)
+			}
+			continue
+		}
+		if r.Strategy != "lowest_latency" || r.LB.HysteresisPct != 20 || r.HealthCheck.Kind != "http" || r.HealthCheck.IntervalSec != 5 {
+			t.Fatalf("entry rule did not take the policy: %+v", r)
+		}
+	}
+}

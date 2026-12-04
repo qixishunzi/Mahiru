@@ -111,7 +111,6 @@ export default {
       assignHint: '为选中的 {n} 个用户各分配一个新的权益实例。',
     },
     viewMembers: '查看成员',
-    subaccountOf: '子账户，归属于',
     bannedReason: '封禁原因：{reason}',
     actions: {
       resetPassword: '重置密码',
@@ -270,6 +269,8 @@ export default {
       count: '{n} 个连接',
       conns: '{n} 个连接',
       direct: '本机直出',
+      allServers: '全部服务器',
+      allUsers: '全部用户',
     },
     today: '今天',
     days7: '近 7 天',

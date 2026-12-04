@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, h, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { FileUp, FileText, RefreshCw, Send, ShieldX, Stamp } from '@lucide/vue'
+import { FileUp, FileText, Globe, RefreshCw, Send, ShieldX, Stamp } from '@lucide/vue'
 import type { Certificate, ResourceRow } from '@/api/types'
 import { configApi, summarizeResult, type ActionResult } from '@/api/config'
 import { confirmDialog, feedback } from '@/services/feedback'
@@ -11,6 +11,7 @@ import ExpiryText from '@/components/config/ExpiryText.vue'
 import CertificateImportModal from '@/components/config/CertificateImportModal.vue'
 import CertificateRequestModal from '@/components/config/CertificateRequestModal.vue'
 import CertificateDetailDrawer from '@/components/config/CertificateDetailDrawer.vue'
+import PanelProxyDialog from '@/components/config/PanelProxyDialog.vue'
 
 const { t } = useI18n()
 
@@ -18,6 +19,7 @@ const page = ref<InstanceType<typeof ResourcePage> | null>(null)
 const importShow = ref(false)
 const requestShow = ref(false)
 const detailShow = ref(false)
+const proxyShow = ref(false)
 const detail = shallowRef<Certificate | null>(null)
 
 const asCert = (row: ResourceRow) => row as unknown as Certificate
@@ -57,6 +59,15 @@ const overrides = computed<ResourceOverrides>(() => ({
       perm: 'certificates:write',
       handler: () => {
         importShow.value = true
+      },
+    },
+    {
+      key: 'panel-proxy',
+      label: t('panelProxy.button'),
+      icon: Globe,
+      perm: 'settings:write',
+      handler: () => {
+        proxyShow.value = true
       },
     },
   ],
@@ -160,5 +171,6 @@ function onCreated() {
     <CertificateImportModal v-model:show="importShow" @done="onCreated" />
     <CertificateRequestModal v-model:show="requestShow" @done="onCreated" />
     <CertificateDetailDrawer v-model:show="detailShow" :cert="detail" />
+    <PanelProxyDialog v-model:show="proxyShow" />
   </div>
 </template>

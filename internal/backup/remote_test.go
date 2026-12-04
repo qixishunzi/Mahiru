@@ -66,7 +66,7 @@ func TestWebDAVProbe(t *testing.T) {
 	}))
 	defer srv.Close()
 	b := settings.Backup{Storage: "webdav", WebDAV: map[string]string{"url": srv.URL + "/bk", "username": "u", "password": "pw"}}
-	if err := remotePut(context.Background(), b, "probe.txt", []byte("x")); err != nil {
+	if err := remotePut(context.Background(), nil, b, "probe.txt", []byte("x")); err != nil {
 		t.Fatal(err)
 	}
 	if err := remoteDelete(context.Background(), b, "probe.txt"); err != nil {
@@ -76,7 +76,7 @@ func TestWebDAVProbe(t *testing.T) {
 		t.Fatalf("calls %v", calls)
 	}
 	b.WebDAV["password"] = "wrong"
-	if err := remotePut(context.Background(), b, "probe.txt", []byte("x")); err == nil {
+	if err := remotePut(context.Background(), nil, b, "probe.txt", []byte("x")); err == nil {
 		t.Fatal("a refused upload must fail")
 	}
 }

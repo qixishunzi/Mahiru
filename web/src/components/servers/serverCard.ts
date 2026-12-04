@@ -13,6 +13,8 @@ export interface XrayRuntime {
   running: boolean
   version: string
   error: string
+  /** stopped from the panel (服务器 → Xray → 停止) */
+  stopped: boolean
 }
 
 export interface ServerCardData {
@@ -86,6 +88,7 @@ export function xrayRuntime(s: Pick<Server, 'last_metrics'>): XrayRuntime | null
     running: x.running === true,
     version: typeof x.version === 'string' ? x.version : '',
     error: typeof x.error === 'string' ? x.error : '',
+    stopped: x.stopped === true,
   }
 }
 

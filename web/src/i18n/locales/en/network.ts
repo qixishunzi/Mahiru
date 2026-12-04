@@ -291,6 +291,10 @@ export default {
     },
   },
   outb: {
+    testAll: 'Test all',
+    testAllNone: 'No outbounds to test',
+    testAllStarted: 'Testing {n} outbounds',
+    fallbackHint: 'Used when no member is available',
     subtitle: 'Where traffic leaves: direct, proxies, landing links, nodes, external nodes, WireGuard, groups and custom configuration.',
     testTitle: 'Test outbound {name}',
     testServer: 'Server running the test',
@@ -330,7 +334,6 @@ export default {
     kindHint: 'Landing outbounds are created with “Landing in one step”',
     proxyParams: 'Proxy parameters',
     membersHint: 'Member outbounds, picked by the strategy',
-    lbPolicyHint: 'A reusable load balancing policy; overrides the strategy above',
     customHint: 'Raw core outbound JSON, validated by the backend before saving',
     viaHint: 'Dial through another outbound (chaining); loops are rejected',
     sourceIpHint: 'Send from this local IP (sendThrough)',

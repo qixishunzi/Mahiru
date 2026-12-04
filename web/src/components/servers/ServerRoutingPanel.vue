@@ -13,15 +13,16 @@ import { feedback, reportError } from '@/services/feedback'
 import AsyncState from '@/components/common/AsyncState.vue'
 import OutboundsPage from '@/pages/admin/outbounds/OutboundsPage.vue'
 import DnsPoliciesPage from '@/pages/admin/dns/DnsPoliciesPage.vue'
-import LbPoliciesPage from '@/pages/admin/lb/LbPoliciesPage.vue'
 import PolicyFormDrawer from '@/components/routing/PolicyFormDrawer.vue'
 import RuleFormDrawer from '@/components/routing/RuleFormDrawer.vue'
 import RulesTable from '@/components/routing/RulesTable.vue'
 import WarpCard from './WarpCard.vue'
+import XrayConfigPanel from './XrayConfigPanel.vue'
+import XrayDnsMode from './XrayDnsMode.vue'
 import RouteActionSummary from '@/components/routing/RouteActionSummary.vue'
 import { issuesByRule, sortRules } from '@/components/routing/routingModel'
 
-// A server's routing, like the Xray management of one machine: its split
+// A server's Xray management: service control and configuration, its split
 // rules (one routing policy per server), outbounds, DNS and load balancing.
 const props = defineProps<{ server: Server }>()
 const { t, te } = useI18n()
@@ -29,7 +30,7 @@ const kindLabel = (k: string) => (te(`route.issueKind.${k}`) ? t(`route.issueKin
 const auth = useAuthStore()
 const canWrite = computed(() => auth.can('routing:write'))
 
-const sub = ref<'rules' | 'outbounds' | 'dns' | 'lb'>('rules')
+const sub = ref<'config' | 'rules' | 'outbounds' | 'dns' | 'lb'>(auth.can('servers:read') ? 'config' : 'rules')
 
 // --- the server's policy and its rules -----------------------------------------
 const policy = shallowRef<RoutingPolicy | null>(null)
@@ -123,6 +124,11 @@ async function newRule() {
   ruleShow.value = true
 }
 
+const AI = ['openai', 'anthropic', 'google-gemini', 'xai', 'perplexity', 'category-ai-!cn']
+const STREAMING = [
+  'netflix', 'disney', 'hbo', 'youtube', 'tiktok', 'primevideo', 'hulu', 'apple-tvplus', 'discoveryplus', 'dazn',
+  'spotify', 'twitch', 'bbc', 'abema', 'niconico', 'bahamut', 'viu', 'tvb', 'mytvsuper', 'kktv', 'litv',
+]
 // ready-made rules: the first ones are added at once, the last ones need an outbound picked
 const QUICK: { key: string; match: RouteMatch; action: RouteAction; ask?: boolean; warp?: boolean }[] = [
   { key: 'noBt', match: { protocol: ['bittorrent'] }, action: { type: 'block' } },
@@ -130,10 +136,12 @@ const QUICK: { key: string; match: RouteMatch; action: RouteAction; ask?: boolea
   { key: 'noPrivate', match: { geoip: ['private'] }, action: { type: 'block' } },
   { key: 'noAds', match: { geosite: ['category-ads-all'] }, action: { type: 'block' } },
   { key: 'openaiDirect', match: { geosite: ['openai'] }, action: { type: 'direct' } },
-  { key: 'ai', match: { geosite: ['openai', 'anthropic', 'google-gemini'] }, action: { type: 'outbound' }, ask: true },
-  { key: 'streaming', match: { geosite: ['netflix', 'disney', 'hbo', 'youtube'] }, action: { type: 'outbound' }, ask: true },
+  { key: 'ai', match: { geosite: AI }, action: { type: 'outbound' }, ask: true },
+  { key: 'streaming', match: { geosite: STREAMING }, action: { type: 'outbound' }, ask: true },
+  { key: 'tiktok', match: { geosite: ['tiktok'] }, action: { type: 'outbound' }, ask: true },
   // Google and Meta out through WARP, so they see a Cloudflare address instead of the server's
   { key: 'viaWarp', match: { geosite: ['google', 'meta'] }, action: { type: 'outbound' }, warp: true },
+  { key: 'speedtestWarp', match: { geosite: ['category-speedtest'] }, action: { type: 'outbound' }, warp: true },
 ]
 const quickOptions = computed(() => [
   ...QUICK.filter((q) => !q.ask && !q.warp).map((q) => ({ key: q.key, label: t(`route.quick.${q.key}`) })),
@@ -206,6 +214,7 @@ async function savePick() {
       match: pick.value.match,
       action: { type: 'node', node_id: pickNode.value },
     })
+    await placeBeforeWider(p.id, r)
     feedback.success(t('route.saved'))
     pickShow.value = false
     highlight.value = r.id
@@ -214,6 +223,24 @@ async function savePick() {
     reportError(e)
   } finally {
     pickSaving.value = false
+  }
+}
+// A narrower site rule (TikTok) goes above a wider one that already has its
+// sites (流媒体), or it would never match.
+async function placeBeforeWider(policyId: string, added: RoutingRule) {
+  const sites = added.match.geosite ?? []
+  if (!sites.length) return
+  const i = rules.value.findIndex((x) => {
+    const g = x.match.geosite ?? []
+    return x.enabled && g.length > sites.length && sites.every((s) => g.includes(s))
+  })
+  if (i < 0) return
+  const ids = rules.value.map((x) => x.id)
+  ids.splice(i, 0, added.id)
+  try {
+    await routingApi.reorder(policyId, ids)
+  } catch (e) {
+    reportError(e, t('route.reorderFailed'))
   }
 }
 function editRule(r: RoutingRule) {
@@ -263,6 +290,9 @@ async function editDefault() {
 
 <template>
   <NTabs v-model:value="sub" type="segment" size="small" class="m-route-tabs">
+    <NTabPane v-if="auth.can('servers:read')" name="config" :tab="t('srv.route.config')" display-directive="if">
+      <XrayConfigPanel :server-id="server.id" :server-name="server.name" />
+    </NTabPane>
     <NTabPane name="rules" :tab="t('srv.route.rules')" display-directive="if">
       <div class="m-panel mt-3 overflow-hidden">
         <div class="flex flex-wrap items-center gap-2 px-4 py-2.5">
@@ -333,13 +363,14 @@ async function editDefault() {
       </div>
     </NTabPane>
     <NTabPane name="dns" :tab="t('srv.route.dns')" display-directive="if">
-      <div class="mt-3">
+      <div class="mt-3 flex flex-col gap-3">
+        <XrayDnsMode v-if="auth.can('servers:read')" :server-id="server.id" />
         <DnsPoliciesPage :server-id="server.id" />
       </div>
     </NTabPane>
     <NTabPane name="lb" :tab="t('srv.route.lb')" display-directive="if">
       <div class="mt-3">
-        <LbPoliciesPage embedded />
+        <OutboundsPage :server-id="server.id" groups />
       </div>
     </NTabPane>
   </NTabs>

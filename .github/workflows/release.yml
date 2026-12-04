@@ -61,6 +61,9 @@ jobs:
         run: |
           pre=""
           case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" $pre --title "Mahiru $GITHUB_REF_NAME" --generate-notes \
+          # notes: this version's section of CHANGELOG.md
+          awk -v v="## $GITHUB_REF_NAME" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md | sed '/./,$!d' > notes.md
+          if [ -s notes.md ]; then notes="--notes-file notes.md"; else notes="--generate-notes"; fi
+          gh release create "$GITHUB_REF_NAME" $pre --title "Mahiru $GITHUB_REF_NAME" $notes \
             dist/mahiru-panel-linux-amd64 dist/mahiru-panel-linux-arm64 \
             dist/mahiru.sh dist/SHA256SUMS

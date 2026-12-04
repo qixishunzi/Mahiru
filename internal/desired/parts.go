@@ -83,6 +83,9 @@ func (bc *buildCtx) outboundInput(o *model.Outbound) (core.OutboundInput, error)
 			oi.Members = append(oi.Members, routing.OutboundTag(mo))
 		}
 	}
+	if fo, ok := bc.outbounds[model.Deref(o.FallbackID)]; ok {
+		oi.Fallback = routing.OutboundTag(fo)
+	}
 	switch o.Kind {
 	case model.OutboundDirect, model.OutboundBlock, model.OutboundDNS, model.OutboundGroup, model.OutboundCustom:
 		return oi, nil
@@ -301,7 +304,9 @@ func (bc *buildCtx) dnsInput(ci model.CoreInstance) (*core.DNSInput, []string) {
 		return nil, nil
 	}
 	d := &core.DNSInput{Servers: best.Servers.V, Rules: best.Rules.V, Hosts: best.Hosts.V, Strategy: best.Strategy,
-		DisableCache: best.DisableCache, Final: best.Final}
+		DisableCache: best.DisableCache, Final: best.Final, ServeStale: best.ServeStale, ParallelQuery: best.ParallelQuery,
+		DisableFallback: best.DisableFallback, DisableFallbackIfMatch: best.DisableFallbackIfMatch, UseSystemHosts: best.UseSystemHosts,
+		ClientIP: best.ClientIP}
 	// outbound references in DNS detours are ids; map to tags
 	var detours []string
 	d.Servers = append([]model.DNSServerSpec(nil), d.Servers...)

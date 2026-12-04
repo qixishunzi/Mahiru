@@ -249,6 +249,19 @@ func TestXrayBalancer(t *testing.T) {
 	}
 }
 
+// least_load and lowest_latency pick from probe results too: they need the
+// observatory, random and round robin do not.
+func TestXrayBalancerObservatory(t *testing.T) {
+	for strategy, want := range map[string]bool{"least_load": true, "lowest_latency": true, "least_ping": true, "random": false, "round_robin": false} {
+		obs := append(baseOutbounds(), OutboundInput{Tag: "grp", Kind: model.OutboundGroup, Members: []string{"landing", "direct"}, Strategy: strategy})
+		in := &CompileInput{Outbounds: obs, Rules: []Rule{{Name: "r", Match: model.RouteMatch{DomainSuffix: []string{"x.com"}}, OutboundTag: "grp"}}, FinalTag: "direct"}
+		m := compile(t, "xray", in)
+		if got := get(m, "observatory") != nil; got != want {
+			t.Errorf("%s: observatory %v, want %v", strategy, got, want)
+		}
+	}
+}
+
 func TestXrayHysteria2(t *testing.T) {
 	hy := inbound("hysteria2", "raw", "tls", map[string]any{"obfs": "salamander", "obfs_password": "ob"})
 	in := &CompileInput{
@@ -343,5 +356,36 @@ func TestSniffingFollowsRules(t *testing.T) {
 	}
 	if s := sniff([]Rule{{Name: "ai", Match: model.RouteMatch{GeoSite: []string{"openai"}}, OutboundTag: "landing"}}); s["enabled"] != true || s["routeOnly"] != false {
 		t.Fatalf("domain rule to another server: %v", s)
+	}
+}
+
+// The default DNS server is asked first, rules to "local" use the system
+// resolver, and the policy's options reach Xray.
+func TestXrayDNS(t *testing.T) {
+	in := &CompileInput{Outbounds: baseOutbounds(), FinalTag: "direct", DNS: &DNSInput{
+		Servers: []model.DNSServerSpec{{Tag: "google", Address: "https://8.8.8.8/dns-query"}, {Tag: "cf", Address: "https://1.1.1.1/dns-query"}},
+		Rules: []model.DNSRuleSpec{{Server: "local", Match: model.RouteMatch{DomainSuffix: []string{"lan"}}},
+			{Server: "google", Match: model.RouteMatch{GeoSite: []string{"google"}}}},
+		Final: "cf", ServeStale: true, ParallelQuery: true, ClientIP: "203.0.113.1"}}
+	m := compile(t, "xray", in)
+	if get(m, "dns", "servers", 0, "address") != "localhost" || get(m, "dns", "servers", 0, "domains", 0) != "domain:lan" {
+		t.Fatalf("local rule: %v", get(m, "dns", "servers", 0))
+	}
+	if get(m, "dns", "servers", 1, "tag") != "cf" || get(m, "dns", "servers", 2, "domains", 0) != "geosite:google" {
+		t.Fatalf("default server must come first: %v", get(m, "dns", "servers"))
+	}
+	if get(m, "dns", "serveStale") != true || get(m, "dns", "enableParallelQuery") != true || get(m, "dns", "clientIp") != "203.0.113.1" ||
+		get(m, "dns", "disableFallback") != nil {
+		t.Fatalf("options: %v", get(m, "dns"))
+	}
+}
+
+// A group's fallback becomes the balancer's fallbackTag.
+func TestXrayBalancerFallback(t *testing.T) {
+	obs := append(baseOutbounds(), OutboundInput{Tag: "grp", Kind: model.OutboundGroup, Members: []string{"landing"}, Strategy: "least_load", Fallback: "direct"})
+	in := &CompileInput{Outbounds: obs, Rules: []Rule{{Name: "r", Match: model.RouteMatch{DomainSuffix: []string{"x.com"}}, OutboundTag: "grp"}}, FinalTag: "direct"}
+	m := compile(t, "xray", in)
+	if get(m, "routing", "balancers", 0, "fallbackTag") != "direct" {
+		t.Fatalf("fallback missing: %v", get(m, "routing", "balancers"))
 	}
 }

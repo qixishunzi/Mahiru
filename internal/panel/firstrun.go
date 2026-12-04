@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -17,10 +18,12 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"mahiru/internal/auth"
+	"mahiru/internal/backup"
 	"mahiru/internal/config"
 	"mahiru/internal/database"
 	"mahiru/internal/httpx"
 	"mahiru/internal/model"
+	"mahiru/internal/settings"
 )
 
 // First run (设置向导): until an administrator exists the panel serves the
@@ -77,6 +80,10 @@ func (a *App) initialised() bool {
 // registerSetupRoutes mounts the first-run endpoints.
 func (a *App) registerSetupRoutes() {
 	d := a.Deps
+	// multipart and larger than the API body limit: registered on the root
+	d.Root.POST("/api/v1/setup/restore", httpx.Handler(a.restoreFromBackup))
+	d.Public.POST("/setup/remote/list", httpx.Handler(a.remoteBackups))
+	d.Public.POST("/setup/remote/restore", httpx.Handler(a.restoreFromRemote))
 	// whether a setup link is still good (the page checks it on load)
 	d.Public.POST("/setup/check", httpx.Handler(func(c *gin.Context) error {
 		var in struct {
@@ -227,4 +234,94 @@ func SetupLink(publicURL, token string) string {
 		base = "https://<面板地址>"
 	}
 	return fmt.Sprintf("%s/setup?token=%s", base, url.QueryEscape(token))
+}
+
+// restoreFromBackup (从备份恢复) sets the panel up from a backup file instead
+// of a new administrator: the panel restarts into the restored database.
+func (a *App) restoreFromBackup(c *gin.Context) error {
+	if a.initialised() {
+		return httpx.Forbidden("the panel is already initialised")
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, backup.MaxUpload+1<<20) // before the form is parsed
+	if err := a.checkSetupToken(c.PostForm("token")); err != nil {
+		return err
+	}
+	if a.Cfg.Database.Driver != "sqlite" {
+		return httpx.BadRequest("restoring a backup here needs the SQLite database")
+	}
+	data, err := backup.ReadUpload(c)
+	if err != nil {
+		return err
+	}
+	man, err := backup.RestoreUpload(a.Cfg, data, c.PostForm("passphrase"))
+	if err != nil {
+		return err
+	}
+	slog.Warn("setup: restoring a backup", "made_at", man.CreatedAt)
+	httpx.OK(c, gin.H{"restart": true, "created_at": man.CreatedAt})
+	return nil
+}
+
+type remoteSetupInput struct {
+	Token      string              `json:"token"`
+	Source     backup.RemoteTarget `json:"source"`
+	Name       string              `json:"name"`
+	Passphrase string              `json:"passphrase"`
+}
+
+// remoteSetup checks a setup request for a cloud backup and returns its
+// storage settings.
+func (a *App) remoteSetup(c *gin.Context, in *remoteSetupInput) (settings.Backup, error) {
+	if err := httpx.Bind(c, in); err != nil {
+		return settings.Backup{}, err
+	}
+	if a.initialised() {
+		return settings.Backup{}, httpx.Forbidden("the panel is already initialised")
+	}
+	if err := a.checkSetupToken(in.Token); err != nil {
+		return settings.Backup{}, err
+	}
+	if a.Cfg.Database.Driver != "sqlite" {
+		return settings.Backup{}, httpx.BadRequest("restoring a backup here needs the SQLite database")
+	}
+	return in.Source.Settings()
+}
+
+// remoteBackups lists the backups on a cloud target (从备份恢复 · 从云端).
+func (a *App) remoteBackups(c *gin.Context) error {
+	var in remoteSetupInput
+	b, err := a.remoteSetup(c, &in)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
+	defer cancel()
+	files, err := backup.ListRemote(ctx, b, in.Source.Target)
+	if err != nil {
+		return httpx.BadRequest(err.Error())
+	}
+	httpx.OK(c, files)
+	return nil
+}
+
+// restoreFromRemote restores a backup downloaded from a cloud target.
+func (a *App) restoreFromRemote(c *gin.Context) error {
+	var in remoteSetupInput
+	b, err := a.remoteSetup(c, &in)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Minute)
+	defer cancel()
+	data, err := backup.FetchRemote(ctx, b, in.Source.Target, in.Name)
+	if err != nil {
+		return httpx.BadRequest(err.Error())
+	}
+	man, err := backup.RestoreUpload(a.Cfg, data, in.Passphrase)
+	if err != nil {
+		return err
+	}
+	slog.Warn("setup: restoring a backup from the cloud", "target", in.Source.Target, "made_at", man.CreatedAt)
+	httpx.OK(c, gin.H{"restart": true, "created_at": man.CreatedAt})
+	return nil
 }

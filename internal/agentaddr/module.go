@@ -73,6 +73,7 @@ func Register(d *deps.Deps) {
 	a.POST("/agent-address/apply", auth.Perm("settings:write"), httpx.Handler(m.apply))
 	a.GET("/agent-address/status", auth.Perm("settings:read"), httpx.Handler(m.status))
 	d.Hub.H.Connected = m.onConnected
+	registerProxy(m)
 }
 
 // Normalize returns the base URL (scheme://host[:port]) and the host as

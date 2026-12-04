@@ -3,6 +3,7 @@ import { computed, h, ref, shallowRef, type VNodeChild } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NSelect } from 'naive-ui'
 import { FileInput, Gauge, KeyRound, PlaneLanding } from '@lucide/vue'
+import { resourceApi } from '@/api/resources'
 import type { AgentTask, Outbound, ProxySpec, ResourceRow } from '@/api/types'
 import { networkApi } from '@/api/network'
 import { confirmDialog, feedback, reportError } from '@/services/feedback'
@@ -18,8 +19,9 @@ import ImportTextDialog from '@/components/network/ImportTextDialog.vue'
 import { proxySummary } from '@/components/network/proxySpec'
 import type { FormFieldContext, ResourceOverrides } from '@/components/resource/types'
 
-// `serverId`: the outbounds of one server, inside its dialog (服务器 → 路由 → 出站)
-const props = defineProps<{ serverId?: string }>()
+// `serverId`: the outbounds of one server, inside its dialog (服务器 → 路由 → 出站);
+// `groups`: only its outbound groups, i.e. Xray balancers (路由 → 负载均衡)
+const props = defineProps<{ serverId?: string; groups?: boolean }>()
 const { t } = useI18n()
 const pageRef = ref<InstanceType<typeof ResourcePage> | null>(null)
 const asOutbound = (r: ResourceRow) => r as unknown as Outbound
@@ -51,6 +53,25 @@ async function rotateLink(row: Outbound) {
   try {
     await networkApi.rotateLink(row.id)
     feedback.success(t('outb.rotated'))
+  } catch (e) {
+    reportError(e)
+  }
+}
+
+// 全部测试: every testable outbound of this server, tested from it
+const TESTABLE = (o: Outbound) => !['block', 'dns', 'group'].includes(o.kind) && o.enabled
+async function testAll() {
+  if (!props.serverId) return
+  try {
+    const list = (await resourceApi.all<Outbound>('outbounds', { server_id: props.serverId })).filter(TESTABLE)
+    if (!list.length) {
+      feedback.info(t('outb.testAllNone'))
+      return
+    }
+    await Promise.all(list.map((o) => networkApi.testOutbound(o.id, { server_id: props.serverId })))
+    feedback.success(t('outb.testAllStarted', { n: list.length }))
+    // results land in each row's health / latency as the agent answers
+    for (const ms of [5000, 15000]) setTimeout(() => void pageRef.value?.reload(), ms)
   } catch (e) {
     reportError(e)
   }
@@ -103,11 +124,13 @@ function target(o: Outbound): VNodeChild {
 }
 
 const overrides = computed<ResourceOverrides>(() => ({
-  columnOrder: props.serverId
+  columnOrder: props.groups
+    ? ['name', 'enabled']
+    : props.serverId
     ? ['name', 'kind', 'health', 'latency_ms', 'egress_ip', 'enabled']
     : ['name', 'kind', 'server_id', 'health', 'latency_ms', 'egress_ip', 'enabled'],
   drawerWidth: 640,
-  defaults: () => ({ kind: 'direct', enabled: true }),
+  defaults: () => (props.groups ? { kind: 'group', strategy: 'least_ping', enabled: true } : { kind: 'direct', enabled: true }),
   columns: {
     kind: { width: 110, render: (row) => h('span', { class: 'text-ink-2' }, enumLabel(String(row.kind ?? ''))) },
     server_id: {
@@ -124,9 +147,10 @@ const overrides = computed<ResourceOverrides>(() => ({
     },
     egress_ip: { render: (row) => h('span', { class: 'mono text-[12px]' }, String(row.egress_ip || '—')) },
   },
-  extraColumns: [{ key: 'target', title: t('outb.target'), after: 'kind', render: (row) => target(asOutbound(row)) }],
+  extraColumns: [{ key: 'target', title: t('outb.target'), after: props.groups ? 'name' : 'kind', render: (row) => target(asOutbound(row)) }],
   form: {
     kind: {
+      hidden: () => !!props.groups,
       render: (c) =>
         h(NSelect, {
           value: kindOf(c) || null,
@@ -155,7 +179,14 @@ const overrides = computed<ResourceOverrides>(() => ({
     },
     members: { hidden: only('group'), help: t('outb.membersHint') },
     strategy: { hidden: only('group') },
-    lb_policy_id: { hidden: only('group'), help: t('outb.lbPolicyHint') },
+    fallback_id: { hidden: only('group'), help: t('outb.fallbackHint') },
+    // read-only probe and landing details mean nothing for these kinds
+    landing_server_id: { hidden: only('landing') },
+    landing_inbound_id: { hidden: only('landing') },
+    health: { hidden: (c) => ['block', 'dns', 'group'].includes(kindOf(c)) },
+    egress_ip: { hidden: (c) => ['block', 'dns', 'group'].includes(kindOf(c)) },
+    latency_ms: { hidden: (c) => ['block', 'dns', 'group'].includes(kindOf(c)) },
+    checked_at: { hidden: (c) => ['block', 'dns', 'group'].includes(kindOf(c)) },
     node_id: { hidden: (c) => !['node', 'landing'].includes(kindOf(c)) },
     external_node_id: { hidden: only('external') },
     custom: { hidden: only('custom'), help: t('outb.customHint') },
@@ -178,7 +209,7 @@ const overrides = computed<ResourceOverrides>(() => ({
       label: t('outb.test'),
       icon: Gauge,
       perm: 'outbounds:write',
-      show: (row) => !['block', 'dns'].includes(String(row.kind)),
+      show: (row) => !['block', 'dns', 'group'].includes(String(row.kind)),
       handler: (row) => {
         testRow.value = asOutbound(row)
         testShow.value = true
@@ -193,7 +224,12 @@ const overrides = computed<ResourceOverrides>(() => ({
       handler: (row) => rotateLink(asOutbound(row)),
     },
   ],
-  toolbarActions: [
+  toolbarActions: props.groups
+    ? []
+    : [
+        ...(props.serverId
+          ? [{ key: 'test-all', label: t('outb.testAll'), icon: Gauge, perm: 'outbounds:write', handler: () => void testAll() }]
+          : []),
     {
       key: 'landing',
       label: t('outb.landing'),
@@ -225,7 +261,7 @@ const IMPORT_LINKS_HINT = ['vless://…', 'ss://…', 'trojan://…'].join('\n')
       resource="outbounds"
       :title="serverId ? undefined : t('nav.items.outbounds')"
       :embedded="!!serverId"
-      :fixed-query="serverId ? { server_id: serverId } : undefined"
+      :fixed-query="serverId ? { server_id: serverId, ...(groups ? { kind: 'group' } : {}) } : undefined"
       :overrides="overrides"
     />
     <OutboundTestDialog v-model:show="testShow" :outbound="testRow" @finished="onTestFinished" />

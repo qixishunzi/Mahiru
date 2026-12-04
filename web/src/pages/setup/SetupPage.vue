@@ -4,7 +4,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { NAlert, NButton, NForm, NFormItem, NInput, NInputNumber, NSelect, NSpin, NStep, NSteps } from 'naive-ui'
-import { Database, HardDrive, ImageUp, Link2 } from '@lucide/vue'
+import { ArchiveRestore, Database, HardDrive, ImageUp, Link2 } from '@lucide/vue'
 import { publicApi } from '@/api'
 import { isApiError } from '@/api/client'
 import type { SetupInput } from '@/api/types'
@@ -16,6 +16,9 @@ import { feedback, reportError } from '@/services/feedback'
 import { errorMessage } from '@/utils/labels'
 import { meetsPasswordPolicy, passwordScore } from '@/utils/password'
 import AuthShell from '@/components/common/AuthShell.vue'
+import { BACKUP_GROUPS, BACKUP_GROUP_NAMES, BACKUP_MONO_KEYS, BACKUP_SECRET_KEYS, type BackupGroup } from '@/components/system/backupTargets'
+import type { RemoteBackupFile } from '@/api/system'
+import { formatBytes, formatDateTime } from '@/utils/format'
 import { iconUrl } from '@/components/common/BrandMark.vue'
 
 // 初始化向导: 数据库 → 管理员 → 面板. Only the setup link's token opens it
@@ -227,6 +230,96 @@ async function finish() {
   await router.replace(auth.me ? '/admin' : { name: 'admin-login' })
 }
 
+// ---- 从备份恢复 ----
+const restoreMode = ref(false)
+const restoreFile = ref<File | null>(null)
+const restorePass = ref('')
+// 'file' · 'cloud'
+const restoreSource = ref<'file' | 'cloud'>('file')
+const cloudTarget = ref<BackupGroup>('s3')
+const cloudConfig = ref<Record<BackupGroup, Record<string, string>>>(
+  Object.fromEntries(BACKUP_GROUP_NAMES.map((g) => [g, Object.fromEntries(BACKUP_GROUPS[g].keys.map((k) => [k, '']))])) as Record<
+    BackupGroup,
+    Record<string, string>
+  >,
+)
+const cloudFiles = ref<RemoteBackupFile[] | null>(null)
+const cloudPick = ref('')
+const cloudTargetOptions = BACKUP_GROUP_NAMES.map((g) => ({ label: BACKUP_GROUPS[g].title, value: g }))
+const cloudReady = computed(() => BACKUP_GROUPS[cloudTarget.value].required.every((k) => !!cloudConfig.value[cloudTarget.value][k]?.trim()))
+const cloudSource = () => ({
+  target: cloudTarget.value,
+  config: Object.fromEntries(Object.entries(cloudConfig.value[cloudTarget.value]).map(([k, v]) => [k, BACKUP_SECRET_KEYS.has(k) ? v : v.trim()])),
+})
+
+async function listCloud() {
+  serverError.value = ''
+  cloudFiles.value = null
+  cloudPick.value = ''
+  busy.value = true
+  try {
+    cloudFiles.value = await publicApi.post<RemoteBackupFile[]>('/setup/remote/list', { token, source: cloudSource() })
+    cloudPick.value = cloudFiles.value[0]?.name ?? ''
+  } catch (err) {
+    serverError.value = errorMessage(err)
+  } finally {
+    busy.value = false
+  }
+}
+
+function pickRestore(e: Event) {
+  const input = e.target as HTMLInputElement
+  restoreFile.value = input.files?.[0] ?? null
+  serverError.value = ''
+}
+
+async function waitRestored(): Promise<boolean> {
+  const deadline = Date.now() + 120_000
+  await new Promise((r) => setTimeout(r, 2500))
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch('/api/v1/system/info', { cache: 'no-store' })
+      if (res.ok && (await res.json())?.data?.initialized) return true
+    } catch {
+      // still restarting
+    }
+    await new Promise((r) => setTimeout(r, 1500))
+  }
+  return false
+}
+
+async function restoreBackup() {
+  if (restoreSource.value === 'file' ? !restoreFile.value : !cloudPick.value) return
+  serverError.value = ''
+  busy.value = true
+  try {
+    if (restoreSource.value === 'cloud') {
+      await publicApi.post('/setup/remote/restore', { token, source: cloudSource(), name: cloudPick.value, passphrase: restorePass.value })
+    } else if (restoreFile.value) {
+      const fd = new FormData()
+      fd.append('token', token)
+      fd.append('passphrase', restorePass.value)
+      fd.append('file', restoreFile.value)
+      await publicApi.post('/setup/restore', fd)
+    }
+    restarting.value = true
+    const ok = await waitRestored()
+    restarting.value = false
+    if (!ok) {
+      serverError.value = t('setup.dbRestartFailed')
+      return
+    }
+    system.markInitialized()
+    await system.load(true).catch(() => null)
+    feedback.success(t('setup.restored'))
+    await router.replace({ name: 'admin-login' })
+  } catch (err) {
+    serverError.value = errorMessage(err)
+  } finally {
+    busy.value = false
+  }
+}
+
 function next() {
   serverError.value = ''
   if (step.value === 1) void saveDatabase()
@@ -244,6 +337,89 @@ const fieldStatus = (k: string) => (errors.value[k] ? 'error' : undefined)
     <NAlert v-else-if="tokenState !== 'ok'" type="warning" :show-icon="false">
       {{ tokenState === 'missing' ? t('setup.noToken') : t('setup.badToken') }}
     </NAlert>
+
+    <div v-else-if="restoreMode" class="flex flex-col gap-4">
+      <div class="grid grid-cols-2 gap-3">
+        <button
+          v-for="opt in [
+            { v: 'file' as const, label: t('setup.restoreFromFile') },
+            { v: 'cloud' as const, label: t('setup.restoreFromCloud') },
+          ]"
+          :key="opt.v"
+          type="button"
+          class="rounded-xl border px-4 py-2.5 text-center font-medium transition-colors"
+          :class="restoreSource === opt.v ? 'border-brand bg-brand-softer' : 'border-line hover:bg-surface-2'"
+          :disabled="busy"
+          @click="(restoreSource = opt.v), (serverError = '')"
+        >
+          {{ opt.label }}
+        </button>
+      </div>
+      <template v-if="restoreSource === 'cloud'">
+        <NSelect v-model:value="cloudTarget" :options="cloudTargetOptions" :disabled="busy" @update:value="cloudFiles = null" />
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <NInput
+            v-for="k in BACKUP_GROUPS[cloudTarget].keys"
+            :key="`${cloudTarget}.${k}`"
+            v-model:value="cloudConfig[cloudTarget][k]"
+            :type="BACKUP_SECRET_KEYS.has(k) ? 'password' : 'text'"
+            :show-password-on="BACKUP_SECRET_KEYS.has(k) ? 'click' : undefined"
+            :class="BACKUP_MONO_KEYS.has(k) ? 'mono' : ''"
+            :placeholder="t(`bak.${cloudTarget}.${k}`) + (BACKUP_GROUPS[cloudTarget].required.includes(k) ? ' *' : '')"
+            :disabled="busy"
+            :input-props="{ autocomplete: 'off' }"
+          />
+        </div>
+        <NButton secondary :loading="busy && !restarting && cloudFiles === null" :disabled="!cloudReady || busy" @click="listCloud">
+          {{ t('setup.listBackups') }}
+        </NButton>
+        <div v-if="cloudFiles && !cloudFiles.length" class="text-center text-[13px] text-ink-3">{{ t('bak.noCloudBackups') }}</div>
+        <div v-else-if="cloudFiles" class="flex max-h-56 flex-col divide-y divide-line overflow-y-auto rounded-xl border border-line">
+          <button
+            v-for="f in cloudFiles"
+            :key="f.name"
+            type="button"
+            class="flex items-center justify-between gap-3 px-3 py-2 text-left transition-colors"
+            :class="cloudPick === f.name ? 'bg-brand-softer' : 'hover:bg-surface-2'"
+            :disabled="busy"
+            @click="cloudPick = f.name"
+          >
+            <span class="mono min-w-0 truncate text-[12.5px]">{{ f.name }}</span>
+            <span class="flex-none text-[12px] text-ink-3">{{ formatDateTime(f.modified) }}<template v-if="f.size"> · {{ formatBytes(f.size) }}</template></span>
+          </button>
+        </div>
+      </template>
+      <label
+        v-else
+        class="flex cursor-pointer items-center gap-3 rounded-xl border border-dashed px-4 py-4 transition-colors"
+        :class="restoreFile ? 'border-brand bg-brand-softer' : 'border-line hover:bg-surface-2'"
+      >
+        <ArchiveRestore :size="20" :class="restoreFile ? 'text-brand' : 'text-ink-3'" />
+        <span class="min-w-0 truncate">{{ restoreFile ? restoreFile.name : t('setup.restoreFile') }}</span>
+        <input type="file" class="hidden" :disabled="busy" @change="pickRestore" />
+      </label>
+      <NInput
+        v-model:value="restorePass"
+        type="password"
+        show-password-on="click"
+        :placeholder="t('setup.restorePass')"
+        :disabled="busy"
+        :input-props="{ autocomplete: 'off' }"
+      />
+      <div v-if="restarting" class="flex items-center gap-2 text-[13px] text-ink-3"><NSpin :size="14" />{{ t('setup.dbRestarting') }}</div>
+      <NAlert v-if="serverError" type="error" :show-icon="false">{{ serverError }}</NAlert>
+      <div class="flex items-center justify-between gap-2">
+        <NButton :disabled="busy" @click="(restoreMode = false), (serverError = '')">{{ t('common.prev') }}</NButton>
+        <NButton
+          type="primary"
+          :loading="busy && (restarting || cloudFiles !== null || restoreSource === 'file')"
+          :disabled="restoreSource === 'file' ? !restoreFile : !cloudPick"
+          @click="restoreBackup"
+        >
+          {{ t('setup.restoreRun') }}
+        </NButton>
+      </div>
+    </div>
 
     <template v-else>
       <NSteps :current="step" size="small" class="mb-6">
@@ -374,6 +550,10 @@ const fieldStatus = (k: string) => (errors.value[k] ? 'error' : undefined)
 
         <div class="flex items-center justify-between gap-2">
           <NButton v-if="step > 1" :disabled="busy" @click="(step--, (serverError = ''))">{{ t('common.prev') }}</NButton>
+          <NButton v-else-if="currentDriver === 'sqlite'" quaternary :disabled="busy" @click="(restoreMode = true), (serverError = '')">
+            <template #icon><ArchiveRestore :size="16" /></template>
+            {{ t('setup.restore') }}
+          </NButton>
           <span v-else />
           <NButton type="primary" attr-type="submit" :loading="busy">
             {{ step < 3 ? t('common.next') : t('setup.submit') }}

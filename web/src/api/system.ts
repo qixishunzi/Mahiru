@@ -48,8 +48,21 @@ export const systemApi = {
   createBackup(input: BackupCreateInput): Promise<BackupRecord | null> {
     return adminApi.post<BackupRecord | null>('/backups', input)
   },
-  restoreBackup(id: string, dryRun: boolean): Promise<RestoreResult> {
-    return adminApi.post<RestoreResult>(`/backups/${encodeURIComponent(id)}/restore`, { dry_run: dryRun })
+  restoreBackup(id: string, dryRun: boolean, passphrase = ''): Promise<RestoreResult> {
+    return adminApi.post<RestoreResult>(`/backups/${encodeURIComponent(id)}/restore`, { dry_run: dryRun, passphrase })
+  },
+  /** Backups on the configured cloud targets (从云端导入). */
+  remoteBackups(): Promise<RemoteBackupSource[]> {
+    return adminApi.get<RemoteBackupSource[]>('/backups/remote')
+  },
+  importRemoteBackup(target: string, name: string): Promise<BackupRecord> {
+    return adminApi.post<BackupRecord>('/backups/remote/import', { target, name })
+  },
+  /** A backup file downloaded earlier, added to the list to be restored. */
+  uploadBackup(file: File): Promise<BackupRecord> {
+    const fd = new FormData()
+    fd.append('file', file)
+    return adminApi.post<BackupRecord>('/backups/upload', fd)
   },
   /** Raw response for the file download. */
   downloadBackup(id: string): Promise<Response> {
@@ -95,7 +108,12 @@ export const systemApi = {
     return adminApi.get<BackupSettings>('/settings/backup', undefined, { signal })
   },
   /** Uploads and deletes a probe file on the remote target (write + delete permission). */
-  testBackupTarget(v: BackupSettings): Promise<{ ok: boolean; step?: string; error?: string }> {
+  testBackupTarget(v: BackupSettings): Promise<{
+    ok: boolean
+    step?: string
+    error?: string
+    results?: { target: string; ok: boolean; step?: string; error?: string }[]
+  }> {
     return adminApi.post('/settings/backup/test', v)
   },
   saveBackupSettings(v: BackupSettings): Promise<BackupSettings | null> {
@@ -145,6 +163,24 @@ export interface AgentSwitchRun {
 }
 
 /** Changing the agent address in three checked steps. */
+/** A backup archive on a cloud target. */
+export interface RemoteBackupFile {
+  name: string
+  size: number
+  modified: string
+}
+
+export interface RemoteBackupSource {
+  target: string
+  files: RemoteBackupFile[]
+  error?: string
+}
+
+export const panelProxyApi = {
+  get: () => adminApi.get<{ public_url: string; target: string }>('/panel-proxy'),
+  apply: (url: string) => adminApi.post<{ public_url: string }>('/panel-proxy', { url }),
+}
+
 export const agentAddressApi = {
   check: (url: string) => adminApi.post<AgentAddressCheck>('/agent-address/check', { url }),
   test: (url: string, serverId: string) =>

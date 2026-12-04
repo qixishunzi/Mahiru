@@ -34,7 +34,7 @@ const PAGE: Record<string, { name: string; query?: Record<string, string> }> = {
   'routing-policies': { name: 'servers' },
   'routing-rules': { name: 'servers' },
   'user-exits': { name: 'user-exits' },
-  'lb-policies': { name: 'servers' },
+  'lb-policies': { name: 'lb-policies' },
   'private-links': { name: 'private-links', query: { tab: 'links' } },
   'wireguard-interfaces': { name: 'private-links', query: { tab: 'interfaces' } },
   'wireguard-peers': { name: 'private-links', query: { tab: 'peers' } },

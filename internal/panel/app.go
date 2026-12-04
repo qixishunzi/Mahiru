@@ -3,6 +3,7 @@ package panel
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -283,14 +284,19 @@ func (a *App) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if a.Cfg.TLS.CertFile != "" {
+		cert, err := tls.LoadX509KeyPair(a.Cfg.TLS.CertFile, a.Cfg.TLS.KeyFile)
+		if err != nil {
+			_ = ln.Close() // not serving
+			return err
+		}
+		srv.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{"h2", "http/1.1"}}
+		ln = newMixedListener(ln, srv.TLSConfig)
+	}
 	errCh := make(chan error, 1)
 	go func() {
 		slog.Info("panel listening", "addr", ln.Addr().String())
-		if a.Cfg.TLS.CertFile != "" {
-			errCh <- srv.ServeTLS(ln, a.Cfg.TLS.CertFile, a.Cfg.TLS.KeyFile)
-		} else {
-			errCh <- srv.Serve(ln)
-		}
+		errCh <- srv.Serve(ln)
 	}()
 	httpSrv := a.serveHTTPChallenges(baseCtx)
 	select {

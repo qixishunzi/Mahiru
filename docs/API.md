@@ -55,6 +55,8 @@
 | `GET /api/v1/system/info` | `{name, icon_version, version, initialized, default_locale, telegram_mini_app}` |
 | `POST /api/v1/setup/check` | 仅未初始化：`{token}` → `{database, public_url}`；设置链接无效时 403 |
 | `POST /api/v1/setup/database` | 仅未初始化：`{token, driver: sqlite\|postgres, host, port, user, password, name, sslmode}` → `{restart}`；PostgreSQL 先测连接，写 `database.json` 后面板重启 |
+| `POST /api/v1/setup/restore` | 仅未初始化、SQLite：multipart `token, passphrase?, file` → `{restart, created_at}`；校验备份后面板重启进入恢复的数据库（连同主密钥） |
+| `POST /api/v1/setup/remote/list` · `…/remote/restore` | 仅未初始化、SQLite：`{token, source: {target: s3\|r2\|webdav\|gdrive, config}}` → 备份列表；restore 再带 `name, passphrase?` → `{restart, created_at}` |
 | `POST /api/v1/setup` | 仅未初始化：`{token, site_name, public_url, agent_url, admin_username, admin_password, admin_email, locale}` → 201 `{admin_id}`；成功后设置链接作废 |
 | `POST /api/v1/auth/login` | `{username, password, totp_code?, recovery_code?, captcha_token?}` → `{kind:"admin", admin}` / `{kind:"user", user, csrf_token}` |
 | `POST /api/v1/admin/auth/login` · `/api/v1/user/auth/login` | 同上，只登录管理员 / 用户 |
@@ -96,6 +98,7 @@
 | `GET /servers/{id}/state` | `{desired_revision, desired_digest, applied_revision, applied_digest, in_sync, last_apply_error, online, connected_via, last_heartbeat_at}` |
 | `GET /servers/{id}/revisions` · `POST …/revisions/{rev}/rollback` | 配置版本 / 回滚 |
 | `GET /servers/{id}/interfaces` · `/bundle-preview` · `/logs` | `[ServerInterface]` · `{bundle, warnings}`（打码）· `{lines}` |
+| `GET` / `PUT /servers/{id}/xray` | Xray 管理：`{log_level, metrics, grpc, dns_mode, overrides}`（PUT 只改传入的字段，服务器还没有 Xray 实例时创建），GET 另含 `manage`、`core`（最近上报的运行状态）、`dns`（DNS 检测结果）、`dns_policy` |
 | `POST /servers/{id}/tasks` | `{kind, params, timeout_sec?, max_attempts?, depends_on?}` → 201 `AgentTask`（kind 见 AGENT.md） |
 | `POST /servers/{id}/nginx/install` | 201 `AgentTask` |
 | `GET` `POST` `DELETE /servers/{id}/warp` | `{installed, outbound_id?, account_type?, plus}`；POST 安装（201）；DELETE 204 |
@@ -233,7 +236,7 @@
 | `GET /traffic/report/servers?from=&to=&tz=` | 流量统计 · 按服务器：日期为浏览器的本地日（`tz` = 与 UTC 相差的分钟数，`from`/`to` 为 `YYYY-MM-DD` 且都包含）。`{total, days:[{day, iface, node, link, forward, probe, other}], servers:[{id, name, deleted, quota_bytes, quota_used, parts, days, nodes, users}]}`：网卡总量（不含 `lo`、`mh*`、`docker*`、`veth*`）、节点流量、中转 / 系统（落地链路）、转发、测速，其余为其他流量 |
 | `GET /traffic/report/user?user_id=&period=current\|previous&from=&to=&tz=` | 流量统计 · 按用户 / 连接IP：套餐当前或上一周期（不传 `period` 时用 `from`/`to`），`{up, down, billed, plan, avg7, days, servers:[{…, nodes}], nodes, ips:[{ip, first, last, hours, up, down}]}`，来自账本与按 IP 流量 |
 | `GET /traffic/report/node?node_id=&from=&to=&tz=` | 流量统计 · 按节点：`{up, down, billed, days, users}` |
-| `GET /traffic-monitor?group=host/user/node/hour/detail&from&to&server_id&node_id&user_id&q&limit` | `{rows, total, from, to, monitored_servers, retain_days}`；`total` 含不同网站数 `hosts`、用户数 `users`；`retain_days` 为记录保留天数（站点设置“流量监听保留”），所选范围更长时页面提示只有这么多天（需 `traffic:monitor`）。实时连接走 SSE 主题 `traffic.live` |
+| `GET /traffic-monitor?group=host/user/node/hour/detail&from&to&server_id&node_id&user_id&q&limit` | `{rows, total, from, to, monitored_servers, retain_days}`；`total` 含不同网站数 `hosts`、用户数 `users`；`retain_days` 为记录保留天数（站点设置“流量监听保留”），所选范围更长时页面提示只有这么多天（需 `traffic:monitor`）。实时连接走 SSE 主题 `traffic.live`；实时页可按服务器、用户筛选（可同时选），同一用户在同一服务器连同一目标的连接合并为一行，不同来源 IP、节点 → 出站、TCP/UDP 列在行内 |
 | `GET /events/stream` | SSE `{topic, at, data}` |
 | `GET /logs?level=&q=&limit=` | 面板日志行 |
 | `GET /notifications` · `POST /notifications/read` | `{items, unread}` · `{ids?}` → 204 |
@@ -251,7 +254,7 @@
 | `GET` `PUT /settings/captcha` | `{site_key, secret_set, enabled, disabled_by_env}`；PUT `{site_key, secret_key?, clear?}` |
 | `GET` `PUT /settings/telegram` | Bot 设置 `{enabled, bot_token, bot_name, notify: {alerts, server_status, login, subscription, daily, daily_at}}`；`bot_name` 由面板从 Telegram 读取；PUT → 204 |
 | `POST /users/{id}/telegram/bind-code`、`DELETE /users/{id}/telegram` | 管理员替用户生成绑定码 / 解绑（`users:write`） |
-| `GET` `PUT /settings/backup` · `POST …/test` | 备份设置；PUT → 204；test → `{ok, step?, error?}` |
+| `GET` `PUT /settings/backup` · `POST …/test` | 备份设置（`targets`：`s3` `r2` `webdav` `gdrive` `telegram` 任选多个）；PUT → 204；test → `{ok, step?, error?, results: [{target, ok, step?, error?}]}` |
 | `POST /settings/hide-panel/check` | `{items:[{key, ok, warning?, detail?}]}` |
 | `POST /agent-address/check` · `/test` | `{url}` → `{url, host, ips, reaches_panel, panel_port}` · `{url, server_id}` → `{ok, result}` |
 | `POST /agent-address/apply` · `GET …/status` | `{url}` → 202 切换任务 · 最近一次切换或 `null` |
@@ -260,6 +263,8 @@
 | `GET` `POST /updates/panel` | `{current, updater, latest?, available?, check_error?}`（`?refresh=1`）；POST `{target:panel/agent, version?, reinstall?}` → 202 |
 | `POST /backups` · `GET /backups/{id}/download` | 201 `BackupRecord` · 文件 |
 | `POST /backups/{id}/restore` | `{dry_run, passphrase?}` → 预览（需 `backups:restore`） |
+| `POST /backups/upload` | multipart `file`（≤ 1 GiB）→ 201 `BackupRecord` |
+| `GET /backups/remote` · `POST /backups/remote/import` | 已配置的云端存储里的备份 `[{target, files: [{name, size, modified}], error?}]`；导入 `{target, name}` → 201 `BackupRecord` |
 
 ## 用户端 `/api/v1/user`
 

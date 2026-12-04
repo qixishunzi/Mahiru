@@ -21,7 +21,7 @@ const props = defineProps<{ show: boolean }>()
 const emit = defineEmits<{ 'update:show': [boolean]; created: [User] }>()
 const { t } = useI18n()
 
-const form = ref({ username: '', email: '', password: '', plan_id: null as string | null, parent_id: null as string | null, remark: '' })
+const form = ref({ username: '', email: '', password: '', plan_id: null as string | null, remark: '' })
 const errors = ref<Record<string, string>>({})
 const saving = ref(false)
 
@@ -71,7 +71,7 @@ watch(
   () => props.show,
   (s) => {
     if (!s) return
-    form.value = { username: '', email: '', password: '', plan_id: null, parent_id: null, remark: '' }
+    form.value = { username: '', email: '', password: '', plan_id: null, remark: '' }
     errors.value = {}
     fresh.value = null
     inviteRemark.value = ''
@@ -104,7 +104,6 @@ async function submit() {
     if (f.email.trim()) input.email = f.email.trim()
     if (f.password) input.password = f.password
     if (f.plan_id) input.plan_id = f.plan_id
-    if (f.parent_id) input.parent_id = f.parent_id
     if (f.remark.trim()) input.remark = f.remark.trim()
     const user = await usersApi.create(input)
     feedback.success(t('usr.created'))
@@ -188,9 +187,6 @@ const status = (k: string) => (errors.value[k] ? 'error' : undefined)
           <RefSelect v-model="form.plan_id" resource="plans" :filters="{ status: 'active' }" />
         </NFormItem>
       </div>
-      <NFormItem :label="t('fields.parent_id')" :validation-status="status('parent_id')" :feedback="errors.parent_id">
-        <RefSelect v-model="form.parent_id" resource="users" />
-      </NFormItem>
       <NFormItem :label="t('fields.remark')">
         <NInput v-model:value="form.remark" type="textarea" :rows="2" />
       </NFormItem>

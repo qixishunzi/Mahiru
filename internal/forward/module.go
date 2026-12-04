@@ -288,6 +288,12 @@ func (m *module) env(ctx context.Context, ch *model.ForwardChain, p *auth.Princi
 	for _, ib := range ibs {
 		e.Inbounds[ib.ID] = ib
 	}
+	var lbs []*model.LBPolicy
+	db.Find(&lbs)
+	e.LBPolicies = map[string]*model.LBPolicy{}
+	for _, p := range lbs {
+		e.LBPolicies[p.ID] = p
+	}
 	var exts []*model.ExternalNode
 	db.Find(&exts)
 	for _, x := range exts {
@@ -519,7 +525,7 @@ func (m *module) deployChain(ctx context.Context, ch *model.ForwardChain, p *aut
 				ListenPort: rp.ListenPort, PortCount: 1, Targets: model.J(rp.Targets), Strategy: rp.Strategy, Engine: rp.Engine,
 				SpeedLimitBps: rp.SpeedLimitBps, QuotaBytes: rp.QuotaBytes, ConnLimit: rp.ConnLimit, IdleTimeoutSec: max(rp.IdleTimeout, 300),
 				ConnectTimeoutMs: max(rp.ConnectMs, 5000), ProxyProtocol: rp.ProxyProtocol, HealthCheck: model.J(rp.HealthCheck),
-				LBParams: model.J(model.LBParams{DrainSec: ch.Graph.V.Options.DrainSec}), Enabled: true, ChainID: &ch.ID, ChainVersion: version,
+				LBParams: model.J(lbParams(rp.LB, ch.Graph.V.Options.DrainSec)), Enabled: true, ChainID: &ch.ID, ChainVersion: version,
 				EdgeKey: rp.EdgeKey, Managed: "chain"}
 			if err := tx.Create(&r).Error; err != nil {
 				return err
@@ -984,4 +990,13 @@ func isLoopback(addr string) bool {
 	}
 	ip := net.ParseIP(a)
 	return ip != nil && ip.IsLoopback()
+}
+
+// lbParams is a chain rule's load balancing parameters: the edge's policy,
+// with the chain's drain time when it sets one.
+func lbParams(p model.LBParams, drainSec int) model.LBParams {
+	if drainSec > 0 {
+		p.DrainSec = drainSec
+	}
+	return p
 }

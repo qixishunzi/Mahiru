@@ -172,9 +172,10 @@ mahiru port 2096
 ## 备份
 
 - 立即备份：`mahiru backup`，存到 `/var/lib/mahiru/backups`。更新前也会自动备份。
-- 定时备份：“系统 → 备份恢复”。支持 `@daily` / `@weekly` / `@every 6h`（至少 1h）、保留份数、口令加密（Argon2id + AES-256-GCM）、本地 / S3 / WebDAV。
+- 定时备份：“系统 → 备份恢复”。支持 `@daily` / `@weekly` / `@every 6h`（至少 1h）、保留份数、口令加密（Argon2id + AES-256-GCM）；本地总会保留一份，可同时备份到多个平台：S3 兼容、Cloudflare R2、WebDAV、Google Drive（Client ID / Secret + Refresh Token）、Telegram（面板机器人发给已绑定的管理员，单个文件 ≤ 50 MB）。
 - 恢复：先预览（校验、解密、检查结构），确认后存为 `restore-pending.db`，面板随即自动重启并替换（systemd、Docker 会把它拉起来）；原库留在 `backups/pre-restore-*.db`。
-- 主密钥 `secret.key`（或 `MAHIRU_SECRET_KEY`）不在备份里，必须单独保存。密钥不对时面板拒绝启动。
+- 备份包含主密钥 `secret.key`，恢复时一起换回；用 `MAHIRU_SECRET_KEY` 时需要自己把它设成备份时的密钥。
+- 重装后恢复：初始化页“从备份恢复”（上传文件，或填入 S3 / R2 / WebDAV / Google Drive 信息从云端选一份），或在“备份恢复”上传备份、“从云端导入”后恢复。Telegram 里的备份要先下载再上传。
 - PostgreSQL：备份用 `pg_dump`，恢复自己用 `psql` 导入。
 
 ## 反向代理

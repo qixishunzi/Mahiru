@@ -171,6 +171,21 @@ func Register(d *deps.Deps) {
 			{Name: "health_check", Type: crud.TJSON},
 			{Name: "remark", Type: crud.TText},
 		},
+		// forward chains name policies on their edges
+		References: func(db *gorm.DB, id string) ([]httpx.Reference, error) {
+			var out []httpx.Reference
+			var chains []model.ForwardChain
+			db.Select("id", "name", "graph").Find(&chains)
+			for _, ch := range chains {
+				for _, e := range ch.Graph.V.Edges {
+					if e.LBPolicyID == id {
+						out = append(out, httpx.Reference{Type: "forward-chains", ID: ch.ID, Name: ch.Name})
+						break
+					}
+				}
+			}
+			return out, nil
+		},
 		Validate: func(c *crud.Ctx, p *model.LBPolicy, old *model.LBPolicy) error {
 			hc := p.HealthCheck.V
 			if hc.Enabled {
@@ -310,6 +325,9 @@ func checkAction(db *gorm.DB, a model.RouteAction) error {
 	case "balance", "failover":
 		if len(a.Members) == 0 {
 			return fmt.Errorf("members are required")
+		}
+		if a.Type == "failover" && len(a.Members) != 2 {
+			return fmt.Errorf("failover takes two outbounds: primary and backup") // Xray has one fallback
 		}
 		var n int64
 		db.Model(&model.Outbound{}).Where("id IN ?", a.Members).Count(&n)
