@@ -528,12 +528,13 @@ func (g *gen) sbRoute(resolver string) *omap {
 	sets := newMap()
 	ruleSet := func(name string) (string, bool) {
 		rp, ok := g.provider(name)
-		if !ok || strings.ToLower(rp.Format) != "srs" || !isHTTPURL(rp.URL) {
+		format := map[string]string{"srs": "binary", "source": "source"}[strings.ToLower(rp.Format)]
+		if !ok || format == "" || !isHTTPURL(rp.URL) {
 			return "", false
 		}
 		tag := strings.TrimSpace(rp.Name)
 		if _, exists := sets.get(tag); !exists {
-			m := newMap().set("type", "remote").set("tag", tag).set("format", "binary").set("url", rp.URL)
+			m := newMap().set("type", "remote").set("tag", tag).set("format", format).set("url", rp.URL)
 			if rp.IntervalSec > 0 {
 				m.set("update_interval", fmt.Sprintf("%ds", rp.IntervalSec))
 			}

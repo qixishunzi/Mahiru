@@ -192,7 +192,9 @@ watch(
                 <div class="flex flex-col gap-2 text-[12.5px]">
                   <div v-for="(iss, k) in issues.get(r.id)" :key="k">
                     <div class="font-medium">{{ kindLabel(iss.kind) }}</div>
-                    <div class="text-ink-2">{{ iss.message }}</div>
+                    <div class="text-ink-2">
+                      {{ iss.kind === 'overlap' && iss.other_rule_id ? t('route.overlapHint', { name: nameOf(iss.other_rule_id) }) : iss.message }}
+                    </div>
                     <a v-if="iss.other_rule_id" href="#" class="m-link text-[12px]" @click.prevent="emit('focus', iss.other_rule_id)">
                       {{ t('route.otherRule', { name: nameOf(iss.other_rule_id) }) }}
                     </a>

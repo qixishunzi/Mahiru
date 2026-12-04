@@ -111,7 +111,6 @@ export default {
       assignHint: 'Creates a new entitlement of the plan for each of the {n} selected users.',
     },
     viewMembers: 'View members',
-    subaccountOf: 'Sub-account of',
     bannedReason: 'Ban reason: {reason}',
     actions: {
       resetPassword: 'Reset password',
@@ -270,6 +269,8 @@ export default {
       count: '{n} connections',
       conns: '{n} connections',
       direct: 'Direct',
+      allServers: 'All servers',
+      allUsers: 'All users',
     },
     today: 'Today',
     days7: 'Last 7 days',

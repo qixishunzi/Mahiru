@@ -17,9 +17,18 @@ type DNSPolicy struct {
 	Hosts        JSON[map[string][]string] `json:"hosts"`
 	Strategy     string                    `gorm:"size:16" json:"strategy"`
 	DisableCache bool                      `json:"disable_cache"`
-	Final        string                    `gorm:"size:64" json:"final"`
-	Enabled      bool                      `gorm:"default:true" json:"enabled"`
-	Remark       string                    `gorm:"size:255" json:"remark"`
+	// Xray DNS options: answer from expired cache while refreshing, ask
+	// every server at once, never fall back to other servers (or not when
+	// a server's domains matched), read the system hosts file, EDNS client subnet
+	ServeStale             bool   `json:"serve_stale"`
+	ParallelQuery          bool   `json:"parallel_query"`
+	DisableFallback        bool   `json:"disable_fallback"`
+	DisableFallbackIfMatch bool   `json:"disable_fallback_if_match"`
+	UseSystemHosts         bool   `json:"use_system_hosts"`
+	ClientIP               string `gorm:"size:64" json:"client_ip"`
+	Final                  string `gorm:"size:64" json:"final"`
+	Enabled                bool   `gorm:"default:true" json:"enabled"`
+	Remark                 string `gorm:"size:255" json:"remark"`
 }
 
 func (DNSPolicy) IDPrefix() string { return "dnp" }

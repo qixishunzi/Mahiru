@@ -432,7 +432,8 @@ func (g *gen) quanX() ([]byte, error) {
 	for _, n := range g.nodes {
 		b.WriteString(g.quanXProxy(n) + "\n")
 	}
-	b.WriteString("\n[filter_local]\n")
+	// rule lists go to [filter_remote] (force-policy sets their target)
+	var local, remote strings.Builder
 	final := false
 	for _, r := range g.rules() {
 		if r.target != "direct" && r.target != "reject" && g.groupIdx[r.target] == nil {
@@ -442,8 +443,17 @@ func (g *gen) quanX() ([]byte, error) {
 		var typ string
 		switch r.typ {
 		case "MATCH":
-			b.WriteString("final, " + r.target + "\n")
+			local.WriteString("final, " + r.target + "\n")
 			final = true
+			continue
+		case "RULE-SET":
+			rp, ok := g.provider(r.payload)
+			if !ok || !isHTTPURL(rp.URL) || strings.Contains(rp.URL, ",") {
+				g.warnf("rule %q dropped: %s needs a rule list URL", r.raw, g.c.Name)
+				continue
+			}
+			fmt.Fprintf(&remote, "%s, tag=%s, force-policy=%s, update-interval=86400, opt-parser=false, enabled=true\n",
+				rp.URL, g.cleanName(rp.Name), r.target)
 			continue
 		case "DOMAIN":
 			typ = "host"
@@ -464,11 +474,15 @@ func (g *gen) quanX() ([]byte, error) {
 		default:
 			continue
 		}
-		b.WriteString(typ + ", " + r.payload + ", " + r.target + "\n")
+		local.WriteString(typ + ", " + r.payload + ", " + r.target + "\n")
 	}
 	if !final {
-		b.WriteString("final, direct\n")
+		local.WriteString("final, direct\n")
 	}
+	if remote.Len() > 0 {
+		b.WriteString("\n[filter_remote]\n" + remote.String())
+	}
+	b.WriteString("\n[filter_local]\n" + local.String())
 	return []byte(b.String()), nil
 }
 

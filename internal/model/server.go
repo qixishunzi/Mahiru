@@ -172,17 +172,28 @@ func (RegistrationToken) IDPrefix() string { return "rgt" }
 // CoreInstance is a proxy core process on a server.
 type CoreInstance struct {
 	Base
-	ServerID         string               `gorm:"size:40;uniqueIndex:idx_core_srv_name" json:"server_id"`
-	Name             string               `gorm:"size:64;uniqueIndex:idx_core_srv_name" json:"name"`
-	Kind             string               `gorm:"size:16" json:"kind"` // xray | sing-box
-	Version          string               `gorm:"size:32" json:"version"`
-	InstalledVersion string               `gorm:"size:32" json:"installed_version"`
-	Status           string               `gorm:"size:16" json:"status"`
-	APIPort          int                  `json:"api_port"`
-	LogLevel         string               `gorm:"size:16;default:warning" json:"log_level"`
-	Overrides        JSON[map[string]any] `json:"overrides"`
-	Enabled          bool                 `gorm:"default:true" json:"enabled"`
-	Remark           string               `gorm:"size:255" json:"remark"`
+	ServerID         string `gorm:"size:40;uniqueIndex:idx_core_srv_name" json:"server_id"`
+	Name             string `gorm:"size:64;uniqueIndex:idx_core_srv_name" json:"name"`
+	Kind             string `gorm:"size:16" json:"kind"` // xray | sing-box
+	Version          string `gorm:"size:32" json:"version"`
+	InstalledVersion string `gorm:"size:32" json:"installed_version"`
+	Status           string `gorm:"size:16" json:"status"`
+	APIPort          int    `json:"api_port"`
+	LogLevel         string `gorm:"size:16;default:warning" json:"log_level"`
+	// Overrides is the custom Xray configuration merged over the compiled
+	// one (服务器 → Xray → 配置; see core.MergeXray)
+	Overrides JSON[map[string]any] `json:"overrides"`
+	// Metrics / GRPC turn on Xray's metrics (expvar / pprof over HTTP) and
+	// its gRPC API, both on 127.0.0.1 only (ports XrayMetricsPort, APIPort
+	// or XrayAPIPort)
+	Metrics bool `json:"metrics"`
+	GRPC    bool `json:"grpc"`
+	// DNSMode applies when no DNS policy does: auto (the agent adds a direct
+	// DNS over HTTPS when the server's resolver answers Fake-IP or nothing)
+	// or system (no dns section)
+	DNSMode string `gorm:"size:8;default:auto" json:"dns_mode"`
+	Enabled bool   `gorm:"default:true" json:"enabled"`
+	Remark  string `gorm:"size:255" json:"remark"`
 }
 
 func (CoreInstance) IDPrefix() string { return "cor" }

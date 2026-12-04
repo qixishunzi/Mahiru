@@ -3,7 +3,8 @@
 // Archive layout (tar.gz): manifest.json + mahiru.db (SQLite consistent
 // snapshot via VACUUM INTO) or mahiru.sql (pg_dump). Optional encryption:
 // "MHBK1" magic + 16 byte salt + AES-256-GCM(Argon2id(passphrase, salt)).
-// The panel master key is never included: restoring encrypted fields needs it.
+// The panel master key is included (secret.key): a backup restores on a
+// reinstalled panel too.
 package backup
 
 import (
@@ -13,7 +14,6 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -22,8 +22,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -77,7 +75,7 @@ func Register(d *deps.Deps) {
 			{Name: "finished_at", Type: crud.TTime, List: true, ReadOnly: true},
 		},
 		BeforeDelete: func(c *crud.Ctx, tx *gorm.DB, b *model.BackupRecord) error {
-			if b.Storage == "local" && b.Path != "" && strings.HasPrefix(filepath.Clean(b.Path), filepath.Clean(m.dir())) {
+			if b.Path != "" && strings.HasPrefix(filepath.Clean(b.Path), filepath.Clean(m.dir())) {
 				os.Remove(b.Path)
 			}
 			return nil
@@ -90,8 +88,13 @@ func Register(d *deps.Deps) {
 	a.GET("/settings/backup", auth.Perm("settings:read"), httpx.Handler(m.getSettings))
 	a.PUT("/settings/backup", auth.Perm("settings:write"), httpx.Handler(m.putSettings))
 	a.POST("/settings/backup/test", auth.Perm("settings:write"), httpx.Handler(m.testRemote))
+	if d.Root != nil && d.Auth != nil {
+		registerUpload(m)
+	}
 	d.Background(m.scheduler)
+	m.completeRestored()
 	m.reconcile()
+	m.adopt()
 }
 
 func (m *module) dir() string { return filepath.Join(m.d.Cfg.DataDir, "backups") }
@@ -128,7 +131,7 @@ func (m *module) cfg() settings.Backup {
 	_ = m.d.Settings.Get("backup", &b)
 	// secrets are stored encrypted (settings saved before that are plain)
 	b.Passphrase = openSecret(b.Passphrase)
-	for _, mp := range []map[string]string{b.S3, b.WebDAV} {
+	for _, mp := range []map[string]string{b.S3, b.R2, b.WebDAV, b.GDrive} {
 		for k, v := range mp {
 			if isSecretKey(k) {
 				mp[k] = openSecret(v)
@@ -152,12 +155,12 @@ func (m *module) saveCfg(b settings.Backup) error {
 		}
 		return out
 	}
-	b.S3, b.WebDAV = cp(b.S3), cp(b.WebDAV)
+	b.S3, b.R2, b.WebDAV, b.GDrive = cp(b.S3), cp(b.R2), cp(b.WebDAV), cp(b.GDrive)
 	return m.d.Settings.Set("backup", b)
 }
 
 func isSecretKey(k string) bool {
-	return strings.Contains(k, "secret") || strings.Contains(k, "password")
+	return strings.Contains(k, "secret") || strings.Contains(k, "password") || strings.Contains(k, "token")
 }
 
 func sealSecret(v string) string {
@@ -187,9 +190,9 @@ func (m *module) getSettings(c *gin.Context) error {
 	if b.Passphrase != "" {
 		b.Passphrase = "******"
 	}
-	for _, mp := range []map[string]string{b.S3, b.WebDAV} {
-		for k := range mp {
-			if strings.Contains(k, "secret") || strings.Contains(k, "password") {
+	for _, mp := range []map[string]string{b.S3, b.R2, b.WebDAV, b.GDrive} {
+		for k, v := range mp {
+			if isSecretKey(k) && v != "" {
 				mp[k] = "******"
 			}
 		}
@@ -213,7 +216,8 @@ func mergeMasked(in *settings.Backup, old settings.Backup) error {
 	for _, r := range []struct {
 		name, dest string
 		in, old    map[string]string
-	}{{"s3", "endpoint", in.S3, old.S3}, {"webdav", "url", in.WebDAV, old.WebDAV}} {
+	}{{"s3", "endpoint", in.S3, old.S3}, {"r2", "account_id", in.R2, old.R2}, {"webdav", "url", in.WebDAV, old.WebDAV},
+		{"gdrive", "client_id", in.GDrive, old.GDrive}} {
 		same := normalizeDest(r.in[r.dest]) == normalizeDest(r.old[r.dest])
 		for k, v := range r.in {
 			if v != "******" {
@@ -241,22 +245,31 @@ func (m *module) testRemote(c *gin.Context) error {
 	if err := m.mergeMasked(&in); err != nil {
 		return err
 	}
-	if in.Storage == "" || in.Storage == "local" {
-		httpx.OK(c, gin.H{"ok": true})
-		return nil
+	type result struct {
+		Target string `json:"target"`
+		OK     bool   `json:"ok"`
+		Step   string `json:"step,omitempty"`
+		Error  string `json:"error,omitempty"`
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 90*time.Second)
 	defer cancel()
 	name := "mahiru-probe-" + time.Now().UTC().Format("20060102T150405Z") + ".txt"
-	if err := remotePut(ctx, in, name, []byte("mahiru backup connection test\n")); err != nil {
-		httpx.OK(c, gin.H{"ok": false, "step": "upload", "error": err.Error()})
-		return nil
+	out := gin.H{"ok": true}
+	results := []result{}
+	for _, t := range targets(in) {
+		r := result{Target: t, OK: true}
+		if err := putTo(ctx, m.d, in, t, name, []byte("mahiru backup connection test\n")); err != nil {
+			r = result{Target: t, Step: "upload", Error: err.Error()}
+		} else if err := deleteFrom(ctx, in, t, name); err != nil {
+			r = result{Target: t, Step: "delete", Error: err.Error()}
+		}
+		if !r.OK && out["ok"] == true {
+			out = gin.H{"ok": false, "step": t + " " + r.Step, "error": r.Error}
+		}
+		results = append(results, r)
 	}
-	if err := remoteDelete(ctx, in, name); err != nil {
-		httpx.OK(c, gin.H{"ok": false, "step": "delete", "error": err.Error()})
-		return nil
-	}
-	httpx.OK(c, gin.H{"ok": true})
+	out["results"] = results
+	httpx.OK(c, out)
 	return nil
 }
 
@@ -276,10 +289,25 @@ func (m *module) putSettings(c *gin.Context) error {
 			return httpx.InvalidField("schedule", err.Error())
 		}
 	}
-	switch in.Storage {
-	case "", "local", "s3", "webdav":
-	default:
-		return httpx.InvalidField("storage", "local, s3 or webdav")
+	if in.Storage != "" && in.Storage != "local" && !remoteStorages[in.Storage] {
+		return httpx.InvalidField("storage", "local, s3, r2, webdav, gdrive or telegram")
+	}
+	for _, t := range in.Targets {
+		if !remoteStorages[t] {
+			return httpx.InvalidField("targets", "s3, r2, webdav, gdrive or telegram")
+		}
+	}
+	in.Targets = targets(in)
+	in.Storage = "local"
+	if len(in.Targets) > 0 {
+		in.Storage = in.Targets[0]
+	}
+	for _, t := range in.Targets {
+		if t == "r2" {
+			if _, err := r2S3(in.R2); err != nil {
+				return httpx.InvalidField("r2.account_id", err.Error())
+			}
+		}
 	}
 	err := m.saveCfg(in)
 	audit.Record(c.Request.Context(), m.d.DB, audit.Entry{Action: "settings.backup", ResourceType: "settings", ResourceID: "backup", Err: err})
@@ -370,10 +398,17 @@ func (m *module) Run(ctx context.Context, by string) (*model.BackupRecord, error
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
 	mb, _ := json.MarshalIndent(man, "", "  ")
-	for _, f := range []struct {
+	files := []struct {
 		name string
 		data []byte
-	}{{"manifest.json", mb}, {payloadName, payload}} {
+	}{{"manifest.json", mb}, {payloadName, payload}}
+	if k := currentKey(m.d.Cfg); k != "" {
+		files = append(files, struct {
+			name string
+			data []byte
+		}{keyEntry, []byte(k + "\n")})
+	}
+	for _, f := range files {
 		tw.WriteHeader(&tar.Header{Name: f.name, Mode: 0o600, Size: int64(len(f.data)), ModTime: man.CreatedAt})
 		tw.Write(f.data)
 	}
@@ -418,21 +453,24 @@ func (m *module) Run(ctx context.Context, by string) (*model.BackupRecord, error
 		break
 	}
 	rec.Path, rec.Size, rec.SHA256 = path, int64(len(data)), hex.EncodeToString(sum[:])
-	switch cfg.Storage {
-	case "s3":
-		if err := putS3(ctx, cfg.S3, name, data); err != nil {
-			return fail(fmt.Errorf("S3 upload: %w", err))
+	// every remote copy is attempted; the local one is kept either way
+	stored := []string{"local"}
+	var failed []string
+	for _, t := range targets(cfg) {
+		if err := putTo(ctx, m.d, cfg, t, name, data); err != nil {
+			failed = append(failed, t+": "+err.Error())
+			continue
 		}
-		rec.Storage = "s3"
-	case "webdav":
-		if err := putWebDAV(ctx, cfg.WebDAV, name, data); err != nil {
-			return fail(fmt.Errorf("WebDAV upload: %w", err))
-		}
-		rec.Storage = "webdav"
+		stored = append(stored, t)
+	}
+	rec.Storage, rec.Status, rec.Error = strings.Join(stored, ","), "ok", ""
+	if len(failed) > 0 {
+		rec.Status, rec.Error = "partial_failed", strings.Join(failed, "; ")
+		m.d.Bus.Publish("alert.backup_failed", map[string]any{"backup_id": rec.ID, "error": rec.Error})
 	}
 	now := time.Now().UTC()
-	m.d.DB.Model(rec).Updates(map[string]any{"status": "ok", "path": rec.Path, "size": rec.Size, "sha256": rec.SHA256, "storage": rec.Storage, "finished_at": now})
-	rec.Status = "ok"
+	m.d.DB.Model(rec).Updates(map[string]any{"status": rec.Status, "error": rec.Error, "path": rec.Path, "size": rec.Size, "sha256": rec.SHA256,
+		"storage": rec.Storage, "finished_at": now})
 	m.prune(cfg.Keep)
 	return rec, nil
 }
@@ -454,22 +492,20 @@ func (m *module) prune(keep int) {
 	}
 	cfg := m.cfg()
 	var recs []model.BackupRecord
-	m.d.DB.Where("status = ?", "ok").Order("created_at desc").Find(&recs)
+	m.d.DB.Where("status IN ?", []string{"ok", "partial_failed"}).Order("created_at desc").Find(&recs)
 	for i, r := range recs {
 		if i < keep {
 			continue
 		}
 		// the remote copy goes too (a failure leaves it there; the backup itself is safe)
-		if r.Storage == "s3" || r.Storage == "webdav" {
-			rc := cfg
-			rc.Storage = r.Storage
+		for _, t := range storageTargets(r.Storage) {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-			if err := remoteDelete(ctx, rc, filepath.Base(r.Path)); err != nil {
-				slog.Warn("old remote backup not deleted", "name", filepath.Base(r.Path), "err", err)
+			if err := deleteFrom(ctx, cfg, t, filepath.Base(r.Path)); err != nil {
+				slog.Warn("old remote backup not deleted", "target", t, "name", filepath.Base(r.Path), "err", err)
 			}
 			cancel()
 		}
-		if r.Storage == "local" || strings.HasPrefix(filepath.Clean(r.Path), filepath.Clean(m.dir())) {
+		if strings.HasPrefix(filepath.Clean(r.Path), filepath.Clean(m.dir())) {
 			os.Remove(r.Path)
 		}
 		m.d.DB.Delete(&r)
@@ -555,17 +591,13 @@ func (m *module) restore(c *gin.Context) error {
 	if pass == "" {
 		pass = m.cfg().Passphrase
 	}
-	plain, err := decrypt(data, pass)
+	ar, err := openArchive(data, pass)
 	if err != nil {
 		return httpx.BadRequest(err.Error())
 	}
-	man, payload, name, err := readArchive(plain)
-	if err != nil {
-		return httpx.BadRequest(err.Error())
-	}
-	preview := gin.H{"manifest": man, "payload": name, "current_fingerprint": database.SchemaFingerprint(),
-		"schema_matches": man.Fingerprint == database.SchemaFingerprint(), "dry_run": in.DryRun}
-	if name == "mahiru.sql" {
+	preview := gin.H{"manifest": ar.man, "payload": ar.name, "current_fingerprint": database.SchemaFingerprint(),
+		"schema_matches": ar.man.Fingerprint == database.SchemaFingerprint(), "dry_run": in.DryRun}
+	if ar.name == "mahiru.sql" {
 		preview["note"] = "PostgreSQL backups are restored with psql by the operator (see docs/DEPLOYMENT.md)"
 		httpx.OK(c, preview)
 		return nil
@@ -574,9 +606,8 @@ func (m *module) restore(c *gin.Context) error {
 		httpx.OK(c, preview)
 		return nil
 	}
-	pending := filepath.Join(m.d.Cfg.DataDir, "restore-pending.db")
-	if err := os.WriteFile(pending, payload, 0o600); err != nil {
-		return err
+	if err := stage(m.d.Cfg, ar, r.Path); err != nil {
+		return httpx.BadRequest(err.Error())
 	}
 	audit.Record(c.Request.Context(), m.d.DB, audit.Entry{Action: "backups.restore", ResourceType: "backups", ResourceID: r.ID, Summary: "恢复备份，面板重启"})
 	preview["staged"] = true
@@ -586,52 +617,55 @@ func (m *module) restore(c *gin.Context) error {
 	// manager (systemd, Docker) starts it again, which applies the staged
 	// restore before the database opens (ApplyPendingRestore). Waiting for
 	// some later restart instead would roll back everything done meanwhile.
-	go func() {
-		time.Sleep(700 * time.Millisecond)
-		slog.Warn("restarting to apply the staged restore")
-		os.Exit(3)
-	}()
+	restart()
 	return nil
 }
 
 func readArchive(b []byte) (*Manifest, []byte, string, error) {
+	man, payload, name, _, err := readArchiveKey(b)
+	return man, payload, name, err
+}
+
+func readArchiveKey(b []byte) (*Manifest, []byte, string, string, error) {
 	gz, err := gzip.NewReader(bytes.NewReader(b))
 	if err != nil {
-		return nil, nil, "", errors.New("not a Mahiru backup archive")
+		return nil, nil, "", "", errors.New("not a Mahiru backup archive")
 	}
 	tr := tar.NewReader(gz)
 	var man *Manifest
 	var payload []byte
-	var name string
+	var name, key string
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return nil, nil, "", err
+			return nil, nil, "", "", err
 		}
 		data, err := io.ReadAll(io.LimitReader(tr, 4<<30))
 		if err != nil {
-			return nil, nil, "", err
+			return nil, nil, "", "", err
 		}
 		switch h.Name {
 		case "manifest.json":
 			man = &Manifest{}
 			if err := json.Unmarshal(data, man); err != nil {
-				return nil, nil, "", errors.New("invalid manifest")
+				return nil, nil, "", "", errors.New("invalid manifest")
 			}
 		case "mahiru.db", "mahiru.sql":
 			payload, name = data, h.Name
+		case keyEntry:
+			key = strings.TrimSpace(string(data))
 		}
 	}
 	if man == nil || payload == nil {
-		return nil, nil, "", errors.New("archive is incomplete")
+		return nil, nil, "", "", errors.New("archive is incomplete")
 	}
 	if name == "mahiru.db" && !bytes.HasPrefix(payload, []byte("SQLite format 3\x00")) {
-		return nil, nil, "", errors.New("database payload is not a SQLite file")
+		return nil, nil, "", "", errors.New("database payload is not a SQLite file")
 	}
-	return man, payload, name, nil
+	return man, payload, name, key, nil
 }
 
 // ApplyPendingRestore swaps in a staged restore before the database opens.
@@ -653,6 +687,20 @@ func ApplyPendingRestore(dataDir, dbPath string) error {
 	}
 	if err := os.Rename(pending, dbPath); err != nil {
 		return err
+	}
+	// the backup's master key, when it differs from this panel's
+	pendingKey := filepath.Join(dataDir, "restore-pending.key")
+	if _, err := os.Stat(pendingKey); err == nil {
+		keyFile := filepath.Join(dataDir, "secret.key")
+		if _, err := os.Stat(keyFile); err == nil {
+			keep := filepath.Join(dataDir, "backups", "pre-restore-"+time.Now().UTC().Format("20060102T150405Z")+".key")
+			if err := os.Rename(keyFile, keep); err != nil {
+				return err
+			}
+		}
+		if err := os.Rename(pendingKey, keyFile); err != nil {
+			return err
+		}
 	}
 	slog.Warn("restored database from staged backup", "path", dbPath)
 	return nil
@@ -690,113 +738,4 @@ func (m *module) scheduler(ctx context.Context) {
 // a private network.
 func remoteHTTP() *safehttp.Client {
 	return safehttp.New(safehttp.Options{Timeout: 10 * time.Minute, AllowPrivate: true})
-}
-
-func remotePut(ctx context.Context, b settings.Backup, name string, data []byte) error {
-	switch b.Storage {
-	case "s3":
-		return putS3(ctx, b.S3, name, data)
-	case "webdav":
-		return putWebDAV(ctx, b.WebDAV, name, data)
-	}
-	return nil
-}
-
-func remoteDelete(ctx context.Context, b settings.Backup, name string) error {
-	switch b.Storage {
-	case "s3":
-		return s3Do(ctx, b.S3, http.MethodDelete, name, nil)
-	case "webdav":
-		return webdavDo(ctx, b.WebDAV, http.MethodDelete, name, nil)
-	}
-	return nil
-}
-
-func putWebDAV(ctx context.Context, cfg map[string]string, name string, data []byte) error {
-	return webdavDo(ctx, cfg, http.MethodPut, name, data)
-}
-
-func webdavDo(ctx context.Context, cfg map[string]string, method, name string, data []byte) error {
-	base := strings.TrimSuffix(cfg["url"], "/")
-	if !strings.HasPrefix(base, "https://") && !strings.HasPrefix(base, "http://") {
-		return errors.New("webdav url must be http(s)")
-	}
-	req, err := http.NewRequestWithContext(ctx, method, base+"/"+url.PathEscape(name), bytes.NewReader(data))
-	if err != nil {
-		return err
-	}
-	if cfg["username"] != "" {
-		req.SetBasicAuth(cfg["username"], cfg["password"])
-	}
-	resp, err := remoteHTTP().Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	return nil
-}
-
-func hmacSHA256(key []byte, s string) []byte {
-	h := hmac.New(sha256.New, key)
-	h.Write([]byte(s))
-	return h.Sum(nil)
-}
-
-// putS3 uploads with AWS Signature V4 (path-style; works with S3 compatible stores).
-func putS3(ctx context.Context, cfg map[string]string, name string, data []byte) error {
-	return s3Do(ctx, cfg, http.MethodPut, name, data)
-}
-
-// s3Do sends a signed (SigV4, path-style) object request.
-func s3Do(ctx context.Context, cfg map[string]string, method, name string, data []byte) error {
-	endpoint := strings.TrimSuffix(cfg["endpoint"], "/")
-	bucket, region := cfg["bucket"], cfg["region"]
-	if endpoint == "" || bucket == "" || cfg["access_key"] == "" || cfg["secret_key"] == "" {
-		return errors.New("endpoint, bucket, access_key and secret_key are required")
-	}
-	if region == "" {
-		region = "us-east-1"
-	}
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Host == "" {
-		return errors.New("invalid endpoint")
-	}
-	key := strings.TrimPrefix(strings.TrimSuffix(cfg["prefix"], "/")+"/"+name, "/")
-	path := "/" + bucket + "/" + key
-	now := time.Now().UTC()
-	amzDate := now.Format("20060102T150405Z")
-	date := now.Format("20060102")
-	sum := sha256.Sum256(data)
-	payloadHash := hex.EncodeToString(sum[:])
-	canonical := strings.Join([]string{method, (&url.URL{Path: path}).EscapedPath(), "",
-		"host:" + u.Host, "x-amz-content-sha256:" + payloadHash, "x-amz-date:" + amzDate, "",
-		"host;x-amz-content-sha256;x-amz-date", payloadHash}, "\n")
-	cs := sha256.Sum256([]byte(canonical))
-	scope := date + "/" + region + "/s3/aws4_request"
-	toSign := "AWS4-HMAC-SHA256\n" + amzDate + "\n" + scope + "\n" + hex.EncodeToString(cs[:])
-	k := hmacSHA256([]byte("AWS4"+cfg["secret_key"]), date)
-	k = hmacSHA256(k, region)
-	k = hmacSHA256(k, "s3")
-	k = hmacSHA256(k, "aws4_request")
-	sig := hex.EncodeToString(hmacSHA256(k, toSign))
-	req, err := http.NewRequestWithContext(ctx, method, u.Scheme+"://"+u.Host+(&url.URL{Path: path}).EscapedPath(), bytes.NewReader(data))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("x-amz-date", amzDate)
-	req.Header.Set("x-amz-content-sha256", payloadHash)
-	req.Header.Set("Authorization", fmt.Sprintf("AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=%s", cfg["access_key"], scope, sig))
-	resp, err := remoteHTTP().Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, b)
-	}
-	return nil
 }

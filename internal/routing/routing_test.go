@@ -274,3 +274,29 @@ func TestSimulateGeo(t *testing.T) {
 		t.Fatalf("cn ip: %+v", got)
 	}
 }
+
+// A rule whose sites partly sit in an earlier, wider list is flagged.
+func TestAnalyzeOverlap(t *testing.T) {
+	warp := model.RouteAction{Type: "outbound", OutboundID: "warp"}
+	node := model.RouteAction{Type: "node", NodeID: "nod_us"}
+	rules := []model.RoutingRule{
+		rule("r1", "防止送中", 1, model.RouteMatch{GeoSite: []string{"google", "meta"}}, warp),
+		rule("r2", "AI", 2, model.RouteMatch{GeoSite: []string{"openai", "google-gemini"}}, node),
+		rule("r3", "same exit", 3, model.RouteMatch{GeoSite: []string{"youtube"}}, warp),
+		rule("r4", "netflix", 4, model.RouteMatch{GeoSite: []string{"netflix"}}, node),
+	}
+	got := map[string]string{}
+	for _, is := range Analyze(rules) {
+		got[is.RuleID] = is.Kind
+	}
+	if got["r2"] != "overlap" || got["r3"] != "" || got["r4"] != "" {
+		t.Fatalf("issues: %v", got)
+	}
+	// the narrow rule first: nothing to report
+	rules[0], rules[1] = rules[1], rules[0]
+	for _, is := range Analyze(rules) {
+		if is.Kind == "overlap" {
+			t.Fatalf("unexpected: %+v", is)
+		}
+	}
+}

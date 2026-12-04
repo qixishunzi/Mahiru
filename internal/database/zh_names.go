@@ -397,7 +397,7 @@ func humanBytes(b int64) string {
 // notification.SeverityName; database sits below those packages.
 func taskKindName(k string) string {
 	m := map[string]string{
-		"core.install": "安装内核", "core.uninstall": "卸载内核", "core.restart": "重启内核", "core.stop": "停止内核", "core.start": "启动内核",
+		"core.install": "安装内核", "core.uninstall": "卸载内核", "core.restart": "重启内核", "core.stop": "停止内核", "core.start": "启动内核", "dns.detect": "检测 DNS",
 		"service.reload": "重载服务", "nginx.install": "安装 Nginx", "speedtest.run": "测速", "probe.egress": "出口探测",
 		"diag.traceroute": "路由追踪", "diag.mtr": "MTR 诊断", "agent.upgrade": "升级 Agent", "logs.tail": "查看日志",
 		"outbound.test": "测试出口", "reality.probe": "检测 REALITY 目标",

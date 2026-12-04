@@ -1,6 +1,12 @@
 package subscription
 
-import "mahiru/internal/model"
+import (
+	"log/slog"
+	"strings"
+
+	"mahiru/internal/model"
+	"mahiru/internal/sitelists"
+)
 
 // builtinGroups / builtinRules / builtinDNS make up the default template
 // seeded on first start. Only rule types and GEOSITE categories that exist in
@@ -26,7 +32,9 @@ func builtinGroups() []model.ProxyGroupSpec {
 
 func builtinRules() []string {
 	ai := "🤖 AI 服务"
-	return []string{
+	tv := "📺 流媒体"
+	im := "💬 即时通信"
+	out := []string{
 		"GEOSITE,private,DIRECT",
 		"GEOIP,private,DIRECT,no-resolve",
 		"GEOSITE,category-ads-all,🛑 广告拦截",
@@ -38,12 +46,32 @@ func builtinRules() []string {
 		"DOMAIN-SUFFIX,claude.ai," + ai,
 		"DOMAIN-SUFFIX,gemini.google.com," + ai,
 		"DOMAIN-SUFFIX,perplexity.ai," + ai,
-		"GEOSITE,netflix,📺 流媒体",
-		"GEOSITE,youtube,📺 流媒体",
-		"GEOSITE,disney,📺 流媒体",
-		"GEOSITE,steam,🎮 游戏服务",
-		"GEOSITE,telegram,💬 即时通信",
-		"GEOSITE,discord,💬 即时通信",
+	}
+	// the AI and streaming lists of the server's quick rules, before the
+	// wider Google / Microsoft / Apple / social lists that hold some of them
+	for _, c := range sitelists.AI {
+		out = append(out, "GEOSITE,"+c+","+ai)
+	}
+	for _, d := range sitelists.AIExtra {
+		out = append(out, "DOMAIN-SUFFIX,"+d+","+ai)
+	}
+	for _, c := range sitelists.Streaming {
+		out = append(out, "GEOSITE,"+c+","+tv)
+	}
+	for _, d := range sitelists.StreamingExtra {
+		out = append(out, "DOMAIN-SUFFIX,"+d+","+tv)
+	}
+	out = append(out, "GEOSITE,steam,🎮 游戏服务", "GEOSITE,telegram,"+im)
+	// Telegram's apps connect to its addresses directly, without names
+	for _, c := range sitelists.TelegramCIDRs {
+		typ := "IP-CIDR"
+		if strings.Contains(c, ":") {
+			typ = "IP-CIDR6"
+		}
+		out = append(out, typ+","+c+","+im+",no-resolve")
+	}
+	return append(out,
+		"GEOSITE,discord,"+im,
 		"GEOSITE,twitter,🌐 社交平台",
 		"GEOSITE,facebook,🌐 社交平台",
 		"GEOSITE,instagram,🌐 社交平台",
@@ -53,7 +81,7 @@ func builtinRules() []string {
 		"GEOSITE,cn,DIRECT",
 		"GEOIP,CN,DIRECT",
 		"MATCH,🐟 漏网之鱼",
-	}
+	)
 }
 
 func builtinDNS() map[string]any {
@@ -72,4 +100,69 @@ func builtinDNS() map[string]any {
 			"geosite:geolocation-!cn": []any{"https://1.1.1.1/dns-query", "https://dns.google/dns-query"},
 		},
 	}
+}
+
+// defaultRulesVersion counts changes to builtinRules that existing installs
+// should get (2: AI / streaming lists of the quick rules, their extra sites
+// and Telegram's address ranges).
+const defaultRulesVersion = 2
+
+const defaultRulesKey = "subscription.default_rules_version"
+
+// syncDefaultTemplateRules adds the lines of builtinRules that the seeded
+// 默认分流模板 lacks, each after the builtin line before it, once per
+// defaultRulesVersion: lines an administrator added stay where they are.
+func (s *Service) syncDefaultTemplateRules() {
+	var done int
+	_ = s.d.Settings.Get(defaultRulesKey, &done) // missing: never synced
+	if done >= defaultRulesVersion {
+		return
+	}
+	var tpls []model.SubscriptionTemplate
+	if err := s.d.DB.Where("name = ? AND (kind = ? OR kind = '' OR kind IS NULL)", "默认分流模板", model.TemplateRules).Find(&tpls).Error; err != nil {
+		slog.Error("default template rules", "err", err)
+		return
+	}
+	for i := range tpls {
+		if merged, changed := mergeRules(tpls[i].Rules.V, builtinRules()); changed {
+			if err := s.d.DB.Model(&tpls[i]).Update("rules", model.J(merged)).Error; err != nil {
+				slog.Error("default template rules", "err", err)
+				return
+			}
+		}
+	}
+	if err := s.d.Settings.Set(defaultRulesKey, defaultRulesVersion); err != nil {
+		slog.Error("default template rules", "err", err)
+	}
+}
+
+// mergeRules inserts the lines of want missing from have, each after the
+// nearest earlier line of want that have has (at the top when none).
+func mergeRules(have, want []string) ([]string, bool) {
+	norm := func(l string) string { return strings.ToLower(strings.ReplaceAll(l, " ", "")) }
+	out := append([]string(nil), have...)
+	index := func(l string) int {
+		for i, x := range out {
+			if norm(x) == norm(l) {
+				return i
+			}
+		}
+		return -1
+	}
+	changed := false
+	for i, l := range want {
+		if index(l) >= 0 {
+			continue
+		}
+		at := 0
+		for k := i - 1; k >= 0; k-- {
+			if j := index(want[k]); j >= 0 {
+				at = j + 1
+				break
+			}
+		}
+		out = append(out[:at], append([]string{l}, out[at:]...)...)
+		changed = true
+	}
+	return out, changed
 }

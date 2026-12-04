@@ -403,7 +403,7 @@ func (m *module) ledger(c *gin.Context) error {
 	var total int64
 	q.Count(&total)
 	var rows []model.TrafficLedger
-	if err := q.Order("id desc").Offset((page - 1) * size).Limit(size).Find(&rows).Error; err != nil {
+	if err := q.Order("at desc, id desc").Offset((page - 1) * size).Limit(size).Find(&rows).Error; err != nil {
 		return err
 	}
 	httpx.List(c, rows, httpx.Meta{Page: page, PageSize: size, Total: total})

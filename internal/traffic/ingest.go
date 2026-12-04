@@ -50,7 +50,7 @@ func (s *Service) Ingest(ctx context.Context, serverID string, b agentproto.Traf
 		return false, ErrForeignBatch
 	}
 	now := time.Now().UTC()
-	at := b.PeriodEnd
+	at := b.PeriodEnd.UTC()
 	if at.IsZero() || at.After(now.Add(5*time.Minute)) {
 		at = now
 	}
@@ -83,7 +83,7 @@ func (s *Service) Ingest(ctx context.Context, serverID string, b agentproto.Traf
 			v.down += down
 			v.billed += billed
 		}
-		b2 := &biller{tx: tx, at: at, batchID: b.BatchID, serverID: serverID, users: map[string]*model.User{}, nodes: map[string]*model.Node{},
+		b2 := &biller{tx: tx, at: at, serverID: serverID, users: map[string]*model.User{}, nodes: map[string]*model.Node{},
 			ents: map[string][]*model.UserEntitlement{}, groups: map[string]map[string]bool{}, served: map[string]bool{}}
 		var ifaceTotal int64
 		var inboundTags, outboundTags []string
@@ -302,7 +302,6 @@ func upsertAggregates(tx *gorm.DB, at time.Time, aggs map[aggKey]*aggVal) error 
 type biller struct {
 	tx       *gorm.DB
 	at       time.Time
-	batchID  string
 	serverID string
 	users    map[string]*model.User
 	nodes    map[string]*model.Node
@@ -459,8 +458,8 @@ func (b *biller) bill(uid, nid string, rawUp, rawDown int64) (int64, bool, strin
 	n := b.node(nid)
 	if u == nil || n == nil {
 		// user or node deleted meanwhile: keep a trace without billing
-		return 0, false, "", "", b.tx.Create(&model.TrafficLedger{At: b.at, UserID: uid, NodeID: nid, ServerID: b.serverID, BatchID: b.batchID,
-			Kind: model.LedgerUsage, RawUp: rawUp, RawDown: rawDown, Note: "未计费：用户或节点已不存在"}).Error
+		return 0, false, "", "", b.book(model.TrafficLedger{UserID: uid, NodeID: nid, RawUp: rawUp, RawDown: rawDown,
+			Note: "未计费：用户或节点已不存在"})
 	}
 	now := b.at
 	if u.LastActiveAt == nil || now.Sub(*u.LastActiveAt) > time.Minute {
@@ -476,8 +475,7 @@ func (b *biller) bill(uid, nid string, rawUp, rawDown int64) (int64, bool, strin
 		case len(ents) == 0:
 			note = "未计费：没有覆盖该节点的权益"
 		}
-		return 0, false, "", "", b.tx.Create(&model.TrafficLedger{At: b.at, UserID: uid, NodeID: nid, ServerID: b.serverID, BatchID: b.batchID,
-			Kind: model.LedgerUsage, RawUp: rawUp, RawDown: rawDown, Note: note}).Error
+		return 0, false, "", "", b.book(model.TrafficLedger{UserID: uid, NodeID: nid, RawUp: rawUp, RawDown: rawDown, Note: note})
 	}
 	var total int64
 	changed := false
@@ -520,9 +518,8 @@ func (b *biller) bill(uid, nid string, rawUp, rawDown int64) (int64, bool, strin
 		if err := b.tx.Model(&model.UserEntitlement{}).Where("id = ?", e.ID).Updates(upd).Error; err != nil {
 			return 0, false, "", "", err
 		}
-		if err := b.tx.Create(&model.TrafficLedger{At: b.at, UserID: uid, EntitlementID: e.ID, NodeID: nid, ServerID: b.serverID,
-			BatchID: b.batchID, Kind: model.LedgerUsage, RawUp: useUp, RawDown: useDown, BilledUp: bUp, BilledDown: bDown,
-			Note: fmt.Sprintf("倍率 上行 %s 下行 %s", upR, downR)}).Error; err != nil {
+		if err := b.book(model.TrafficLedger{UserID: uid, EntitlementID: e.ID, NodeID: nid, RawUp: useUp, RawDown: useDown,
+			BilledUp: bUp, BilledDown: bDown, Note: fmt.Sprintf("倍率 上行 %s 下行 %s", upR, downR)}); err != nil {
 			return 0, false, "", "", err
 		}
 		total += bUp + bDown
@@ -530,6 +527,27 @@ func (b *biller) bill(uid, nid string, rawUp, rawDown int64) (int64, bool, strin
 		remDown -= useDown
 	}
 	return total, changed, ents[0].PlanID, ents[0].ID, nil
+}
+
+// book adds a usage row to the ledger row of its hour with the same user,
+// entitlement, node, server and note (created by the hour's first batch):
+// one row per hour instead of one per batch (every ~30 s). Duplicate batches
+// never get here (traffic_batches), so adding is safe.
+func (b *biller) book(r model.TrafficLedger) error {
+	r.At, r.Kind, r.ServerID = clock.HourStart(b.at).UTC(), model.LedgerUsage, b.serverID
+	var id uint64
+	if err := b.tx.Model(&model.TrafficLedger{}).Select("id").
+		Where("user_id = ? AND at = ? AND kind = ? AND entitlement_id = ? AND node_id = ? AND server_id = ? AND note = ? AND batch_id = ''",
+			r.UserID, r.At, r.Kind, r.EntitlementID, r.NodeID, r.ServerID, r.Note).
+		Order("id").Limit(1).Scan(&id).Error; err != nil {
+		return err
+	}
+	if id == 0 {
+		return b.tx.Create(&r).Error
+	}
+	return b.tx.Model(&model.TrafficLedger{}).Where("id = ?", id).Updates(map[string]any{
+		"raw_up": gorm.Expr("raw_up + ?", r.RawUp), "raw_down": gorm.Expr("raw_down + ?", r.RawDown),
+		"billed_up": gorm.Expr("billed_up + ?", r.BilledUp), "billed_down": gorm.Expr("billed_down + ?", r.BilledDown)}).Error
 }
 
 // storeMonitor books traffic-monitoring items into hourly records (added to

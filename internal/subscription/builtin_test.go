@@ -71,3 +71,52 @@ func TestBuiltinTemplatesRender(t *testing.T) {
 		}
 	}
 }
+
+// The default template gets the lines added to builtinRules next to their
+// neighbours; an administrator's own lines stay.
+func TestMergeRules(t *testing.T) {
+	have := []string{"GEOSITE,private,DIRECT", "DOMAIN-SUFFIX,mine.com,DIRECT", "GEOSITE,netflix,TV", "GEOSITE,telegram,IM", "MATCH,Final"}
+	want := []string{"GEOSITE,private,DIRECT", "GEOSITE,netflix,TV", "GEOSITE,dazn,TV", "GEOSITE,telegram,IM", "IP-CIDR,91.108.4.0/22,IM,no-resolve", "MATCH,Final"}
+	got, changed := mergeRules(have, want)
+	exp := []string{"GEOSITE,private,DIRECT", "DOMAIN-SUFFIX,mine.com,DIRECT", "GEOSITE,netflix,TV", "GEOSITE,dazn,TV", "GEOSITE,telegram,IM",
+		"IP-CIDR,91.108.4.0/22,IM,no-resolve", "MATCH,Final"}
+	if !changed || strings.Join(got, "|") != strings.Join(exp, "|") {
+		t.Fatalf("merged:\n%v", got)
+	}
+	if _, changed := mergeRules(got, want); changed {
+		t.Fatal("second merge must change nothing")
+	}
+	// the shipped rules: everything is placed before MATCH
+	full, _ := mergeRules([]string{"GEOSITE,private,DIRECT", "MATCH,🐟 漏网之鱼"}, builtinRules())
+	if full[len(full)-1] != "MATCH,🐟 漏网之鱼" || len(full) != len(builtinRules()) {
+		t.Fatalf("builtin merge: %d lines, last %q", len(full), full[len(full)-1])
+	}
+}
+
+// An install seeded with the earlier rules gets the new lines once.
+func TestSyncDefaultTemplateRules(t *testing.T) {
+	s := testService(t)
+	db := s.d.DB
+	old := []string{"GEOSITE,private,DIRECT", "GEOSITE,telegram,💬 即时通信", "DOMAIN-SUFFIX,mine.example,DIRECT", "MATCH,🐟 漏网之鱼"}
+	tpl := model.SubscriptionTemplate{Name: "默认分流模板", Kind: model.TemplateRules, Client: "any", Scope: "global", Rules: model.J(old)}
+	if err := db.Create(&tpl).Error; err != nil {
+		t.Fatal(err)
+	}
+	s.syncDefaultTemplateRules()
+	var got model.SubscriptionTemplate
+	db.Take(&got, "id = ?", tpl.ID)
+	joined := strings.Join(got.Rules.V, "\n")
+	for _, want := range []string{"GEOSITE,dazn,📺 流媒体", "DOMAIN-SUFFIX,claude.site,🤖 AI 服务", "IP-CIDR,91.108.4.0/22,💬 即时通信,no-resolve",
+		"DOMAIN-SUFFIX,mine.example,DIRECT"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	// once: a line the administrator removes afterwards does not come back
+	db.Model(&got).Update("rules", model.J(old))
+	s.syncDefaultTemplateRules()
+	db.Take(&got, "id = ?", tpl.ID)
+	if len(got.Rules.V) != len(old) {
+		t.Fatalf("synced twice: %d lines", len(got.Rules.V))
+	}
+}

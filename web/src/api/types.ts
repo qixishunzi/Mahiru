@@ -226,8 +226,12 @@ export interface BackupSettings {
   encrypt: boolean
   passphrase: string
   storage: string
+  /** Remote copies (a local copy is always kept). */
+  targets?: string[] | null
   s3: Record<string, string> | null
+  r2: Record<string, string> | null
   webdav: Record<string, string> | null
+  gdrive: Record<string, string> | null
 }
 
 // ---------------------------------------------------------------------------
@@ -1024,7 +1028,7 @@ export interface Outbound extends Base {
   via_outbound_id: ID | null
   members: List<string>
   strategy: string
-  lb_policy_id: ID | null
+  fallback_id: ID | null
   node_id: ID | null
   external_node_id: ID | null
   landing_server_id: ID | null

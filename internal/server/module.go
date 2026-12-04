@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ import (
 	"mahiru/internal/audit"
 	"mahiru/internal/auth"
 	"mahiru/internal/cascade"
+	"mahiru/internal/core"
 	"mahiru/internal/crud"
 	"mahiru/internal/deps"
 	"mahiru/internal/desired"
@@ -285,6 +287,8 @@ func Register(d *deps.Deps) {
 	a.POST("/servers/:id/revisions/:rev/rollback", auth.Perm("servers:write"), httpx.Handler(m.rollback))
 	a.GET("/servers/:id/interfaces", auth.Perm("servers:read"), httpx.Handler(m.interfaces))
 	a.GET("/servers/:id/bundle-preview", auth.Perm("servers:read"), httpx.Handler(m.bundlePreview))
+	a.GET("/servers/:id/xray", auth.Perm("servers:read"), httpx.Handler(m.xraySettings))
+	a.PUT("/servers/:id/xray", auth.Perm("servers:write"), httpx.Handler(m.saveXray))
 	a.GET("/servers/:id/logs", auth.Perm("logs:read"), httpx.Handler(m.logs))
 	a.POST("/servers/:id/tasks", auth.Perm("servers:exec_task"), httpx.Handler(m.createTask))
 	a.POST("/tasks/:id/cancel", auth.Perm("tasks:write"), httpx.Handler(m.cancelTask))
@@ -695,7 +699,7 @@ func serverNameOf(db *gorm.DB, id string) string {
 
 // taskKindNames are the Chinese names of agent task kinds, for audit summaries.
 var taskKindNames = map[string]string{
-	"core.install": "安装内核", "core.uninstall": "卸载内核", "core.restart": "重启内核", "core.stop": "停止内核", "core.start": "启动内核",
+	"core.install": "安装内核", "core.uninstall": "卸载内核", "core.restart": "重启内核", "core.stop": "停止内核", "core.start": "启动内核", "dns.detect": "检测 DNS",
 	"service.reload": "重载服务", "nginx.install": "安装 Nginx", "speedtest.run": "测速", "probe.egress": "出口探测",
 	"diag.traceroute": "路由追踪", "diag.mtr": "MTR 诊断", "agent.upgrade": "升级 Agent", "logs.tail": "查看日志",
 	"outbound.test": "测试出口", "reality.probe": "检测 REALITY 目标",
@@ -707,4 +711,130 @@ func TaskKindName(kind string) string {
 		return n
 	}
 	return kind
+}
+
+// xrayView is 服务器 → Xray → 配置: the server's Xray settings and state.
+type xrayView struct {
+	InstanceID string         `json:"instance_id"` // "" until the server has its Xray
+	LogLevel   string         `json:"log_level"`
+	Metrics    bool           `json:"metrics"`
+	GRPC       bool           `json:"grpc"`
+	DNSMode    string         `json:"dns_mode"`
+	Overrides  map[string]any `json:"overrides"`
+	// Manage: the agent can stop Xray for good, run metrics / gRPC and DNS auto (agent 0.1.1+)
+	Manage      bool   `json:"manage"`
+	MetricsAddr string `json:"metrics_addr"`
+	GRPCAddr    string `json:"grpc_addr"`
+	// DNSPolicy: a DNS policy applies to this server (DNS mode then does not)
+	DNSPolicy bool `json:"dns_policy"`
+	Core      any  `json:"core"` // the agent's last report of Xray (running, version, stopped…)
+	DNS       any  `json:"dns"`  // the agent's last check of the server's resolver
+}
+
+func (m *module) xrayView(s *model.Server) xrayView {
+	v := xrayView{LogLevel: "warning", DNSMode: "auto", Overrides: map[string]any{}, Manage: s.Capabilities.V.XrayManage}
+	var ci model.CoreInstance
+	if m.d.DB.Where("server_id = ?", s.ID).Order("created_at").Take(&ci).Error == nil {
+		v.InstanceID, v.LogLevel, v.Metrics, v.GRPC = ci.ID, ci.LogLevel, ci.Metrics, ci.GRPC
+		if ci.DNSMode != "" {
+			v.DNSMode = ci.DNSMode
+		}
+		if ci.Overrides.V != nil {
+			v.Overrides = ci.Overrides.V
+		}
+	}
+	port := ci.APIPort
+	if port == 0 {
+		port = core.XrayAPIPort
+	}
+	v.MetricsAddr, v.GRPCAddr = fmt.Sprintf("127.0.0.1:%d", core.XrayMetricsPort), fmt.Sprintf("127.0.0.1:%d", port)
+	var n int64
+	q := m.d.DB.Model(&model.DNSPolicy{}).Where("enabled = ?", true)
+	if v.InstanceID != "" {
+		q = q.Where("scope = 'global' OR (scope = 'server' AND scope_id = ?) OR (scope = 'core_instance' AND scope_id = ?)", s.ID, v.InstanceID)
+	} else {
+		q = q.Where("scope = 'global' OR (scope = 'server' AND scope_id = ?)", s.ID)
+	}
+	q.Count(&n)
+	v.DNSPolicy = n > 0
+	if lm := s.LastMetrics.V; lm != nil {
+		if cs, ok := lm["cores"].([]any); ok && len(cs) > 0 {
+			v.Core = cs[0]
+		}
+		v.DNS = lm["dns"]
+	}
+	return v
+}
+
+func (m *module) xraySettings(c *gin.Context) error {
+	s, err := m.server(c)
+	if err != nil {
+		return err
+	}
+	httpx.OK(c, m.xrayView(s))
+	return nil
+}
+
+type xrayInput struct {
+	LogLevel  *string         `json:"log_level"`
+	Metrics   *bool           `json:"metrics"`
+	GRPC      *bool           `json:"grpc"`
+	DNSMode   *string         `json:"dns_mode"`
+	Overrides *map[string]any `json:"overrides"`
+}
+
+// saveXray changes the server's Xray settings (only the fields sent),
+// creating its Xray instance when it has none yet.
+func (m *module) saveXray(c *gin.Context) error {
+	s, err := m.server(c)
+	if err != nil {
+		return err
+	}
+	var in xrayInput
+	if err := httpx.Bind(c, &in); err != nil {
+		return err
+	}
+	if in.LogLevel != nil && !slices.Contains([]string{"debug", "info", "warning", "error", "none"}, *in.LogLevel) {
+		return httpx.InvalidField("log_level", "must be debug, info, warning, error or none")
+	}
+	if in.DNSMode != nil && *in.DNSMode != "auto" && *in.DNSMode != "system" {
+		return httpx.InvalidField("dns_mode", "must be auto or system")
+	}
+	if in.Overrides != nil {
+		if *in.Overrides == nil {
+			*in.Overrides = map[string]any{}
+		}
+		if err := core.ValidateXrayOverrides(*in.Overrides); err != nil {
+			return httpx.InvalidField("overrides", err.Error())
+		}
+	}
+	var ci model.CoreInstance
+	err = m.d.DB.Transaction(func(tx *gorm.DB) error {
+		if tx.Where("server_id = ?", s.ID).Order("created_at").Take(&ci).Error != nil {
+			ci = model.CoreInstance{ServerID: s.ID, Name: "xray", Kind: "xray", LogLevel: "warning", Enabled: true, DNSMode: "auto"}
+		}
+		if in.LogLevel != nil {
+			ci.LogLevel = *in.LogLevel
+		}
+		if in.Metrics != nil {
+			ci.Metrics = *in.Metrics
+		}
+		if in.GRPC != nil {
+			ci.GRPC = *in.GRPC
+		}
+		if in.DNSMode != nil {
+			ci.DNSMode = *in.DNSMode
+		}
+		if in.Overrides != nil {
+			ci.Overrides = model.J(*in.Overrides)
+		}
+		return tx.Save(&ci).Error
+	})
+	audit.Record(c.Request.Context(), m.d.DB, audit.Entry{Action: "servers.xray", ResourceType: "servers", ResourceID: s.ID, Summary: s.Name, Err: err})
+	if err != nil {
+		return err
+	}
+	m.d.Desired.Invalidate(s.ID)
+	httpx.OK(c, m.xrayView(s))
+	return nil
 }

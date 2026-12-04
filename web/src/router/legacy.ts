@@ -89,7 +89,7 @@ export const LEGACY_ROUTES: LegacyRoute[] = [
   { path: 'private-links', to: moved('private-links') },
   // routing
   { path: 'user-exits', to: moved('user-exits') },
-  { path: 'lb-policies', to: moved('servers') },
+  { path: 'lb-policies', to: moved('lb-policies') },
   { path: 'rule-sets', to: moved('rule-sets') },
   { path: 'dns', to: (_p, q) => ({ name: q.tab === 'providers' ? 'dns-providers' : 'servers', query: without(q, 'tab') }) },
   // the routing section moved: rules, outbounds, DNS and balancers into each server, the rest to users / system

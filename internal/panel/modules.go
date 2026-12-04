@@ -56,6 +56,7 @@ func (a *App) registerModules() {
 	d.Background = a.OnBackground
 	a.Hub.Register(a.Engine)
 	geo := geodata.New(filepath.Join(a.Cfg.DataDir, "geodata"), a.Cfg.Agent.GeoDataURL)
+	d.Geo = geo
 	a.OnBackground(func(ctx context.Context) {
 		t := time.NewTicker(6 * time.Hour)
 		defer t.Stop()

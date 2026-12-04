@@ -90,6 +90,27 @@ export interface BundlePreview {
   warnings: string[] | null
 }
 
+/** 服务器 → Xray → 配置 (GET/PUT /servers/:id/xray). */
+export interface XraySettings {
+  instance_id: string
+  log_level: string
+  metrics: boolean
+  grpc: boolean
+  dns_mode: 'auto' | 'system'
+  /** custom configuration merged over the compiled one */
+  overrides: Record<string, unknown>
+  /** agent 0.1.1+: stop that sticks, metrics / gRPC, DNS auto */
+  manage: boolean
+  metrics_addr: string
+  grpc_addr: string
+  /** a DNS policy applies to this server */
+  dns_policy: boolean
+  core: { running?: boolean; version?: string; stopped?: boolean; error?: string; since?: string } | null
+  dns: { status: 'normal' | 'fake_ip' | 'unreachable'; sample_ips?: string[]; checked_at: string } | null
+}
+
+export type XrayInput = Partial<Pick<XraySettings, 'log_level' | 'metrics' | 'grpc' | 'dns_mode' | 'overrides'>>
+
 export interface TaskCreateInput {
   kind: string
   params: Record<string, unknown>
@@ -138,6 +159,8 @@ export const serverApi = {
   /** Agent log ring buffer — exists in internal/server, not listed in API.md. */
   agentLogs: (id: string, signal?: AbortSignal) =>
     adminApi.get<{ lines: string[] | null }>(`/servers/${enc(id)}/logs`, undefined, { signal }),
+  xray: (id: string, signal?: AbortSignal) => adminApi.get<XraySettings>(`/servers/${enc(id)}/xray`, undefined, { signal }),
+  saveXray: (id: string, input: XrayInput) => adminApi.put<XraySettings>(`/servers/${enc(id)}/xray`, input),
   createTask: (id: string, input: TaskCreateInput) => adminApi.post<AgentTask>(`/servers/${enc(id)}/tasks`, input),
 }
 
@@ -296,6 +319,7 @@ export interface TaskParamSpec {
 export const TASK_KINDS: { kind: string; params: TaskParamSpec[] }[] = [
   { kind: 'service.reload', params: [{ name: 'name', type: 'enum', enum: ['nginx'], required: true, default: 'nginx' }] },
   { kind: 'nginx.install', params: [] },
+  { kind: 'dns.detect', params: [] },
   {
     kind: 'speedtest.run',
     params: [

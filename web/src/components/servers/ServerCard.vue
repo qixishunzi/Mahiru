@@ -28,6 +28,7 @@ const xray = computed(() => {
   if (r) {
     const version = r.version || v || ''
     if (r.running) return { text: version || t('srv.card.xrayRunning'), tone: 'text-ink-2', dot: 'bg-ok', title: t('srv.card.xrayRunning') }
+    if (r.stopped) return { text: t('srv.card.xrayPaused'), tone: 'text-warn', dot: 'bg-warn', title: t('srv.card.xrayPaused') }
     // nothing to serve yet (no nodes, no error): idle, not a fault
     if (!r.error && props.nodeCount === 0) return { text: version || t('srv.card.xrayIdle'), tone: 'text-ink-3', dot: 'bg-line-strong', title: t('srv.card.xrayIdle') }
     return { text: t('srv.card.xrayStopped'), tone: 'text-bad', dot: 'bg-bad', title: r.error }

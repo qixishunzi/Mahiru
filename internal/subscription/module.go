@@ -241,6 +241,7 @@ func Register(d *deps.Deps) *Service {
 	})
 	go s.backfillUserSubscriptions()
 	s.seedDefaultTemplate()
+	s.syncDefaultTemplateRules()
 	s.seedBuiltinTemplates()
 	return s
 }
@@ -1031,6 +1032,10 @@ func (s *Service) options(sub *model.Subscription, client string, planTpl planTe
 		opt.Groups = append(opt.Groups, fg)
 	}
 	opt.Rules = ft.Rules.V
+	// clients that cannot read geo codes get GEOSITE / GEOIP as the panel's lists
+	if base := strings.TrimSuffix(s.baseURL(sub), "/"); base != "" {
+		opt.GeoRules = base + "/rules/"
+	}
 	if len(ft.RuleSets.V) > 0 {
 		var sets []model.RuleSet
 		s.d.DB.Where("id IN ? AND enabled = ?", ft.RuleSets.V, true).Find(&sets)

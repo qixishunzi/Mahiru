@@ -57,8 +57,8 @@ REALITY 回落限速：没通过认证的连接（探测、蹭流量）前 1 MiB
 | 热增删 | `proxy.UserManager`，别的用户不断线（SOCKS5 除外） |
 | 用户限速 | 准入钩子 + 令牌桶，同一用户本机所有连接共享 |
 | 节点总限速 | 节点所有用户合计 |
-| 连接数 | 超了拒绝新连接 |
-| 设备数 | 不同来源 IP 数；断开后保留 60 秒 |
+| 连接数 | 超了拒绝新连接；调低后多出的现有连接立即断开 |
+| 设备数 | 不同来源 IP 数；断开后保留 60 秒；调低后多出的设备立即断开 |
 | 流量用完 | 逐字节扣预算，用完当场断开 |
 | 到期 | Agent 每秒检查，到期即断 |
 | 封禁 / 停用 | 面板下发新状态，Agent 热移除用户 |
@@ -106,5 +106,7 @@ REALITY 回落限速：没通过认证的连接（探测、蹭流量）前 1 MiB
 | `surge` / `loon` / `quanx` | Surge / Loon / Quantumult X |
 
 - 两种模板：`rules`（生成器套用分组、规则、DNS）、`file`（完整配置文件，节点写进去）。
+- `rules` 模板里的 `GEOSITE` 规则和非国家的 `GEOIP` 规则（`private`、`telegram`…）：Mihomo 直接用；Surge、Loon、Stash、Quantumult X 读不了 geo 代码，sing-box 每条都要规则集，于是改成面板提供的列表 `/rules/geosite-<代码>.<格式>`、`/rules/geoip-<代码>.<格式>`（Surge / Loon 文本、Stash YAML、Quantumult X `filter_remote`、sing-box `source` 规则集），内容来自面板给 Agent 的 geosite.dat / geoip.dat。以前这些规则在这几个客户端被丢弃，流量落到兜底分组。Clash 原版没有规则集，仍然丢弃。
+- 默认分流模板（`默认分流模板`）：AI、流媒体与服务器快速规则同一份清单（`internal/sitelists`），Telegram 另有 IP 段（它的 App 直接连 IP）。已有安装启动时补上新加的行（每个版本一次，管理员自己加的行保留）。
 - 管理员模板可设 `user_visible` 给用户选；用户上传的模板只自己可用。
 - 安全限制见 SECURITY。

@@ -10,7 +10,7 @@ require (
 	github.com/go-acme/lego/v4 v4.35.2
 	github.com/google/uuid v1.6.0
 	github.com/pquerna/otp v1.5.0
-	github.com/qixishunzi/Mahiru-Agent v0.1.0
+	github.com/qixishunzi/Mahiru-Agent v0.1.1
 	github.com/xtls/xray-core v0.0.0-00010101000000-000000000000
 	golang.org/x/crypto v0.59.0
 	golang.org/x/net v0.63.0

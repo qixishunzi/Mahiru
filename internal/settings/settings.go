@@ -123,9 +123,12 @@ type Backup struct {
 	Keep       int               `json:"keep"`
 	Encrypt    bool              `json:"encrypt"`
 	Passphrase string            `json:"passphrase"` // secret
-	Storage    string            `json:"storage"`    // local s3 webdav
+	Storage    string            `json:"storage"`    // local s3 r2 webdav gdrive telegram (one target; older settings)
+	Targets    []string          `json:"targets"`    // remote copies, any of s3 r2 webdav gdrive telegram (a local copy is always kept)
 	S3         map[string]string `json:"s3"`         // endpoint bucket region access_key secret_key prefix
+	R2         map[string]string `json:"r2"`         // account_id bucket access_key secret_key prefix
 	WebDAV     map[string]string `json:"webdav"`     // url username password
+	GDrive     map[string]string `json:"gdrive"`     // client_id client_secret refresh_token folder_id
 }
 
 // Service reads and writes settings with a small cache.

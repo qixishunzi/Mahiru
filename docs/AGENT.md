@@ -118,7 +118,9 @@ Agent → 面板：
 Agent 以库的形式内嵌 Xray 分支（`github.com/qixishunzi/Xray-core`，分支 `mahiru`），升级 Agent 就是升级 Xray。
 
 - 只有 VLESS、VMess、Trojan、Shadowsocks、Hysteria 的用户变化时，原地增删用户，其他连接不受影响。其他变化重启内嵌实例。
-- 流量直接读内嵌 Xray 的计数器，不开 gRPC API 端口。
+- 流量直接读内嵌 Xray 的计数器，不靠 gRPC API。面板打开“指标统计” / “gRPC”时配置里才有 `metrics`（`127.0.0.1:11111`）/ `api`（`127.0.0.1:10085`），只监听本机。
+- 面板“停止”后 Xray 保持停止：新配置照常接收但不运行，Agent 重启也不启动（`<data_dir>/state/core-stopped`），直到“启动”或“重启”。
+- DNS 自动（`CoreConfig.dns_auto`，配置里没有 `dns` 段时）：Agent 启动时、每 10 分钟和 `dns.detect` 任务用系统解析器查几个常见域名。答案在 198.18.0.0/15（主机上有 Fake-IP 透明代理）或查不到时，渲染配置加上直连 DoH（`https+local://` 1.1.1.1 / 8.8.8.8 / 223.5.5.5），没有指定解析方式的 freedom 出站改用 Xray 的 DNS（`sockopt.domainStrategy`）；结果变化时重新应用。检测结果随心跳上报（`dns`）。
 - 错误日志写 `<data_dir>/xray-error.log`。
 
 ## 限制（limiter）
@@ -128,8 +130,8 @@ Agent 以库的形式内嵌 Xray 分支（`github.com/qixishunzi/Xray-core`，�
 | 限制 | 说明 |
 | --- | --- |
 | 用户限速 `up_bps` / `down_bps` | 比特/秒，同一用户在本服务器的所有连接共享 |
-| 连接数 `max_conns` | 并发连接上限 |
-| 设备数 `max_ips` | 不同来源 IP 数；断开后保留 60 秒 |
+| 连接数 `max_conns` | 并发连接上限；调低后本机多出的连接（最新的）立即断开 |
+| 设备数 `max_ips` | 不同来源 IP 数；断开后保留 60 秒；调低后多出的设备（最后连上的）立即断开 |
 | 节点限速 | 该节点所有用户合计 |
 | 流量额度 | 逐字节扣减，用完立即断开 |
 | 封禁 | 访问守卫封禁的身份：新连接拒绝，现有连接下一次读写时断开 |
@@ -158,8 +160,9 @@ Agent 以库的形式内嵌 Xray 分支（`github.com/qixishunzi/Xray-core`，�
 
 | kind | 参数 | 说明 |
 | --- | --- | --- |
-| `core.restart` / `core.start` | — | 重启内嵌 Xray |
-| `core.stop` | — | 停止内嵌 Xray |
+| `core.restart` / `core.start` | — | 清除停止状态，重启内嵌 Xray |
+| `core.stop` | — | 停止内嵌 Xray，并保持停止直到 `core.start` / `core.restart` |
+| `dns.detect` | — | 重新检测本机 DNS（DNS 自动） |
 | `core.install` / `core.uninstall` | — | 返回错误：Xray 已内嵌，请升级 Agent |
 | `service.reload` | `{name: "nginx"}` | 只允许 nginx |
 | `nginx.install` | — | 用系统包管理器安装 |

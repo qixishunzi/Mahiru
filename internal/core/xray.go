@@ -108,7 +108,8 @@ func (x xrayAdapter) Compile(in *CompileInput) (*Output, error) {
 				return nil, err
 			}
 			balancers = append(balancers, b)
-			if o.Strategy == "least_ping" || o.Strategy == "failover" || o.Strategy == "url_test" {
+			// every strategy but random / round robin picks from probe results
+			if o.Strategy != "" && o.Strategy != "random" && o.Strategy != "round_robin" {
 				observe = append(observe, o.Members...)
 			}
 			continue
@@ -144,6 +145,7 @@ func (x xrayAdapter) Compile(in *CompileInput) (*Output, error) {
 			balancerTags[o.Tag] = true
 		}
 	}
+	ipRules := false
 	for _, r := range in.Rules {
 		rs, err := x.rule(r, in.RuleSets, tags, balancerTags)
 		if err != nil {
@@ -151,7 +153,18 @@ func (x xrayAdapter) Compile(in *CompileInput) (*Output, error) {
 		}
 		for _, rule := range rs {
 			rules = append(rules, rule)
+			if _, ok := rule["ip"]; ok {
+				ipRules = true
+			}
 		}
+	}
+	// IP conditions (geoip:cn, private ranges, IP lists) only see the address
+	// a client sends, and clients mostly send names: with AsIs "block
+	// geoip:cn" never meets a name that resolves into China, and a name that
+	// resolves to 127.0.0.1 gets past "block geoip:private". IPIfNonMatch
+	// resolves a name no rule matched and tries the IP rules on its address.
+	if ipRules {
+		routing["domainStrategy"] = "IPIfNonMatch"
 	}
 	if in.FinalTag != "" && balancerTags[in.FinalTag] {
 		rules = append(rules, obj{"type": "field", "network": "tcp,udp", "balancerTag": in.FinalTag, "ruleTag": "final"})
@@ -764,6 +777,12 @@ func (x xrayAdapter) balancer(o OutboundInput, tags map[string]bool) (obj, error
 	default:
 		return nil, cerr("outbound group "+o.Tag, "strategy %s is not supported by Xray", o.Strategy)
 	}
+	if o.Fallback != "" && o.Strategy != "failover" {
+		if !tags[o.Fallback] {
+			return nil, cerr("outbound group "+o.Tag, "fallback %s does not exist", o.Fallback)
+		}
+		b["fallbackTag"] = o.Fallback
+	}
 	return b, nil
 }
 
@@ -898,7 +917,23 @@ func (x xrayAdapter) rule(r Rule, sets map[string]RuleSetRef, tags, balancers ma
 
 func (x xrayAdapter) dns(d *DNSInput, tags map[string]bool) (obj, error) {
 	var servers []any
-	for _, s := range d.Servers {
+	// rules sending names to the system resolver ("local")
+	var localDomains []string
+	for _, r := range d.Rules {
+		if r.Server == "local" {
+			localDomains = append(localDomains, dnsDomains(r.Match)...)
+		}
+	}
+	if len(localDomains) > 0 {
+		servers = append(servers, obj{"address": "localhost", "domains": localDomains, "skipFallback": true})
+	}
+	// Xray asks the servers in order: the default (final) server goes first
+	list := append([]model.DNSServerSpec(nil), d.Servers...)
+	sort.SliceStable(list, func(i, j int) bool { return list[i].Tag == d.Final && list[j].Tag != d.Final })
+	if d.Final == "local" {
+		servers = append(servers, obj{"address": "localhost"})
+	}
+	for _, s := range list {
 		if s.ClientSide {
 			continue
 		}
@@ -922,18 +957,8 @@ func (x xrayAdapter) dns(d *DNSInput, tags map[string]bool) (obj, error) {
 		entry := obj{"address": addr, "tag": s.Tag}
 		var domains []string
 		for _, r := range d.Rules {
-			if r.Server != s.Tag {
-				continue
-			}
-			for _, x := range r.Match.Domain {
-				domains = append(domains, "full:"+x)
-			}
-			for _, x := range r.Match.DomainSuffix {
-				domains = append(domains, "domain:"+x)
-			}
-			domains = append(domains, r.Match.DomainKeyword...)
-			for _, g := range r.Match.GeoSite {
-				domains = append(domains, "geosite:"+strings.ToLower(g))
+			if r.Server == s.Tag {
+				domains = append(domains, dnsDomains(r.Match)...)
 			}
 		}
 		if len(domains) > 0 {
@@ -943,6 +968,15 @@ func (x xrayAdapter) dns(d *DNSInput, tags map[string]bool) (obj, error) {
 		servers = append(servers, entry)
 	}
 	out := obj{"servers": servers, "disableCache": d.DisableCache}
+	for k, on := range map[string]bool{"serveStale": d.ServeStale, "enableParallelQuery": d.ParallelQuery,
+		"disableFallback": d.DisableFallback, "disableFallbackIfMatch": d.DisableFallbackIfMatch, "useSystemHosts": d.UseSystemHosts} {
+		if on {
+			out[k] = true
+		}
+	}
+	if d.ClientIP != "" {
+		out["clientIp"] = d.ClientIP
+	}
 	switch d.Strategy {
 	case "ipv4_only":
 		out["queryStrategy"] = "UseIPv4"
@@ -963,6 +997,22 @@ func (x xrayAdapter) dns(d *DNSInput, tags map[string]bool) (obj, error) {
 		out["hosts"] = h
 	}
 	return out, nil
+}
+
+// dnsDomains is a DNS rule's match in Xray's domain syntax.
+func dnsDomains(m model.RouteMatch) []string {
+	var out []string
+	for _, x := range m.Domain {
+		out = append(out, "full:"+x)
+	}
+	for _, x := range m.DomainSuffix {
+		out = append(out, "domain:"+x)
+	}
+	out = append(out, m.DomainKeyword...)
+	for _, g := range m.GeoSite {
+		out = append(out, "geosite:"+strings.ToLower(g))
+	}
+	return out
 }
 
 // DefaultRealityFallbackKbps is the rate unauthenticated REALITY traffic

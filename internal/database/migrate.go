@@ -23,6 +23,9 @@ type Migration struct {
 	Version int
 	Name    string
 	Up      func(tx *gorm.DB) error
+	// Vacuum: the migration deletes much; SQLite gives the space back to
+	// the disk afterwards (VACUUM, outside the transaction)
+	Vacuum bool
 }
 
 // migrations are applied in order after the schema has been synchronised.
@@ -51,6 +54,13 @@ var migrations = []Migration{
 	// daily traffic counters on the panel's calendar days (site time zone),
 	// rebuilt from the hourly ones
 	{Version: 12, Name: "local-days", Up: localDays},
+	// rules made from the AI / 流媒体分流 quick rules get the services added since (TikTok …)
+	{Version: 13, Name: "quick-rule-sites", Up: quickRuleSites},
+	// quick rules: sites their geosite lists miss, 屏蔽回国 / 屏蔽内网 by name too,
+	// narrower rules above wider ones (AI / 流媒体 above 防止送中)
+	{Version: 14, Name: "quick-rule-leaks", Up: quickRuleLeaks},
+	// the ledger's usage rows: one per hour instead of one per traffic batch
+	{Version: 15, Name: "ledger-hourly", Up: ledgerHourly, Vacuum: true},
 }
 
 const fingerprintKey = "schema.fingerprint"
@@ -127,6 +137,15 @@ func Migrate(db *gorm.DB, dataDir string) error {
 			return tx.Create(&model.SchemaMigration{Version: m.Version, Name: m.Name, AppliedAt: time.Now().UTC()}).Error
 		}); err != nil {
 			return fmt.Errorf("migration %d (%s): %w", m.Version, m.Name, err)
+		}
+	}
+	for _, m := range pending {
+		if m.Vacuum && db.Dialector.Name() == "sqlite" {
+			slog.Info("compacting the database file", "after", m.Name)
+			if err := db.Exec("VACUUM").Error; err != nil {
+				slog.Warn("VACUUM failed; the file keeps its size until the next one", "err", err)
+			}
+			break
 		}
 	}
 	return nil

@@ -76,6 +76,7 @@ export const adminChildren: RouteRecordRaw[] = [
       'wireguard:read',
     ]),
     page('proxy-chains', 'proxy-chains', 'chains/ProxyChainsPage', 'nav.items.proxyChains', ['chains:read', 'outbounds:read']),
+    page('lb', 'lb-policies', 'lb/LbPoliciesPage', 'nav.items.loadBalance', ['lb_policies:read']),
   ]),
   // a server's port forwards live in its dialog (服务器 → 转发); this list of all of them stays reachable from links
   {

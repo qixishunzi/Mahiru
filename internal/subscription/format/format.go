@@ -96,6 +96,10 @@ type Options struct {
 	Override []byte
 	// ManagedURL is the subscription URL written into Surge's #!MANAGED-CONFIG header.
 	ManagedURL string
+	// GeoRules is where the panel serves geosite / geoip lists
+	// ("https://panel/rules/"): clients that cannot read geo codes get their
+	// GEOSITE / GEOIP rules as rule sets from there (see expandGeo).
+	GeoRules string
 }
 
 // Filtered is a node left out of a document and why.
@@ -174,7 +178,7 @@ var (
 	rulesStash = []string{"DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "IP-CIDR", "IP-CIDR6", "GEOIP", "DST-PORT", "SRC-IP-CIDR", "RULE-SET", "MATCH"}
 	rulesSurge = []string{"DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "IP-CIDR", "IP-CIDR6", "GEOIP", "DST-PORT", "RULE-SET", "MATCH"}
 	rulesLoon  = []string{"DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "IP-CIDR", "IP-CIDR6", "GEOIP", "RULE-SET", "MATCH"}
-	rulesQuanX = []string{"DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "IP-CIDR", "IP-CIDR6", "GEOIP", "MATCH"}
+	rulesQuanX = []string{"DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "IP-CIDR", "IP-CIDR6", "GEOIP", "RULE-SET", "MATCH"}
 )
 
 func cat(lists ...[]string) []string {

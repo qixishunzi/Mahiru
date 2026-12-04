@@ -1,6 +1,9 @@
 // DNS, domains, certificates, rule sets, nginx, alerts and notification channels.
 export default {
   dnsp: {
+    serveStaleHint: '缓存过期后先返回旧结果，后台再刷新',
+    noFallbackIfMatchHint: '域名命中某个服务器的规则后，不再问其他服务器',
+    clientIpHint: '查询时附带的 IP，让 DNS 按这个地区返回结果',
     policiesSubtitle: '内置 Xray 使用的 DNS 服务器、规则与 hosts，可全局或按服务器生效',
     providersSubtitle: '用于域名解析记录与证书签发的 DNS 服务商凭据',
     serversCount: '{n} 个服务器',
@@ -17,7 +20,7 @@ export default {
     moveUp: '上移',
     moveDown: '下移',
     duplicateTag: '标签重复：{tag}',
-    addressHint: '支持 udp:// tcp:// tls:// https:// quic:// 以及 local',
+    addressHint: '支持 udp:// tcp:// https:// quic:// 以及 local',
     addServer: '添加服务器',
     bootstrapHint: 'Bootstrap 是解析 DoH / DoT 服务器域名所用的直连 DNS，可避免 DNS 走代理而代理又依赖 DNS 的循环解析。',
     noRules: '没有分流规则，所有查询使用默认服务器',
@@ -67,6 +70,15 @@ export default {
     proxiedHint: '仅 Cloudflare 生效',
     healthLinkedHint: '开启后服务器不健康时自动撤回该记录，恢复后重新发布；切换至少会延迟一个 TTL',
     serverHint: '记录对应的服务器，用于健康联动',
+  },
+  panelProxy: {
+    button: '已配置外部反代',
+    title: '已配置外部反代',
+    url: '面板地址',
+    target: '反代目标',
+    saved: '面板地址已更新',
+    unreachable: '通过这个地址连不到本面板，请检查反代',
+    invalid: '请填写完整地址，例如 https://panel.example.com',
   },
   cert: {
     title: '证书',

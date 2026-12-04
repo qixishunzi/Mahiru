@@ -13,6 +13,7 @@ import (
 	"mahiru/internal/crud"
 	"mahiru/internal/desired"
 	"mahiru/internal/events"
+	"mahiru/internal/geodata"
 	"mahiru/internal/settings"
 )
 
@@ -35,6 +36,9 @@ type Deps struct {
 	Root *gin.Engine
 	// Background registers a loop started with the panel.
 	Background func(fn func(ctx context.Context))
+	// Geo keeps geosite.dat / geoip.dat (for agents, the routing simulator
+	// and the geo rule lists clients fetch).
+	Geo *geodata.Store
 }
 
 // CRUD returns crud dependencies.

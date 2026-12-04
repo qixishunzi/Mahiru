@@ -46,7 +46,7 @@ func Register(d *deps.Deps) {
 			{Name: "via_outbound_id", Type: crud.TRef, Ref: "outbounds"},
 			{Name: "members", Type: crud.TRefs, Ref: "outbounds"},
 			{Name: "strategy", Type: crud.TEnum, Enum: []string{"random", "round_robin", "least_ping", "least_load", "failover", "url_test"}},
-			{Name: "lb_policy_id", Type: crud.TRef, Ref: "lb-policies"},
+			{Name: "fallback_id", Type: crud.TRef, Ref: "outbounds"},
 			{Name: "node_id", Type: crud.TRef, Ref: "nodes", List: true},
 			{Name: "external_node_id", Type: crud.TRef, Ref: "external-nodes"},
 			{Name: "landing_server_id", Type: crud.TRef, Ref: "servers", ReadOnly: true},
@@ -187,9 +187,26 @@ func (m *module) validate(c *crud.Ctx, o *model.Outbound, old *model.Outbound) e
 		return httpx.InvalidField("via_outbound_id", is[0].Message)
 	}
 	for _, mid := range o.Members.V {
-		if _, ok := all[mid]; !ok {
+		mo, ok := all[mid]
+		if !ok {
 			return httpx.InvalidField("members", "outbound "+mid+" not found")
 		}
+		// an Xray balancer picks among outbounds, never other balancers
+		if mo.Kind == model.OutboundGroup {
+			return httpx.InvalidField("members", "a group cannot contain another group")
+		}
+	}
+	if fid := model.Deref(o.FallbackID); fid != "" {
+		fo, ok := all[fid]
+		if !ok {
+			return httpx.InvalidField("fallback_id", "outbound "+fid+" not found")
+		}
+		if fo.Kind == model.OutboundGroup {
+			return httpx.InvalidField("fallback_id", "a group cannot be the fallback")
+		}
+	}
+	if o.Kind == model.OutboundGroup && o.Strategy == "failover" && len(o.Members.V) != 2 {
+		return httpx.InvalidField("members", "failover takes two outbounds: primary and backup") // Xray has one fallback
 	}
 	return nil
 }
@@ -212,7 +229,7 @@ func References(db *gorm.DB, oid string) ([]httpx.Reference, error) {
 		out = append(out, httpx.Reference{Type: "nodes", ID: n.ID, Name: n.Name})
 	}
 	var outs []model.Outbound
-	db.Where("via_outbound_id = ? OR members LIKE ?", oid, "%\""+oid+"\"%").Limit(20).Find(&outs)
+	db.Where("via_outbound_id = ? OR fallback_id = ? OR members LIKE ?", oid, oid, "%\""+oid+"\"%").Limit(20).Find(&outs)
 	for _, o := range outs {
 		out = append(out, httpx.Reference{Type: "outbounds", ID: o.ID, Name: o.Name})
 	}

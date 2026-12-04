@@ -1,6 +1,9 @@
 // DNS, domains, certificates, rule sets, nginx, alerts and notification channels.
 export default {
   dnsp: {
+    serveStaleHint: 'Answer from expired cache while refreshing in the background',
+    noFallbackIfMatchHint: 'After a name matches a server’s rules, do not ask the other servers',
+    clientIpHint: 'IP sent with queries so DNS answers for that region',
     policiesSubtitle: 'DNS servers, rules and hosts used by the embedded Xray, globally or per server',
     providersSubtitle: 'DNS provider credentials used for domain records and certificate issuance',
     serversCount: '{n} servers',
@@ -17,7 +20,7 @@ export default {
     moveUp: 'Move up',
     moveDown: 'Move down',
     duplicateTag: 'Duplicate tag: {tag}',
-    addressHint: 'Supports udp:// tcp:// tls:// https:// quic:// and local',
+    addressHint: 'Supports udp:// tcp:// https:// quic:// and local',
     addServer: 'Add server',
     bootstrapHint:
       'Bootstrap is the direct DNS used to resolve DoH / DoT server names, which prevents loops where DNS goes through a proxy that itself needs DNS.',
@@ -68,6 +71,15 @@ export default {
     proxiedHint: 'Cloudflare only',
     healthLinkedHint: 'Withdraw the record while the server is unhealthy and publish it again on recovery; switching takes at least one TTL',
     serverHint: 'Server behind the record, used for health linking',
+  },
+  panelProxy: {
+    button: 'External reverse proxy set up',
+    title: 'External reverse proxy set up',
+    url: 'Panel address',
+    target: 'Proxy target',
+    saved: 'Panel address updated',
+    unreachable: 'This address does not reach this panel; check the reverse proxy',
+    invalid: 'Enter a full address, e.g. https://panel.example.com',
   },
   cert: {
     title: 'Certificates',

@@ -41,6 +41,9 @@ type Env struct {
 	// address, so the target can sit behind NAT with no public address (the
 	// target dials out to keep the tunnel up: a reverse tunnel).
 	Tunnels map[[2]string]string
+	// LBPolicies: the reusable load balancing policies an edge may name
+	// (its strategy, parameters and health check replace the edge's own)
+	LBPolicies map[string]*model.LBPolicy
 }
 
 // hasTunnelTo reports whether some server reaches serverID through a tunnel.
@@ -77,6 +80,7 @@ type RulePlan struct {
 	ConnLimit     int                   `json:"conn_limit"`
 	QuotaBytes    int64                 `json:"quota_bytes"`
 	HealthCheck   model.HealthCheckSpec `json:"health_check"`
+	LB            model.LBParams        `json:"lb_params"`
 	IdleTimeout   int                   `json:"idle_timeout_sec"`
 	ProxyProtocol int                   `json:"proxy_protocol"`
 	ConnectMs     int                   `json:"connect_timeout_ms"`
@@ -491,6 +495,7 @@ func Compile(g model.ChainGraph, env *Env, alloc func(serverID string, network s
 		var targets []model.ForwardTarget
 		var targetServers []string // server behind each target ("" for plain addresses)
 		strategy := ""
+		var policy *model.LBPolicy
 		connectMs := 0
 		for _, e := range out[id] {
 			for _, ep := range listen[e.To] {
@@ -504,6 +509,9 @@ func Compile(g model.ChainGraph, env *Env, alloc func(serverID string, network s
 			}
 			if strategy == "" && !e.Backup {
 				strategy = e.Strategy
+				if p := env.LBPolicies[e.LBPolicyID]; p != nil && policy == nil {
+					policy, strategy = p, p.Strategy
+				}
 			}
 			if e.ConnectTimeoutMs > connectMs {
 				connectMs = e.ConnectTimeoutMs
@@ -529,6 +537,12 @@ func Compile(g model.ChainGraph, env *Env, alloc func(serverID string, network s
 				Targets: ts, Strategy: strategy, Engine: engine, SpeedLimitBps: n.SpeedLimitBps, ConnLimit: n.ConnLimit,
 				QuotaBytes: n.QuotaBytes, HealthCheck: hc, IdleTimeout: g.Options.IdleTimeoutSec, ProxyProtocol: g.Options.ProxyProtocol,
 				ConnectMs: connectMs, Entry: n.Kind == "entry"}
+			if policy != nil {
+				rp.LB = policy.Params.V
+				if policy.HealthCheck.V.Enabled {
+					rp.HealthCheck = policy.HealthCheck.V
+				}
+			}
 			if len(targets) > 1 && !rp.HealthCheck.Enabled {
 				// multi-target layers always get health checks so failover works
 				rp.HealthCheck = model.HealthCheckSpec{Enabled: true, Kind: "tcp", IntervalSec: 10, TimeoutMs: 2000, Rise: 2, Fall: 3, CooldownSec: 30}

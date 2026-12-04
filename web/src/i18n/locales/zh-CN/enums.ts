@@ -124,6 +124,8 @@ export default {
     local: '本地',
     s3: 'S3',
     webdav: 'WebDAV',
+    r2: 'Cloudflare R2',
+    gdrive: 'Google Drive',
     full: '完整',
     config: '仅配置',
     all: '全部',

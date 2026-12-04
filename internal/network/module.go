@@ -178,12 +178,18 @@ func Register(d *deps.Deps) {
 		Fields: []crud.Field{
 			{Name: "name", Type: crud.TString, Required: true, List: true, Search: true},
 			{Name: "scope", Type: crud.TEnum, Enum: []string{"global", "server", "core_instance"}, Required: true, List: true, Filter: true},
-			{Name: "scope_id", Type: crud.TString, List: true},
+			{Name: "scope_id", Type: crud.TString, List: true, Filter: true},
 			{Name: "servers", Type: crud.TJSON, Required: true},
 			{Name: "rules", Type: crud.TJSON},
 			{Name: "hosts", Type: crud.TJSON},
 			{Name: "strategy", Type: crud.TEnum, Enum: []string{"", "prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only"}},
 			{Name: "disable_cache", Type: crud.TBool},
+			{Name: "serve_stale", Type: crud.TBool},
+			{Name: "parallel_query", Type: crud.TBool},
+			{Name: "disable_fallback", Type: crud.TBool},
+			{Name: "disable_fallback_if_match", Type: crud.TBool},
+			{Name: "use_system_hosts", Type: crud.TBool},
+			{Name: "client_ip", Type: crud.TString},
 			{Name: "final", Type: crud.TString},
 			{Name: "enabled", Type: crud.TBool, List: true, Filter: true},
 			{Name: "remark", Type: crud.TText},
@@ -215,7 +221,12 @@ func ValidateDNS(db *gorm.DB, p *model.DNSPolicy) error {
 				return httpx.InvalidField(fmt.Sprintf("servers[%d].address", i), "use udp://, tcp://, tls://, https://, quic:// or an IP")
 			}
 			switch u.Scheme {
-			case "udp", "tcp", "tls", "https", "quic", "h3":
+			case "udp", "tcp", "https", "quic":
+			case "tls":
+				// Xray has no DNS over TLS client
+				if !s.ClientSide {
+					return httpx.InvalidField(fmt.Sprintf("servers[%d].address", i), "DNS over TLS is not supported on servers; use https:// or quic://")
+				}
 			default:
 				return httpx.InvalidField(fmt.Sprintf("servers[%d].address", i), "unsupported scheme "+u.Scheme)
 			}
@@ -247,6 +258,9 @@ func ValidateDNS(db *gorm.DB, p *model.DNSPolicy) error {
 		if _, ok := tags[r.Server]; !ok && r.Server != "local" && r.Server != "hosts" {
 			return httpx.InvalidField(fmt.Sprintf("rules[%d].server", i), "unknown server tag")
 		}
+	}
+	if p.ClientIP != "" && net.ParseIP(p.ClientIP) == nil {
+		return httpx.InvalidField("client_ip", "an IP address")
 	}
 	if p.Final != "" {
 		if _, ok := tags[p.Final]; !ok && p.Final != "local" {

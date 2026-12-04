@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { NDataTable, NTag, type DataTableColumns } from 'naive-ui'
 import type { TrafficLedger } from '@/api/types'
 import { usersApi } from '@/api/users'
-import { formatBytes } from '@/utils/format'
+import { formatBytes, formatDate, parseDate } from '@/utils/format'
 import { enumLabel } from '@/utils/labels'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import AsyncState from '@/components/common/AsyncState.vue'
@@ -72,9 +72,20 @@ const pair = (a: number, b: number) =>
     formatBytes(b),
   ])
 
+function hourCell(at: string) {
+  const d = parseDate(at)
+  if (!d) return '—'
+  const hm = (x: Date) => `${String(x.getHours()).padStart(2, '0')}:00`
+  return h('span', { class: 'num inline-flex flex-col leading-tight' }, [
+    h('span', formatDate(d)),
+    h('span', { class: 'text-[12px] text-ink-3' }, `${hm(d)}–${hm(new Date(d.getTime() + 3600_000))}`),
+  ])
+}
+
 const columns = computed<DataTableColumns<TrafficLedger>>(() => {
   const cols: DataTableColumns<TrafficLedger> = [
-    { key: 'at', title: t('fields.at'), width: 132, render: (r) => h(TimeText, { value: r.at, mode: 'both' }) },
+    // usage rows hold an hour's traffic: date and hour range; others: the moment
+    { key: 'at', title: t('fields.at'), width: 132, render: (r) => (r.kind === 'usage' ? hourCell(r.at) : h(TimeText, { value: r.at, mode: 'both' })) },
     {
       key: 'kind',
       title: t('fields.kind'),

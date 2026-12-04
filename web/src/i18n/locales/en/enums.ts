@@ -124,6 +124,8 @@ export default {
     local: 'Local',
     s3: 'S3',
     webdav: 'WebDAV',
+    r2: 'Cloudflare R2',
+    gdrive: 'Google Drive',
     full: 'Full',
     config: 'Config only',
     all: 'All',

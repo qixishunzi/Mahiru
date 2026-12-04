@@ -257,8 +257,11 @@ export function actionProblem(a: RouteAction | null | undefined): string | null 
       return c.interface ? null : 'interface_required'
     case 'balance':
       return (c.members?.length ?? 0) >= 2 ? null : 'members_required'
-    case 'failover':
-      return (c.members?.length ?? 0) >= 2 ? null : 'members_required'
+    case 'failover': {
+      // Xray: one primary and one fallback
+      const n = c.members?.length ?? 0
+      return n < 2 ? 'members_required' : n > 2 ? 'failover_two' : null
+    }
     case 'dns':
       return c.dns_policy_id ? null : 'dns_policy_required'
     default:

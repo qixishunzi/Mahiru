@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -668,8 +669,12 @@ func (bc *buildCtx) compileCore(ci model.CoreInstance, inbounds []model.Inbound,
 		return nil, nil, err
 	}
 	bc.warnings = append(bc.warnings, out.Warnings...)
-	cc := &agentproto.CoreConfig{InstanceID: ci.ID, Kind: ci.Kind, Version: ci.Version, APIPort: ci.APIPort, Config: out.Config,
-		Identities: identities}
+	cfg, dnsAuto, err := bc.manageXray(ci, out.Config)
+	if err != nil {
+		return nil, nil, err
+	}
+	cc := &agentproto.CoreConfig{InstanceID: ci.ID, Kind: ci.Kind, Version: ci.Version, APIPort: ci.APIPort, Config: cfg,
+		Identities: identities, DNSAuto: dnsAuto}
 	for _, p := range out.Listen {
 		cc.Listen = append(cc.Listen, agentproto.PortSpec{Network: p.Network, Port: p.Port})
 	}
@@ -723,4 +728,46 @@ type grantRef struct {
 	g *access.Grant
 	n *model.Node
 	u *model.User
+}
+
+// manageXray adds what 服务器 → Xray → 配置 sets: the metrics and gRPC API
+// services and the custom configuration, and whether the agent fills in DNS
+// itself (DNS 自动). Agents before 0.1.1 (no XrayManage) get none of the
+// services or DNS auto mode: their Xray lacks those features.
+func (bc *buildCtx) manageXray(ci model.CoreInstance, compiled json.RawMessage) (json.RawMessage, bool, error) {
+	if ci.Kind != "xray" {
+		return compiled, false, nil
+	}
+	manage := bc.server.Capabilities.V.XrayManage
+	cfg := compiled
+	var err error
+	if len(ci.Overrides.V) > 0 {
+		if cfg, err = core.MergeXray(cfg, ci.Overrides.V); err != nil {
+			return nil, false, fmt.Errorf("custom configuration: %w", err)
+		}
+	}
+	// the switches go in last but leave what the custom configuration set
+	svc := map[string]any{}
+	if manage && ci.Metrics && ci.Overrides.V["metrics"] == nil {
+		svc["metrics"] = map[string]any{"tag": "metrics", "listen": fmt.Sprintf("127.0.0.1:%d", core.XrayMetricsPort)}
+	}
+	if manage && ci.GRPC && ci.Overrides.V["api"] == nil {
+		port := ci.APIPort
+		if port == 0 {
+			port = core.XrayAPIPort
+		}
+		svc["api"] = map[string]any{"tag": "api", "listen": fmt.Sprintf("127.0.0.1:%d", port), "services": core.XrayAPIServices(cfg)}
+	}
+	if cfg, err = core.MergeXray(cfg, svc); err != nil {
+		return nil, false, err
+	}
+	if !manage || ci.DNSMode == "system" {
+		return cfg, false, nil
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(cfg, &top); err != nil {
+		return nil, false, err
+	}
+	_, hasDNS := top["dns"]
+	return cfg, !hasDNS, nil
 }

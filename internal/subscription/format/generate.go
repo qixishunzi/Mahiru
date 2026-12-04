@@ -106,6 +106,7 @@ func contentType(format string) string {
 func newGen(c Client, nodes []Node, opt Options) *gen {
 	g := &gen{c: c, opt: opt, known: map[string]bool{}, warned: map[string]bool{},
 		cutMemory: map[string]map[string]bool{}, groupAlias: map[string]string{}}
+	g.expandGeo()
 	for _, n := range nodes {
 		g.known[strings.TrimSpace(n.Name)] = true
 		gn := &gnode{Node: n, proto: normProto(n.Spec.Protocol)}

@@ -2,7 +2,7 @@
 import FieldLabel from '@/components/common/FieldLabel.vue'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NForm, NFormItem, NInput, NInputNumber, NSelect, NSwitch } from 'naive-ui'
+import { NButton, NCheckbox, NCheckboxGroup, NForm, NFormItem, NInput, NInputNumber, NSwitch } from 'naive-ui'
 import type { BackupSettings } from '@/api/types'
 import { MASKED, secretForSave, systemApi } from '@/api/system'
 import { isApiError } from '@/api/client'
@@ -11,26 +11,36 @@ import { useAuthStore } from '@/stores/auth'
 import { feedback, reportError } from '@/services/feedback'
 import { enumLabel } from '@/utils/labels'
 import AsyncState from '@/components/common/AsyncState.vue'
+import {
+  BACKUP_GROUPS,
+  BACKUP_GROUP_NAMES,
+  BACKUP_MONO_KEYS,
+  BACKUP_SECRET_KEYS,
+  isBackupGroup,
+  type BackupGroup,
+} from '@/components/system/backupTargets'
 
-// GET/PUT /settings/backup. Secret values (passphrase, S3 secret key, WebDAV
-// password) are never shown; an empty box keeps the stored value.
+// GET/PUT /settings/backup. Secret values (passphrase, keys, passwords,
+// tokens) are never shown; an empty box keeps the stored value.
 
 const { t } = useI18n()
 const auth = useAuthStore()
 const canWrite = computed(() => auth.can('settings:write'))
 
-const S3_KEYS = ['endpoint', 'bucket', 'region', 'access_key', 'secret_key', 'prefix'] as const
-const WEBDAV_KEYS = ['url', 'username', 'password'] as const
-const SECRET_KEYS = new Set(['secret_key', 'password'])
+type Group = BackupGroup
+const GROUPS = BACKUP_GROUPS
+const GROUP_NAMES = BACKUP_GROUP_NAMES
+const SECRET_KEYS = BACKUP_SECRET_KEYS
+const MONO_KEYS = BACKUP_MONO_KEYS
+const TARGETS = ['s3', 'r2', 'webdav', 'gdrive', 'telegram'] as const
 
 interface FormState {
   schedule: string
   keep: number
   encrypt: boolean
   passphrase: string
-  storage: string
-  s3: Record<string, string>
-  webdav: Record<string, string>
+  targets: string[]
+  groups: Record<Group, Record<string, string>>
 }
 
 const state = useAsync((signal) => systemApi.backupSettings(signal))
@@ -38,23 +48,27 @@ const form = ref<FormState | null>(null)
 const errors = ref<Record<string, string>>({})
 const saving = ref(false)
 
+const isGroup = isBackupGroup
+const chosenGroups = computed(() => (form.value?.targets ?? []).filter(isGroup))
+
 function fromApi(v: BackupSettings): FormState {
-  const map = (src: Record<string, string> | null, keys: readonly string[]) => {
+  const groups = {} as Record<Group, Record<string, string>>
+  for (const g of GROUP_NAMES) {
+    const src = v[g] ?? null
     const out: Record<string, string> = {}
-    for (const k of keys) {
+    for (const k of GROUPS[g].keys) {
       const raw = src?.[k] ?? ''
       out[k] = SECRET_KEYS.has(k) && raw === MASKED ? '' : raw
     }
-    return out
+    groups[g] = out
   }
   return {
     schedule: v.schedule ?? '',
     keep: v.keep ?? 0,
     encrypt: !!v.encrypt,
     passphrase: v.passphrase === MASKED ? '' : (v.passphrase ?? ''),
-    storage: v.storage || 'local',
-    s3: map(v.s3, S3_KEYS),
-    webdav: map(v.webdav, WEBDAV_KEYS),
+    targets: v.targets?.length ? [...v.targets] : v.storage && v.storage !== 'local' ? [v.storage] : [],
+    groups,
   }
 }
 
@@ -66,41 +80,50 @@ watch(
   { immediate: true },
 )
 
-function storedSecret(group: 's3' | 'webdav' | null, key: string): string {
+function storedSecret(g: Group | null, key: string): string {
   const v = state.data.value
   if (!v) return ''
-  if (!group) return v.passphrase ?? ''
-  return v[group]?.[key] ?? ''
+  if (!g) return v.passphrase ?? ''
+  return v[g]?.[key] ?? ''
 }
 
 function toApi(f: FormState): BackupSettings {
-  const map = (group: 's3' | 'webdav', keys: readonly string[]) => {
-    const out: Record<string, string> = {}
-    for (const k of keys) {
-      const v = f[group][k] ?? ''
-      out[k] = SECRET_KEYS.has(k) ? secretForSave(v, storedSecret(group, k)) : v.trim()
-    }
-    return out
-  }
-  return {
+  const out: BackupSettings = {
     schedule: f.schedule.trim(),
     keep: f.keep,
     encrypt: f.encrypt,
     passphrase: f.encrypt ? secretForSave(f.passphrase, storedSecret(null, 'passphrase')) : '',
-    storage: f.storage,
-    s3: f.storage === 's3' ? map('s3', S3_KEYS) : (state.data.value?.s3 ?? null),
-    webdav: f.storage === 'webdav' ? map('webdav', WEBDAV_KEYS) : (state.data.value?.webdav ?? null),
+    storage: f.targets[0] ?? 'local',
+    targets: TARGETS.filter((x) => f.targets.includes(x)),
+    s3: null,
+    r2: null,
+    webdav: null,
+    gdrive: null,
   }
+  for (const g of GROUP_NAMES) {
+    if (!f.targets.includes(g)) {
+      out[g] = state.data.value?.[g] ?? null
+      continue
+    }
+    const m: Record<string, string> = {}
+    for (const k of GROUPS[g].keys) {
+      const v = f.groups[g][k] ?? ''
+      m[k] = SECRET_KEYS.has(k) ? secretForSave(v, storedSecret(g, k)) : v.trim()
+    }
+    out[g] = m
+  }
+  return out
 }
 
 function validate(f: FormState): boolean {
   const e: Record<string, string> = {}
   if (f.encrypt && !f.passphrase && !storedSecret(null, 'passphrase')) e.passphrase = t('common.required')
-  if (f.storage === 's3') {
-    for (const k of ['endpoint', 'bucket', 'access_key'] as const) if (!f.s3[k]?.trim()) e[`s3.${k}`] = t('common.required')
-    if (!f.s3.secret_key && !storedSecret('s3', 'secret_key')) e['s3.secret_key'] = t('common.required')
+  for (const g of f.targets.filter(isGroup)) {
+    for (const k of GROUPS[g].required) {
+      const v = f.groups[g][k]?.trim()
+      if (!v && !(SECRET_KEYS.has(k) && storedSecret(g, k))) e[`${g}.${k}`] = t('common.required')
+    }
   }
-  if (f.storage === 'webdav' && !f.webdav.url?.trim()) e['webdav.url'] = t('common.required')
   errors.value = e
   return !Object.keys(e).length
 }
@@ -129,7 +152,10 @@ async function testTarget() {
   try {
     const r = await systemApi.testBackupTarget(toApi(f))
     if (r.ok) feedback.success(t('sett.backupTestOk'))
-    else feedback.error(t('sett.backupTestFailed', { step: r.step ?? '', error: r.error ?? '' }))
+    else
+      for (const x of (r.results ?? []).filter((x) => !x.ok)) {
+        feedback.error(t('sett.backupTestFailed', { step: `${enumLabel(x.target)} ${x.step ?? ''}`.trim(), error: x.error ?? '' }))
+      }
   } catch (err) {
     reportError(err)
   } finally {
@@ -137,9 +163,8 @@ async function testTarget() {
   }
 }
 
-const storageOptions = computed(() => ['local', 's3', 'webdav'].map((v) => ({ label: enumLabel(v), value: v })))
-const secretPlaceholder = (group: 's3' | 'webdav' | null, key: string) =>
-  storedSecret(group, key) ? t('common.unchangedSecret') : t('common.inputPlaceholder')
+const secretPlaceholder = (g: Group | null, key: string) =>
+  storedSecret(g, key) ? t('common.unchangedSecret') : t('common.inputPlaceholder')
 </script>
 
 <template>
@@ -177,60 +202,41 @@ const secretPlaceholder = (group: 's3' | 'webdav' | null, key: string) =>
           />
         </NFormItem>
       </div>
-      <NFormItem :label="t('fields.storage')">
-        <NSelect v-model:value="form.storage" :options="storageOptions" style="max-width: 280px" />
+      <NFormItem :label="t('bak.targets')">
+        <NCheckboxGroup v-model:value="form.targets">
+          <div class="flex flex-wrap gap-x-5 gap-y-2">
+            <NCheckbox v-for="x in TARGETS" :key="x" :value="x" :label="enumLabel(x)" />
+          </div>
+        </NCheckboxGroup>
       </NFormItem>
 
-      <section v-if="form.storage === 's3'" class="mb-2 rounded-md border border-line p-4">
-        <div class="m-eyebrow mb-3">S3</div>
+      <section v-for="group in chosenGroups" :key="group" class="mb-3 rounded-md border border-line p-4">
+        <div class="m-eyebrow mb-3">{{ GROUPS[group].title }}</div>
         <div class="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
           <NFormItem
-            v-for="k in S3_KEYS"
-            :key="k"
-            :label="t(`bak.s3.${k}`)"
-            :required="k === 'endpoint' || k === 'bucket' || k === 'access_key' || k === 'secret_key'"
-            :validation-status="errors[`s3.${k}`] ? 'error' : undefined"
-            :feedback="errors[`s3.${k}`]"
+            v-for="k in GROUPS[group].keys"
+            :key="`${group}.${k}`"
+            :label="t(`bak.${group}.${k}`)"
+            :required="GROUPS[group].required.includes(k)"
+            :validation-status="errors[`${group}.${k}`] ? 'error' : undefined"
+            :feedback="errors[`${group}.${k}`]"
           >
             <NInput
               v-if="SECRET_KEYS.has(k)"
-              v-model:value="form.s3[k]"
+              v-model:value="form.groups[group][k]"
               type="password"
               show-password-on="click"
-              :placeholder="secretPlaceholder('s3', k)"
+              :placeholder="secretPlaceholder(group, k)"
               :input-props="{ autocomplete: 'new-password' }"
             />
-            <NInput v-else v-model:value="form.s3[k]" :class="k === 'endpoint' ? 'mono' : ''" />
+            <NInput v-else v-model:value="form.groups[group][k]" :class="MONO_KEYS.has(k) ? 'mono' : ''" />
           </NFormItem>
         </div>
       </section>
-
-      <section v-if="form.storage === 'webdav'" class="mb-2 rounded-md border border-line p-4">
-        <div class="m-eyebrow mb-3">WebDAV</div>
-        <div class="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
-          <NFormItem
-            v-for="k in WEBDAV_KEYS"
-            :key="k"
-            :label="t(`bak.webdav.${k}`)"
-            :required="k === 'url'"
-            :validation-status="errors[`webdav.${k}`] ? 'error' : undefined"
-            :feedback="errors[`webdav.${k}`]"
-          >
-            <NInput
-              v-if="SECRET_KEYS.has(k)"
-              v-model:value="form.webdav[k]"
-              type="password"
-              show-password-on="click"
-              :placeholder="secretPlaceholder('webdav', k)"
-              :input-props="{ autocomplete: 'new-password' }"
-            />
-            <NInput v-else v-model:value="form.webdav[k]" :class="k === 'url' ? 'mono' : ''" />
-          </NFormItem>
-        </div>
-      </section>
+      <div v-if="form.targets.includes('telegram')" class="mb-4 text-[12.5px] text-ink-3">{{ t('bak.telegramHint') }}</div>
 
       <div v-if="canWrite" class="flex justify-end gap-2">
-        <NButton v-if="form.storage === 's3' || form.storage === 'webdav'" :loading="testing" @click="testTarget">{{ t('sett.backupTest') }}</NButton>
+        <NButton v-if="form.targets.length" :loading="testing" @click="testTarget">{{ t('sett.backupTest') }}</NButton>
         <NButton type="primary" attr-type="submit" :loading="saving">{{ t('common.save') }}</NButton>
       </div>
       <div v-else class="text-[12.5px] text-ink-3">{{ t('sett.readOnlyHint') }}</div>

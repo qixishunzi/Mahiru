@@ -16,10 +16,8 @@ import AsyncState from '@/components/common/AsyncState.vue'
 import StatusTag from '@/components/common/StatusTag.vue'
 import StatCard from '@/components/common/StatCard.vue'
 import TimeText from '@/components/common/TimeText.vue'
-import RefLink from '@/components/common/RefLink.vue'
 import RangeSelect from '@/components/common/RangeSelect.vue'
 import ResourceForm from '@/components/resource/ResourceForm.vue'
-import RefSelect from '@/components/resource/RefSelect.vue'
 import type { FormFieldContext, ResourceOverrides } from '@/components/resource/types'
 import RatioInput from '@/components/billing/RatioInput.vue'
 import SubscriptionsTable from '@/components/billing/SubscriptionsTable.vue'
@@ -226,7 +224,7 @@ const nodeLimitCount = computed(() => Object.keys(u.value?.node_limits ?? {}).le
 
 const userRow = computed(() => (u.value as unknown as ResourceRow) ?? null)
 
-// Edit form: the ratio as one fraction input; a user cannot be its own parent.
+// Edit form: the ratio as one fraction input.
 const editOverrides = computed<ResourceOverrides>(() => ({
   form: {
     ratio_num: {
@@ -242,15 +240,6 @@ const editOverrides = computed<ResourceOverrides>(() => ({
         }),
     },
     ratio_den: { hidden: () => fields.value.has('ratio_num') },
-    parent_id: {
-      render: (ctx: FormFieldContext) =>
-        h(RefSelect, {
-          resource: 'users',
-          exclude: props.userId ? [props.userId] : [],
-          modelValue: (ctx.model.parent_id as string | null) ?? null,
-          'onUpdate:modelValue': (v: string | string[] | null) => (ctx.model.parent_id = typeof v === 'string' ? v : null),
-        }),
-    },
   },
 }))
 
@@ -267,9 +256,6 @@ const width = computed(() => (isMobile.value ? '100%' : 'min(980px, 94vw)'))
           </div>
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] font-normal text-ink-3">
             <span v-if="u.email">{{ u.email }}</span>
-            <span v-if="u.parent_id" class="inline-flex items-center gap-1">
-              {{ t('usr.subaccountOf') }} <RefLink :id="u.parent_id" resource="users" />
-            </span>
           </div>
         </div>
         <span v-else>{{ t('nav.items.users') }}</span>

@@ -87,7 +87,7 @@ traffic_batches 1─* traffic_ledger;  traffic_aggregates
 | `plans` | type, traffic_bytes, duration_days, 限速 / 设备 / 连接, node_ids, node_group_ids, node_limits, reset, ratio |
 | `user_entitlements` | snapshot（套餐快照）, priority, traffic_limit, used_up/down, expires_at, next_reset_at, status, overrides |
 | `traffic_batches` | id = Agent batch_id（主键，用于幂等） |
-| `traffic_ledger` | kind（usage / adjust / reset / grant）, raw_up/down, billed_up/down |
+| `traffic_ledger` | kind（usage / adjust / reset / grant）, raw_up/down, billed_up/down；usage 每小时一行（`at` = 该小时开始，面板时区），同一用户、权益、节点、服务器、备注的批次累加进去，`batch_id` 为空；其他类型每次一行 |
 | `traffic_aggregates` | bucket（hour / day）, dim, dim_id, ts；四者联合唯一 |
 | `subscriptions` | template_ids（按格式选的配置文件模板）, entitlement_ids |
 | `subscription_templates` | kind（rules / file）, format, user_visible, owner_user_id |

@@ -71,3 +71,10 @@ func Local(t time.Time) time.Time { return t.In(Loc()) }
 
 // DayKey is t's local date, "2006-01-02".
 func DayKey(t time.Time) string { return t.In(Loc()).Format("2006-01-02") }
+
+// HourStart is the start of t's hour in the panel's time zone (for zones
+// with half-hour offsets this is not the UTC hour).
+func HourStart(t time.Time) time.Time {
+	l := t.In(Loc())
+	return time.Date(l.Year(), l.Month(), l.Day(), l.Hour(), 0, 0, 0, Loc())
+}

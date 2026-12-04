@@ -33,7 +33,7 @@ const hostsOf = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v)
 
 const policyOverrides = computed<ResourceOverrides>(() => ({
   drawerWidth: 640,
-  defaults: () => ({ scope: 'global', enabled: true, servers: [{ tag: 'local', address: 'local' }], rules: [], hosts: {}, final: 'local' }),
+  defaults: () => ({ scope: 'global', enabled: true, servers: [{ tag: 'cloudflare', address: 'https://1.1.1.1/dns-query' }], rules: [], hosts: {}, final: 'cloudflare' }),
   columns: {
     scope_id: {
       render: (row: ResourceRow) => {
@@ -95,6 +95,9 @@ const policyOverrides = computed<ResourceOverrides>(() => ({
       render: ({ model }) =>
         h(HostsEditor, { modelValue: hostsOf(model.hosts), 'onUpdate:modelValue': (v: Record<string, string[]>) => (model.hosts = v) }),
     },
+    serve_stale: { help: t('dnsp.serveStaleHint') },
+    disable_fallback_if_match: { help: t('dnsp.noFallbackIfMatchHint') },
+    client_ip: { help: t('dnsp.clientIpHint') },
     final: {
       help: t('dnsp.finalHint'),
       render: ({ model }) =>

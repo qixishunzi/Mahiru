@@ -11,6 +11,7 @@ import (
 
 	"mahiru/internal/core"
 	"mahiru/internal/model"
+	"mahiru/internal/sitelists"
 )
 
 var reCache sync.Map
@@ -310,21 +311,33 @@ func Analyze(rules []model.RoutingRule) []Issue {
 		}
 	}
 	for j := range active {
+		var partial *Issue // an earlier, wider rule takes some of j's sites
+		found := false
 		for i := 0; i < j; i++ {
 			a, b := active[i], active[j]
-			if covers(a.Match.V, b.Match.V) {
-				if sameAction(a.Action.V, b.Action.V) {
-					issues = append(issues, Issue{PolicyID: b.PolicyID, RuleID: b.ID, OtherRuleID: a.ID, Kind: "shadowed",
-						Message: fmt.Sprintf("rule %q never matches: earlier rule %q matches everything it matches", nameOf(b), nameOf(a))})
-				} else if covers(b.Match.V, a.Match.V) {
-					issues = append(issues, Issue{PolicyID: b.PolicyID, RuleID: b.ID, OtherRuleID: a.ID, Kind: "conflict",
-						Message: fmt.Sprintf("rule %q has the same conditions as %q but a different action; only %q applies", nameOf(b), nameOf(a), nameOf(a))})
-				} else {
-					issues = append(issues, Issue{PolicyID: b.PolicyID, RuleID: b.ID, OtherRuleID: a.ID, Kind: "shadowed",
-						Message: fmt.Sprintf("rule %q is unreachable: earlier rule %q covers its conditions", nameOf(b), nameOf(a))})
+			if !covers(a.Match.V, b.Match.V) {
+				if w, n := widerSite(a.Match.V.GeoSite, b.Match.V.GeoSite); partial == nil && w != "" && !sameAction(a.Action.V, b.Action.V) {
+					partial = &Issue{PolicyID: b.PolicyID, RuleID: b.ID, OtherRuleID: a.ID, Kind: "overlap",
+						Message: fmt.Sprintf("part of rule %q (geosite:%s) is matched first by earlier rule %q (geosite:%s holds those sites); move %q above it",
+							nameOf(b), n, nameOf(a), w, nameOf(b))}
 				}
-				break
+				continue
 			}
+			found = true
+			if sameAction(a.Action.V, b.Action.V) {
+				issues = append(issues, Issue{PolicyID: b.PolicyID, RuleID: b.ID, OtherRuleID: a.ID, Kind: "shadowed",
+					Message: fmt.Sprintf("rule %q never matches: earlier rule %q matches everything it matches", nameOf(b), nameOf(a))})
+			} else if covers(b.Match.V, a.Match.V) {
+				issues = append(issues, Issue{PolicyID: b.PolicyID, RuleID: b.ID, OtherRuleID: a.ID, Kind: "conflict",
+					Message: fmt.Sprintf("rule %q has the same conditions as %q but a different action; only %q applies", nameOf(b), nameOf(a), nameOf(a))})
+			} else {
+				issues = append(issues, Issue{PolicyID: b.PolicyID, RuleID: b.ID, OtherRuleID: a.ID, Kind: "shadowed",
+					Message: fmt.Sprintf("rule %q is unreachable: earlier rule %q covers its conditions", nameOf(b), nameOf(a))})
+			}
+			break
+		}
+		if !found && partial != nil {
+			issues = append(issues, *partial)
 		}
 	}
 	return issues
@@ -532,4 +545,22 @@ func DetectOutboundLoops(outs map[string]*model.Outbound) []Issue {
 		}
 	}
 	return issues
+}
+
+// WiderSites lists geosite lists that hold another list's sites (see sitelists.Wider).
+var WiderSites = sitelists.Wider
+
+// widerSite returns a list of a that holds sites of a list n of b.
+func widerSite(a, b []string) (wide, narrow string) {
+	for _, w := range a {
+		if contains(b, w) {
+			continue
+		}
+		for _, s := range WiderSites[w] {
+			if contains(b, s) {
+				return w, s
+			}
+		}
+	}
+	return "", ""
 }

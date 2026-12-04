@@ -289,7 +289,7 @@ func (h *Hub) onHeartbeat(s *session, m agentproto.Heartbeat) {
 		"cpu": m.Metrics.CPU, "load1": m.Metrics.Load1, "mem_used": m.Metrics.MemUsed, "mem_total": m.Metrics.MemTotal,
 		"swap_used": m.Metrics.SwapUsed, "swap_total": m.Metrics.SwapTotal, "disk_used": m.Metrics.DiskUsed, "disk_total": m.Metrics.DiskTotal,
 		"net_rx_rate": m.Metrics.NetRxRate, "net_tx_rate": m.Metrics.NetTxRate, "tcp_conns": m.Metrics.TCPConns, "udp_conns": m.Metrics.UDPConns,
-		"uptime": m.Metrics.Uptime, "cores": m.Cores, "forward": m.Forward, "online_ips": m.OnlineIPs, "online": m.Online, "offline_mode": m.Offline, "at": now,
+		"uptime": m.Metrics.Uptime, "cores": m.Cores, "forward": m.Forward, "online_ips": m.OnlineIPs, "online": m.Online, "offline_mode": m.Offline, "dns": m.DNS, "at": now,
 	}
 	h.DB.Model(&model.Server{}).Where("id = ?", s.serverID).Updates(map[string]any{
 		"last_heartbeat_at": now, "status": model.ServerOnline, "last_metrics": model.J(metrics)})

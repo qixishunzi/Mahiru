@@ -182,3 +182,40 @@ func TestUnlimitedAndNonBillingNode(t *testing.T) {
 		t.Fatalf("non billing node must not deduct: %d", e.Used())
 	}
 }
+
+// The ledger keeps one usage row per hour: batches of the same hour add to
+// it, a batch of the next hour starts a new one, totals stay exact.
+func TestLedgerHourly(t *testing.T) {
+	f := setup(t, 2, 1, 10*GB)
+	ctx := context.Background()
+	h := time.Now().UTC().Truncate(time.Hour).Add(-2 * time.Hour)
+	f.db.Model(&model.UserEntitlement{}).Where("id = ?", f.ent1.ID).Update("starts_at", h.Add(-time.Hour))
+	at := func(seq int64, ts time.Time, up, down int64) {
+		b := batch("srv_a", seq, ident(f, up, down))
+		b.PeriodEnd = ts
+		if _, err := f.svc.Ingest(ctx, "srv_a", b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at(1, h.Add(5*time.Minute), 100, 1000)
+	at(2, h.Add(30*time.Minute), 10, 100)
+	at(3, h.Add(59*time.Minute), 1, 10)
+	at(4, h.Add(61*time.Minute), 7, 70)
+	var rows []model.TrafficLedger
+	f.db.Where("user_id = ? AND kind = ?", f.user.ID, model.LedgerUsage).Order("at").Find(&rows)
+	if len(rows) != 2 {
+		t.Fatalf("rows: %d (%+v)", len(rows), rows)
+	}
+	if !rows[0].At.Equal(h) || rows[0].RawUp != 111 || rows[0].RawDown != 1110 || rows[0].BilledUp != 222 || rows[0].BilledDown != 1110 ||
+		rows[0].BatchID != "" {
+		t.Fatalf("first hour: %+v", rows[0])
+	}
+	if !rows[1].At.Equal(h.Add(time.Hour)) || rows[1].RawUp != 7 || rows[1].BilledUp != 14 {
+		t.Fatalf("second hour: %+v", rows[1])
+	}
+	var e model.UserEntitlement
+	f.db.Where("id = ?", f.ent1.ID).Take(&e)
+	if e.UsedUp != 236 || e.UsedDown != 1180 {
+		t.Fatalf("entitlement used %d/%d", e.UsedUp, e.UsedDown)
+	}
+}

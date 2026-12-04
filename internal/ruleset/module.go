@@ -30,11 +30,15 @@ import (
 type module struct {
 	d    *deps.Deps
 	http *safehttp.Client
+	geo  *geoLists // nil without the panel's geo store (tests)
 }
 
 // Register mounts rule set endpoints.
 func Register(d *deps.Deps) {
 	m := &module{d: d, http: safehttp.New(safehttp.Options{MaxBodyBytes: 20 << 20, Timeout: 60 * time.Second, UserAgent: "Mahiru-RuleSet"})}
+	if d.Geo != nil {
+		m.geo = newGeoLists(d.Geo, geoDir(d.Cfg.DataDir))
+	}
 	crud.Register(d.Admin, d.CRUD(), &crud.Resource[model.RuleSet]{
 		Name: "rule-sets", Perm: "rule_sets",
 		Fields: []crud.Field{
@@ -288,6 +292,11 @@ func (m *module) public(c *gin.Context) {
 	name := strings.TrimSuffix(c.Param("name"), ".list")
 	var r model.RuleSet
 	if err := m.d.DB.Where("name = ? AND enabled = ?", name, true).Take(&r).Error; err != nil || r.Content == "" {
+		// geosite-<code>.<ext> / geoip-<code>.<ext>: the panel's geo lists
+		if kind, code, ext, ok := parseGeoName(c.Param("name")); ok && m.geo != nil {
+			m.geo.serve(c, kind, code, ext)
+			return
+		}
 		c.Status(404)
 		return
 	}

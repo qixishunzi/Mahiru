@@ -122,11 +122,14 @@ const (
 	LedgerGrant  = "grant"
 )
 
-// TrafficLedger is the append-only billing journal.
+// TrafficLedger is the billing journal. Usage rows hold an hour each
+// (At = the hour's start in the panel's time zone): every traffic batch is
+// added to its hour's row for the same user, entitlement, node, server and
+// note. Adjustments, resets and grants are one row each.
 type TrafficLedger struct {
 	ID            uint64    `gorm:"primaryKey;autoIncrement" json:"id"`
-	At            time.Time `gorm:"index" json:"at"`
-	UserID        string    `gorm:"size:40;index" json:"user_id"`
+	At            time.Time `gorm:"index;index:idx_ledger_user_at,priority:2" json:"at"`
+	UserID        string    `gorm:"size:40;index;index:idx_ledger_user_at,priority:1" json:"user_id"`
 	EntitlementID string    `gorm:"size:40;index" json:"entitlement_id"`
 	NodeID        string    `gorm:"size:40" json:"node_id"`
 	ServerID      string    `gorm:"size:40" json:"server_id"`
