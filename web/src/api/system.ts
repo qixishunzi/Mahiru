@@ -70,6 +70,9 @@ export const systemApi = {
       headers: { Accept: 'application/octet-stream, application/json' },
     })
   },
+  deleteBackup(id: string, remote = false): Promise<null> {
+    return adminApi.del(`/backups/${encodeURIComponent(id)}${remote ? '?remote=1' : ''}`)
+  },
 
   /** 隐藏面板地址检查 (internal/hostguard): sends DNS / HTTPS requests out, so only on demand. */
   /** GET /system/client-ip: how the panel sees this request (真实 IP). */

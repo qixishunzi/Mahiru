@@ -94,6 +94,7 @@ type Resource[T any] struct {
 	Validate     func(c *Ctx, obj *T, old *T) error // old == nil on create
 	BeforeSave   func(c *Ctx, tx *gorm.DB, obj *T, old *T) error
 	AfterSave    func(c *Ctx, tx *gorm.DB, obj *T, old *T) error
+	PreDelete    func(c *Ctx, obj *T) error
 	BeforeDelete func(c *Ctx, tx *gorm.DB, obj *T) error
 	References   func(db *gorm.DB, id string) ([]httpx.Reference, error)
 	Scope        func(c *Ctx, q *gorm.DB) *gorm.DB
@@ -701,6 +702,13 @@ func (e *engine[T]) DeleteByID(cx *Ctx, id string) error {
 		}
 		if len(refs) > 0 {
 			return httpx.InUse("resource is referenced by other resources", refs)
+		}
+	}
+	if e.r.PreDelete != nil {
+		if err := e.r.PreDelete(cx, obj); err != nil {
+			audit.Record(cx.Context(), cx.DB, audit.Entry{Action: e.r.Name + ".delete", ResourceType: e.r.Name, ResourceID: id,
+				Summary: e.summary(obj), Before: obj, Err: err, RequestID: httpx.RequestID(cx.Gin)})
+			return err
 		}
 	}
 	err = cx.DB.Transaction(func(tx *gorm.DB) error {

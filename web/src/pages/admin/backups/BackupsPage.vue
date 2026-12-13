@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import {
   NAlert,
   NButton,
+  NCheckbox,
   NDataTable,
   NInput,
   NModal,
@@ -14,16 +15,16 @@ import {
   NSteps,
   type DataTableColumns,
 } from 'naive-ui'
-import { CloudDownload, DatabaseBackup, Download, Lock, RotateCcw, Upload } from '@lucide/vue'
+import { CloudDownload, DatabaseBackup, Download, Lock, RotateCcw, Trash2, Upload } from '@lucide/vue'
 import type { BackupRecord } from '@/api/types'
 import { systemApi, type RemoteBackupSource, type RestoreResult } from '@/api/system'
 import { useAsync, usePolling } from '@/composables/useAsync'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { useAuthStore } from '@/stores/auth'
-import { feedback, reportError } from '@/services/feedback'
+import { feedback, getDialog, reportError } from '@/services/feedback'
 import { downloadResponse } from '@/utils/browser'
 import { enumLabel } from '@/utils/labels'
-import { formatBytes } from '@/utils/format'
+import { formatBytes, formatDateTime } from '@/utils/format'
 import PageHeader from '@/components/common/PageHeader.vue'
 import AsyncState from '@/components/common/AsyncState.vue'
 import StatusTag from '@/components/common/StatusTag.vue'
@@ -141,6 +142,81 @@ async function download(b: BackupRecord) {
   }
 }
 
+// --- delete -----------------------------------------------------------------
+const CLOUD_DELETABLE = new Set(['s3', 'r2', 'webdav', 'gdrive'])
+const deleting = ref<string | null>(null)
+
+function backupLabel(b: BackupRecord): string {
+  const file = b.path?.split(/[\\/]/).pop()
+  return file || formatDateTime(b.created_at)
+}
+
+function removeBackup(b: BackupRecord) {
+  const dialog = getDialog()
+  const name = backupLabel(b)
+  const cloudTargets = b.path
+    ? (b.storage || '')
+        .split(',')
+        .map((x) => x.trim())
+        .filter((x) => CLOUD_DELETABLE.has(x))
+    : []
+  const alsoRemote = ref(false)
+  const prompt = b.path ? t('bak.deleteConfirm', { name }) : t('bak.deleteFailedConfirm', { name })
+
+  const runDelete = async (remote: boolean): Promise<boolean> => {
+    deleting.value = b.id
+    try {
+      await systemApi.deleteBackup(b.id, remote)
+      feedback.success(t('bak.deleted'))
+      if (rows.value.length <= 1 && page.value > 1) {
+        page.value -= 1
+      }
+      await list.reload()
+      return true
+    } catch (e) {
+      reportError(e)
+      return false
+    } finally {
+      deleting.value = null
+    }
+  }
+
+  if (!dialog) {
+    if (window.confirm(prompt)) void runDelete(false)
+    return
+  }
+  const d = dialog.error({
+    title: t('bak.deleteTitle'),
+    content: () =>
+      cloudTargets.length
+        ? h('div', { class: 'flex flex-col gap-2.5' }, [
+            h('div', prompt),
+            h(
+              NCheckbox,
+              {
+                checked: alsoRemote.value,
+                'onUpdate:checked': (v: boolean) => {
+                  alsoRemote.value = v
+                },
+              },
+              () => t('bak.deleteRemoteAlso', { targets: cloudTargets.map((x) => enumLabel(x)).join(' / ') }),
+            ),
+          ])
+        : h('div', prompt),
+    positiveText: t('common.delete'),
+    negativeText: t('common.cancel'),
+    closable: false,
+    onPositiveClick: async () => {
+      d.loading = true
+      try {
+        return await runDelete(alsoRemote.value)
+      } finally {
+        d.loading = false
+      }
+    },
+  })
+}
+
 // --- restore (dry run first, then typed confirmation) -----------------------
 const CONFIRM_WORD = 'RESTORE'
 const restoreTarget = shallowRef<BackupRecord | null>(null)
@@ -237,18 +313,34 @@ const mobileColumns = computed<DataTableColumns<BackupRecord>>(() => [
             b.encrypted ? h(Lock, { size: 13, class: 'text-ink-3', 'aria-label': t('fields.encrypted') }) : null,
           ]),
         ]),
-        b.status !== 'failed'
+        b.status !== 'running' && (b.status !== 'failed' || canWrite.value)
           ? h('div', { class: 'flex gap-2' }, [
-              h(
-                NButton,
-                { size: 'small', secondary: true, class: 'flex-1', loading: downloading.value === b.id, onClick: () => download(b) },
-                { icon: () => h(Download, { size: 15 }), default: () => t('bak.download') },
-              ),
-              canRestore.value
+              b.status !== 'failed'
+                ? h(
+                    NButton,
+                    { size: 'small', secondary: true, class: 'flex-1', loading: downloading.value === b.id, onClick: () => download(b) },
+                    { icon: () => h(Download, { size: 15 }), default: () => t('bak.download') },
+                  )
+                : null,
+              canRestore.value && b.status !== 'failed'
                 ? h(
                     NButton,
                     { size: 'small', secondary: true, type: 'warning', class: 'flex-1', onClick: () => openRestore(b) },
                     { icon: () => h(RotateCcw, { size: 15 }), default: () => t('bak.restore') },
+                  )
+                : null,
+              canWrite.value
+                ? h(
+                    NButton,
+                    {
+                      size: 'small',
+                      secondary: true,
+                      type: 'error',
+                      class: b.status === 'failed' ? 'flex-1' : undefined,
+                      loading: deleting.value === b.id,
+                      onClick: () => removeBackup(b),
+                    },
+                    { icon: () => h(Trash2, { size: 15 }), default: () => t('common.delete') },
                   )
                 : null,
             ])
@@ -282,22 +374,29 @@ const columns = computed<DataTableColumns<BackupRecord>>(() => [
   {
     key: 'actions',
     title: '',
-    width: 170,
+    width: 220,
     fixed: isMobile.value ? undefined : 'right',
     render: (b) =>
       h('div', { class: 'flex justify-end gap-1' }, [
-        b.status !== 'failed'
+        b.status !== 'failed' && b.status !== 'running'
           ? h(
               NButton,
               { size: 'tiny', quaternary: true, loading: downloading.value === b.id, onClick: () => download(b) },
               { icon: () => h(Download, { size: 14 }), default: () => t('bak.download') },
             )
           : null,
-        canRestore.value && b.status !== 'failed'
+        canRestore.value && b.status !== 'failed' && b.status !== 'running'
           ? h(
               NButton,
               { size: 'tiny', quaternary: true, type: 'warning', onClick: () => openRestore(b) },
               { icon: () => h(RotateCcw, { size: 14 }), default: () => t('bak.restore') },
+            )
+          : null,
+        canWrite.value && b.status !== 'running'
+          ? h(
+              NButton,
+              { size: 'tiny', quaternary: true, type: 'error', loading: deleting.value === b.id, onClick: () => removeBackup(b) },
+              { icon: () => h(Trash2, { size: 14 }), default: () => t('common.delete') },
             )
           : null,
       ]),
@@ -363,7 +462,7 @@ function onPageSize(s: number) {
           :loading="list.loading.value"
           :row-key="(b: BackupRecord) => b.id"
           :pagination="pagination"
-          :scroll-x="isMobile ? undefined : 940"
+          :scroll-x="isMobile ? undefined : 990"
           table-layout="fixed"
           @update:page="onPage"
           @update:page-size="onPageSize"

@@ -74,9 +74,18 @@ func Register(d *deps.Deps) {
 			{Name: "error", Type: crud.TText, ReadOnly: true},
 			{Name: "finished_at", Type: crud.TTime, List: true, ReadOnly: true},
 		},
+		Summary: func(b *model.BackupRecord) string {
+			if b.Path == "" {
+				return ""
+			}
+			return filepath.Base(b.Path)
+		},
+		PreDelete: m.preDelete,
 		BeforeDelete: func(c *crud.Ctx, tx *gorm.DB, b *model.BackupRecord) error {
-			if b.Path != "" && strings.HasPrefix(filepath.Clean(b.Path), filepath.Clean(m.dir())) {
-				os.Remove(b.Path)
+			if m.inDir(b.Path) {
+				if err := os.Remove(b.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return err
+				}
 			}
 			return nil
 		},
@@ -98,6 +107,50 @@ func Register(d *deps.Deps) {
 }
 
 func (m *module) dir() string { return filepath.Join(m.d.Cfg.DataDir, "backups") }
+
+// inDir reports whether p is a file path strictly inside m.dir().
+func (m *module) inDir(p string) bool {
+	if p == "" {
+		return false
+	}
+	dir, err := filepath.Abs(m.dir())
+	if err != nil {
+		return false
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(dir, abs)
+	if err != nil {
+		return false
+	}
+	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+func (m *module) preDelete(c *crud.Ctx, b *model.BackupRecord) error {
+	if b.Status == "running" {
+		return httpx.Conflict("backup is currently running")
+	}
+	if c.Gin != nil && (c.Gin.Query("remote") == "1" || c.Gin.Query("remote") == "true") && b.Path != "" {
+		name := filepath.Base(b.Path)
+		if archiveName.MatchString(name) {
+			cfg := m.cfg()
+			for _, t := range storageTargets(b.Storage) {
+				if !listable[t] {
+					continue
+				}
+				ctx, cancel := context.WithTimeout(c.Context(), 60*time.Second)
+				err := deleteFrom(ctx, cfg, t, name)
+				cancel()
+				if err != nil {
+					return httpx.BadRequest(fmt.Sprintf("delete from %s: %v", t, err))
+				}
+			}
+		}
+	}
+	return nil
+}
 
 // reconcile settles backups left "running" at startup: no backup survives a
 // restart, but a restored database holds the record of the very backup it
@@ -505,7 +558,7 @@ func (m *module) prune(keep int) {
 			}
 			cancel()
 		}
-		if strings.HasPrefix(filepath.Clean(r.Path), filepath.Clean(m.dir())) {
+		if m.inDir(r.Path) {
 			os.Remove(r.Path)
 		}
 		m.d.DB.Delete(&r)
@@ -557,7 +610,7 @@ func (m *module) download(c *gin.Context) {
 		c.Status(404)
 		return
 	}
-	if !strings.HasPrefix(filepath.Clean(r.Path), filepath.Clean(m.dir())) {
+	if !m.inDir(r.Path) {
 		c.Status(403)
 		return
 	}

@@ -261,7 +261,7 @@
 | `GET /updates` | `{panel, servers, agent_binaries, agent_bundle}` |
 | `POST /updates/agents` | `{server_ids, kind?, version?, parallel?, pin?}` → 201 `[AgentTask]` |
 | `GET` `POST /updates/panel` | `{current, updater, latest?, available?, check_error?}`（`?refresh=1`）；POST `{target:panel/agent, version?, reinstall?}` → 202 |
-| `POST /backups` · `GET /backups/{id}/download` | 201 `BackupRecord` · 文件 |
+| `POST /backups` · `GET /backups/{id}/download` · `DELETE /backups/{id}` | 201 `BackupRecord` · 文件 · 204（删除记录与本地备份文件，`?remote=1` 一并删除 S3 / R2 / WebDAV / Google Drive 上的备份） |
 | `POST /backups/{id}/restore` | `{dry_run, passphrase?}` → 预览（需 `backups:restore`） |
 | `POST /backups/upload` | multipart `file`（≤ 1 GiB）→ 201 `BackupRecord` |
 | `GET /backups/remote` · `POST /backups/remote/import` | 已配置的云端存储里的备份 `[{target, files: [{name, size, modified}], error?}]`；导入 `{target, name}` → 201 `BackupRecord` |

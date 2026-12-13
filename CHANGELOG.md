@@ -9,6 +9,7 @@
 - 加密备份恢复时可以输入备份口令。
 - 备份存储新增 Cloudflare R2、Google Drive、Telegram（面板机器人发送给管理员），可以同时备份到多个平台；某个平台失败时其余照常，记录显示“部分失败”。
 - 可以直接从云端（S3、R2、WebDAV、Google Drive）恢复：“备份恢复”里“从云端导入”，重装后在初始化页“从备份恢复 → 从云端”填入存储信息即可。
+- 备份记录新增删除：可删除本地备份文件与记录，已同步到云端（S3、R2、WebDAV、Google Drive）的备份可勾选一并删除。
 - 路由“流媒体分流”补全：新增 TikTok、Prime Video、Hulu、Apple TV+、Discovery+、DAZN、Spotify、Twitch、BBC、AbemaTV、niconico、巴哈姆特、Viu、TVB、myTV SUPER、KKTV、LiTV；“AI 分流”覆盖 Grok、Perplexity、Copilot 等全部常见 AI 服务。已有的这两类规则升级后自动补全。
 - 快速添加新增“TikTok 解锁（选择节点）”，自动排在流媒体分流前面，可以让 TikTok 单独走另一个地区的节点。
 - 服务器路由的“负载均衡”改为 Xray 负载均衡（出站组）：选成员出站和策略，规则直接指向它。修复“最低负载”策略没有探测数据、无法选出出站的问题；故障转移限定主用、备用两个出站。
