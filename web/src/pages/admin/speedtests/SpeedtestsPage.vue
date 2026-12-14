@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, h, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NDataTable, NPagination, type DataTableColumns } from 'naive-ui'
+import { NButton, NDataTable, NPagination, NTag, type DataTableColumns } from 'naive-ui'
 import { Gauge } from '@lucide/vue'
 import type { SpeedtestResult, SpeedtestTask } from '@/api/types'
 import { speedtestApi } from '@/api/ops'
@@ -90,9 +90,23 @@ const summary = computed(() => {
   return {
     total: list.length,
     ok: ok.length,
+    failed: list.length - ok.length,
     avg: lat.length ? lat.reduce((a, r) => a + r.latency_ms, 0) / lat.length : null,
   }
 })
+
+// Remember outcome badges per task as tasks are inspected so the task list reflects failures too.
+const taskOutcomes = ref<Record<string, 'all_failed' | 'partial_failed' | 'ok'>>({})
+watch(
+  () => [selected.value?.id, following.value, summary.value.total, summary.value.ok] as const,
+  ([id, running, total, ok]) => {
+    if (!id || running || total === 0) return
+    taskOutcomes.value = {
+      ...taskOutcomes.value,
+      [id]: ok === 0 ? 'all_failed' : ok < total ? 'partial_failed' : 'ok',
+    }
+  },
+)
 
 function targetCell(r: SpeedtestResult) {
   const res = speedTargetResource(r.target_kind)
@@ -104,40 +118,72 @@ function targetCell(r: SpeedtestResult) {
 
 const num = (v: number, f: (n: number) => string) => h('span', { class: 'num' }, v ? f(v) : '—')
 
-const columns = computed<DataTableColumns<SpeedtestResult>>(() => [
-  { key: 'server_id', title: t('task.server'), minWidth: 150, render: (r) => h(RefLink, { resource: 'servers', id: r.server_id }) },
-  { key: 'target', title: t('spd.target'), minWidth: 170, render: targetCell },
-  {
-    key: 'ok',
-    title: t('spd.ok'),
-    width: 90,
-    render: (r) => h(StatusTag, { value: r.ok ? 'succeeded' : 'failed' }),
-  },
-  { key: 'latency_ms', title: t('spd.latency'), width: 90, render: (r) => num(r.latency_ms, formatLatency) },
-  { key: 'jitter_ms', title: t('spd.jitter'), width: 90, render: (r) => num(r.jitter_ms, formatLatency) },
-  {
-    key: 'loss_pct',
-    title: t('spd.loss'),
-    width: 80,
-    render: (r) => h('span', { class: 'num' }, r.ok || r.loss_pct ? formatPercent(r.loss_pct) : '—'),
-  },
-  { key: 'down_bps', title: t('spd.down'), width: 110, render: (r) => num(r.down_bps, formatBits) },
-  { key: 'up_bps', title: t('spd.up'), width: 110, render: (r) => num(r.up_bps, formatBits) },
-  { key: 'egress_ip', title: t('spd.egress'), width: 140, render: (r) => h('span', { class: 'mono text-[12px]' }, r.egress_ip || '—') },
-  {
-    key: 'asn',
-    title: t('spd.asn'),
-    width: 140,
-    render: (r) => h('span', { class: 'text-[12px]' }, [r.asn || '—', r.country ? ` · ${r.country}` : '']),
-  },
-  { key: 'at', title: t('spd.at'), width: 120, render: (r) => h(TimeText, { value: r.at }) },
-  {
-    key: 'error',
-    title: t('spd.error'),
-    minWidth: 160,
-    render: (r) => (r.error ? h('span', { class: 'block max-w-[240px] truncate text-bad', title: r.error }, r.error) : h('span', { class: 'text-ink-3' }, '—')),
-  },
-])
+const hasUpload = computed(() => resultRows.value.some((r) => (r.up_bps ?? 0) > 0))
+const hasJitter = computed(() => resultRows.value.some((r) => r.jitter_ms > 0))
+
+const columns = computed<DataTableColumns<SpeedtestResult>>(() => {
+  const cols: DataTableColumns<SpeedtestResult> = [
+    {
+      key: 'server_id',
+      title: t('task.server'),
+      width: 120,
+      ellipsis: { tooltip: true },
+      render: (r) => (r.server_id ? h(RefLink, { resource: 'servers', id: r.server_id }) : h('span', t('nspd.panelSource'))),
+    },
+    { key: 'target', title: t('spd.target'), width: 140, render: targetCell },
+    {
+      key: 'ok',
+      title: t('spd.ok'),
+      width: 78,
+      render: (r) => h(StatusTag, { value: r.ok ? 'succeeded' : 'failed' }),
+    },
+    { key: 'latency_ms', title: t('spd.latency'), width: 78, render: (r) => num(r.latency_ms, formatLatency) },
+  ]
+  if (hasJitter.value) {
+    cols.push({ key: 'jitter_ms', title: t('spd.jitter'), width: 74, render: (r) => num(r.jitter_ms, formatLatency) })
+  }
+  cols.push(
+    {
+      key: 'loss_pct',
+      title: t('spd.loss'),
+      width: 70,
+      render: (r) => h('span', { class: 'num' }, r.ok || r.loss_pct ? formatPercent(r.loss_pct) : '—'),
+    },
+    { key: 'down_bps', title: t('spd.down'), width: 96, render: (r) => num(r.down_bps, formatBits) },
+  )
+  if (hasUpload.value) {
+    cols.push({ key: 'up_bps', title: t('spd.up'), width: 96, render: (r) => num(r.up_bps ?? 0, formatBits) })
+  }
+  cols.push(
+    {
+      key: 'egress_ip',
+      title: t('spd.egress'),
+      width: 124,
+      ellipsis: { tooltip: true },
+      render: (r) => h('span', { class: 'mono text-[12px]' }, r.egress_ip || '—'),
+    },
+    {
+      key: 'asn',
+      title: t('spd.asn'),
+      width: 112,
+      ellipsis: { tooltip: true },
+      render: (r) => {
+        const asn = r.asn || (r.detail?.asn != null ? String(r.detail.asn) : '')
+        const country = r.country || (typeof r.detail?.country === 'string' ? r.detail.country : '')
+        return h('span', { class: 'text-[12px]' }, [asn || '—', country ? ` · ${country}` : ''])
+      },
+    },
+    { key: 'at', title: t('spd.at'), width: 110, render: (r) => h(TimeText, { value: r.at }) },
+    {
+      key: 'error',
+      title: t('spd.error'),
+      minWidth: 160,
+      render: (r) =>
+        r.error ? h('span', { class: 'block max-w-[240px] truncate text-bad', title: r.error }, r.error) : h('span', { class: 'text-ink-3' }, '—'),
+    },
+  )
+  return cols
+})
 
 const taskList = computed(() => tasks.data.value?.items ?? [])
 const tasksPath = computed(() => (useResource.value ? '/api/v1/admin/speedtest-tasks' : '/api/v1/admin/speedtests'))
@@ -173,7 +219,13 @@ const tasksPath = computed(() => (useResource.value ? '/api/v1/admin/speedtest-t
               >
                 <span class="flex items-center justify-between gap-2">
                   <span class="truncate text-[13px] font-medium text-ink">{{ task.name || speedKindLabel(task.kind) }}</span>
-                  <StatusTag v-if="task.status" :value="task.status" />
+                  <span class="flex flex-none items-center gap-1">
+                    <StatusTag v-if="taskOutcomes[task.id] === 'all_failed'" value="failed" :label="t('spd.allFailed')" />
+                    <NTag v-else-if="taskOutcomes[task.id] === 'partial_failed'" size="small" type="warning" :bordered="false">
+                      {{ t('common.failed') }}
+                    </NTag>
+                    <StatusTag v-else-if="task.status" :value="task.status" />
+                  </span>
                 </span>
                 <span class="flex flex-wrap items-center gap-x-2 text-[11.5px] text-ink-3">
                   <span>{{ speedKindLabel(task.kind) }}</span>
@@ -199,7 +251,11 @@ const tasksPath = computed(() => (useResource.value ? '/api/v1/admin/speedtest-t
               {{ selected.name || speedKindLabel(selected.kind) }} · {{ speedKindLabel(selected.kind) }}
             </div>
           </div>
-          <div v-if="selected && summary.total" class="flex items-center gap-3 text-[12.5px] text-ink-2">
+          <div v-if="selected && summary.total" class="flex flex-wrap items-center gap-2.5 text-[12.5px] text-ink-2">
+            <StatusTag v-if="!following && summary.ok === 0" value="failed" :label="t('spd.allFailed')" />
+            <NTag v-else-if="!following && summary.failed > 0" size="small" type="warning" :bordered="false">
+              {{ t('spd.partialFailed', { n: summary.failed }) }}
+            </NTag>
             <span>{{ t('spd.summaryOk', { ok: summary.ok, total: summary.total }) }}</span>
             <span v-if="summary.avg !== null">{{ t('spd.avgLatency', { v: formatLatency(summary.avg) }) }}</span>
           </div>
@@ -222,7 +278,7 @@ const tasksPath = computed(() => (useResource.value ? '/api/v1/admin/speedtest-t
             :columns="isMobile ? stackColumns(columns) : columns"
             :data="resultRows"
             :row-key="(r: SpeedtestResult) => r.id"
-            :scroll-x="isMobile ? undefined : 1500"
+            :scroll-x="isMobile ? undefined : 1120"
             table-layout="fixed"
             :max-height="560"
           />

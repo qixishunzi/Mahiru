@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NButton, NRadioButton, NRadioGroup } from 'naive-ui'
 import { RefreshCw } from '@lucide/vue'
-import { serverApi } from '@/api/ops'
+import { serverApi, taskApi } from '@/api/ops'
 import { useAsync } from '@/composables/useAsync'
 import { useAuthStore } from '@/stores/auth'
 import { feedback, reportError } from '@/services/feedback'
@@ -43,18 +43,40 @@ async function setMode(v: 'auto' | 'system') {
 }
 
 const checking = ref(false)
+let detectRun = 0
+onBeforeUnmount(() => {
+  detectRun++
+})
+
 async function recheck() {
+  if (checking.value) return
   checking.value = true
+  const token = ++detectRun
+  const prevCheckedAt = x.value?.dns?.checked_at ?? ''
   try {
-    await serverApi.createTask(props.serverId, { kind: 'dns.detect', params: {} })
-    // the result arrives with the next heartbeat
-    setTimeout(() => void state.reload(), 4000)
-    setTimeout(() => void state.reload(), 12000)
+    const task = await serverApi.createTask(props.serverId, { kind: 'dns.detect', params: {} })
     feedback.success(t('srv.xray.sent'))
+    const steps = [1000, 1500, 2500, 5000, 6000]
+    for (const waitMs of steps) {
+      await new Promise((r) => setTimeout(r, waitMs))
+      if (token !== detectRun) return
+      let taskFailed = false
+      if (task?.id) {
+        try {
+          const curTask = await taskApi.get(task.id)
+          if (curTask.status === 'failed' || curTask.status === 'cancelled') taskFailed = true
+        } catch {
+          // ignore if tasks:read is unavailable
+        }
+      }
+      await state.reload()
+      if (token !== detectRun) return
+      if ((state.data.value?.dns?.checked_at ?? '') !== prevCheckedAt || taskFailed) break
+    }
   } catch (e) {
     reportError(e)
   } finally {
-    checking.value = false
+    if (token === detectRun) checking.value = false
   }
 }
 </script>

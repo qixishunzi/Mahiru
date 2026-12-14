@@ -76,7 +76,10 @@ const actorOptions = computed(() =>
   ['admin', 'user', 'api_token', 'system', 'agent', 'telegram'].map((v) => ({ label: enumLabel(v), value: v })),
 )
 const resourceOptions = computed(() =>
-  [...new Set([...resourceNames.value, 'settings', 'tasks'])].map((v) => ({ label: `${resourceLabel(v)} (${v})`, value: v })),
+  [...new Set([...resourceNames.value, 'settings', 'backups', 'tasks', 'system', 'updates'])].map((v) => ({
+    label: `${resourceLabel(v)} (${v})`,
+    value: v,
+  })),
 )
 const resultOptions = computed(() => [
   { label: t('logs.succeeded'), value: 'ok' },
@@ -104,32 +107,35 @@ const show = (v: unknown) => (v === undefined || v === null || v === '' ? '—' 
 
 function renderDiff(row: AuditLog) {
   const entries = diffEntries(row.diff)
+  const changedOnly = entries.length === 1 && entries[0]?.field === 'changed' && entries[0]?.from === undefined && entries[0]?.to === true
   return h('div', { class: 'flex flex-col gap-2 px-2 py-2' }, [
     row.request_id
       ? h('div', { class: 'flex items-center gap-2 text-[12px] text-ink-3' }, [t('logs.requestId'), h(CopyText, { text: row.request_id })])
       : null,
     row.error ? h('div', { class: 'text-[12.5px] text-bad m-prewrap' }, row.error) : null,
-    entries.length
-      ? h('table', { class: 'w-full border-collapse text-[12.5px]' }, [
-          h('thead', [
-            h('tr', { class: 'text-left text-ink-3' }, [
-              h('th', { class: 'py-1 pr-4 font-medium' }, t('logs.field')),
-              h('th', { class: 'py-1 pr-4 font-medium' }, t('logs.before')),
-              h('th', { class: 'py-1 font-medium' }, t('logs.after')),
-            ]),
-          ]),
-          h(
-            'tbody',
-            entries.map((e) =>
-              h('tr', { class: 'border-t border-line align-top' }, [
-                h('td', { class: 'mono py-1 pr-4 text-ink-2' }, e.field),
-                h('td', { class: 'mono py-1 pr-4 text-bad break-all' }, show(e.from)),
-                h('td', { class: 'mono py-1 text-ok break-all' }, show(e.to)),
+    changedOnly
+      ? h('div', { class: 'text-[12.5px] text-ink-2' }, t('logs.changed'))
+      : entries.length
+        ? h('table', { class: 'w-full border-collapse text-[12.5px]' }, [
+            h('thead', [
+              h('tr', { class: 'text-left text-ink-3' }, [
+                h('th', { class: 'py-1 pr-4 font-medium' }, t('logs.field')),
+                h('th', { class: 'py-1 pr-4 font-medium' }, t('logs.before')),
+                h('th', { class: 'py-1 font-medium' }, t('logs.after')),
               ]),
+            ]),
+            h(
+              'tbody',
+              entries.map((e) =>
+                h('tr', { class: 'border-t border-line align-top' }, [
+                  h('td', { class: 'mono py-1 pr-4 text-ink-2' }, e.field),
+                  h('td', { class: 'mono py-1 pr-4 text-bad break-all' }, show(e.from)),
+                  h('td', { class: 'mono py-1 text-ok break-all' }, show(e.to)),
+                ]),
+              ),
             ),
-          ),
-        ])
-      : h('div', { class: 'text-[12.5px] text-ink-3' }, t('logs.noDiff')),
+          ])
+        : h('div', { class: 'text-[12.5px] text-ink-3' }, t('logs.noDiff')),
   ])
 }
 
@@ -143,14 +149,21 @@ function actorCell(r: AuditLog) {
   ])
 }
 
+const SINGLETON_RESOURCES = new Set(['settings', 'backups', 'system', 'updates', 'agent-address'])
+
 function resourceCell(r: AuditLog) {
   const known = resourceNames.value.includes(r.resource_type)
+  const singleton = SINGLETON_RESOURCES.has(r.resource_type)
   return h('div', { class: 'flex min-w-0 flex-col leading-tight' }, [
     h('span', { class: 'text-[12px] text-ink-3' }, r.resource_type ? resourceLabel(r.resource_type) : '—'),
     r.resource_id
-      ? known && !r.action.endsWith('.delete')
-        ? h(RefLink, { resource: r.resource_type, id: r.resource_id })
-        : h('span', { class: 'text-[12px] text-ink-3' }, t('common.deleted'))
+      ? known && !singleton
+        ? r.action.endsWith('.delete')
+          ? h('span', { class: 'text-[12px] text-ink-3' }, `${r.resource_id} (${t('common.deleted')})`)
+          : h(RefLink, { resource: r.resource_type, id: r.resource_id })
+        : r.resource_id !== r.resource_type
+          ? h('span', { class: 'mono truncate text-[12px] text-ink-2' }, r.resource_id)
+          : null
       : null,
   ])
 }
@@ -279,12 +292,13 @@ const hasFilters = computed(() => !!(q.value || actorKind.value || resourceType.
         remote
         size="small"
         :bordered="false"
+        :show-header="!isMobile"
         :columns="isMobile ? mobileColumns : columns"
         :data="state.data.value?.items ?? []"
         :loading="state.loading.value"
         :row-key="(r: AuditLog) => r.id"
         :pagination="pagination"
-        :scroll-x="isMobile ? undefined : 980"
+        :scroll-x="isMobile ? undefined : 1040"
         table-layout="fixed"
         @update:page="onPage"
         @update:page-size="onPageSize"

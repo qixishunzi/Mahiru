@@ -40,7 +40,6 @@ const PAGE: Record<string, { name: string; query?: Record<string, string> }> = {
   'wireguard-peers': { name: 'private-links', query: { tab: 'peers' } },
   users: { name: 'users' },
   plans: { name: 'plans' },
-  subscriptions: { name: 'subscriptions' },
   'subscription-templates': { name: 'subscription-templates' },
   'dns-policies': { name: 'servers' },
   'dns-providers': { name: 'dns-providers' },
@@ -55,6 +54,7 @@ const PAGE: Record<string, { name: string; query?: Record<string, string> }> = {
   admins: { name: 'admins', query: { tab: 'admins' } },
   roles: { name: 'admins', query: { tab: 'roles' } },
   'api-tokens': { name: 'api-tokens' },
+  backups: { name: 'backups' },
   tasks: { name: 'tasks' },
 }
 

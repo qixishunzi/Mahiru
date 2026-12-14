@@ -157,8 +157,8 @@ const columns = computed<DataTableColumns<SubscriptionTemplate>>(() => [
     width: 96,
     render: (r) =>
       h('span', { class: 'inline-flex gap-1' }, [
-        h(NButton, { size: 'tiny', secondary: true, onClick: () => openEditor(r.id) }, () => t('ftpl.edit')),
-        canWrite.value
+        h(NButton, { size: 'tiny', secondary: true, onClick: () => openEditor(r.id) }, () => (canWrite.value ? t('ftpl.edit') : t('common.view'))),
+        canWrite.value && !r.builtin
           ? h(
               NButton,
               { size: 'tiny', quaternary: true, type: 'error', 'aria-label': t('ftpl.delete'), onClick: () => remove(r) },
@@ -268,8 +268,8 @@ async function create() {
             <TimeText :value="r.updated_at" class="ml-auto text-[12px] text-ink-3" />
           </div>
           <div class="flex gap-2">
-            <NButton size="small" secondary class="flex-1" @click="openEditor(r.id)">{{ t('ftpl.edit') }}</NButton>
-            <NButton v-if="canWrite" size="small" secondary type="error" :aria-label="t('ftpl.delete')" @click="remove(r)">
+            <NButton size="small" secondary class="flex-1" @click="openEditor(r.id)">{{ canWrite ? t('ftpl.edit') : t('common.view') }}</NButton>
+            <NButton v-if="canWrite && !r.builtin" size="small" secondary type="error" :aria-label="t('ftpl.delete')" @click="remove(r)">
               <template #icon><Trash2 :size="15" /></template>
             </NButton>
           </div>

@@ -118,7 +118,9 @@ func Register(d *deps.Deps, sub *subscription.Service) {
 			return httpx.NotFound("user not found")
 		}
 		if u.TelegramID != nil {
-			unbind(d.DB, *u.TelegramID)
+			if err := d.DB.Model(&model.User{}).Where("id = ?", u.ID).Update("telegram_id", nil).Error; err != nil {
+				return err
+			}
 		}
 		audit.Record(c.Request.Context(), d.DB, audit.Entry{Action: "telegram.unbind", ResourceType: "users", ResourceID: u.ID})
 		httpx.NoContent(c)
@@ -236,6 +238,7 @@ func (m *module) send(ctx context.Context, chatID int64, text string) {
 
 func (m *module) loop(ctx context.Context) {
 	var offset int64
+	var activeTokenHash string
 	for {
 		select {
 		case <-ctx.Done():
@@ -250,6 +253,10 @@ func (m *module) loop(ctx context.Context) {
 			case <-time.After(30 * time.Second):
 			}
 			continue
+		}
+		if tokHash := auth.HashToken(t.BotToken); tokHash != activeTokenHash {
+			activeTokenHash = tokHash
+			offset = 0
 		}
 		m.introduce(ctx, t)
 		m.syncMenu(ctx, t)

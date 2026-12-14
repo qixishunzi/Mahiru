@@ -201,6 +201,7 @@ function memPct(h: ChainHopLive): number | null {
         <UnitInput
           kind="rate"
           size="small"
+          zero-unlimited
           :model-value="node.speed_limit_bps ?? 0"
           :disabled="readonly"
           :placeholder="t('common.unlimited')"
@@ -211,6 +212,7 @@ function memPct(h: ChainHopLive): number | null {
         <UnitInput
           kind="bytes"
           size="small"
+          zero-unlimited
           :model-value="node.quota_bytes ?? 0"
           :disabled="readonly"
           :placeholder="t('common.unlimited')"
@@ -219,9 +221,10 @@ function memPct(h: ChainHopLive): number | null {
       </NFormItem>
       <NFormItem :label="t('chain.node.connLimit')" :show-feedback="false" class="mb-3">
         <NInputNumber
-          :value="node.conn_limit ?? 0"
+          :value="node.conn_limit ? node.conn_limit : null"
           size="small"
           :min="0"
+          clearable
           :disabled="readonly"
           class="w-full"
           :placeholder="t('common.unlimited')"

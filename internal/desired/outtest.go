@@ -59,6 +59,11 @@ func (b *Builder) OutboundTestConfig(ctx context.Context, serverID, outboundID s
 				return err
 			}
 		}
+		if f := model.Deref(o.FallbackID); f != "" {
+			if err := add(f); err != nil {
+				return err
+			}
+		}
 		oi, err := bc.outboundInput(o)
 		if err != nil {
 			return err

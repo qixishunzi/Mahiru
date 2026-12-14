@@ -199,3 +199,33 @@ func TestRecoveryCodeSingleUse(t *testing.T) {
 		t.Fatal("an unknown code worked")
 	}
 }
+
+func TestAPITokenHighRateLimitNotCappedAt600(t *testing.T) {
+	db := openTestDB(t)
+	role := model.Role{Name: "super_admin", Permissions: model.J([]string{"*"})}
+	if err := db.Create(&role).Error; err != nil {
+		t.Fatal(err)
+	}
+	adm := model.Admin{Username: "root", RoleID: role.ID, Status: model.StatusActive}
+	if err := db.Create(&adm).Error; err != nil {
+		t.Fatal(err)
+	}
+	s := NewService(db, time.Hour, time.Hour)
+	tok := &model.APIToken{Name: "fast", AdminID: adm.ID, Scopes: model.J([]string{"servers:read"}), RatePerMin: 1200}
+	plain, err := s.IssueAPIToken(tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := gin.New()
+	e.GET("/ping", s.RequireAdmin(), func(c *gin.Context) { c.Status(200) })
+
+	for i := 0; i < 800; i++ {
+		r := httptest.NewRequest(http.MethodGet, "/ping", nil)
+		r.Header.Set("Authorization", "Bearer "+plain)
+		w := httptest.NewRecorder()
+		e.ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Fatalf("request %d failed with %d despite RatePerMin=1200", i, w.Code)
+		}
+	}
+}

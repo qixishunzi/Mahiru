@@ -4,9 +4,11 @@ import { computed, h, nextTick, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { NAlert, NButton, NDataTable, NForm, NFormItem, NInput, NQrCode, type DataTableColumns } from 'naive-ui'
+import { ExternalLink, RefreshCw, Send } from '@lucide/vue'
 import { adminApi } from '@/api'
 import { isApiError } from '@/api/client'
-import type { AdminSession, TotpSetup } from '@/api/types'
+import { systemApi } from '@/api/system'
+import type { AdminSession, TelegramBindCode, TotpSetup } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { useAsync } from '@/composables/useAsync'
 import { confirmDialog, feedback, reportError } from '@/services/feedback'
@@ -107,6 +109,34 @@ function downloadRecovery() {
   if (recovery.value) downloadText(`mahiru-recovery-codes-${me.value?.username ?? 'admin'}.txt`, recovery.value.join('\n') + '\n')
 }
 
+// --- Telegram bind ---------------------------------------------------------
+const tgCode = ref<TelegramBindCode | null>(null)
+const tgBusy = ref(false)
+const tgRefreshing = ref(false)
+
+async function generateTelegramBind() {
+  tgBusy.value = true
+  try {
+    tgCode.value = await systemApi.telegramBindCode()
+  } catch (e) {
+    reportError(e)
+  } finally {
+    tgBusy.value = false
+  }
+}
+
+async function refreshTelegramStatus() {
+  tgRefreshing.value = true
+  try {
+    await auth.fetchMe(true)
+    if (me.value?.telegram_id) tgCode.value = null
+  } catch (e) {
+    reportError(e)
+  } finally {
+    tgRefreshing.value = false
+  }
+}
+
 // --- sessions --------------------------------------------------------------
 const sessions = useAsync(() => adminApi.get<AdminSession[] | null>('/auth/sessions').then((v) => v ?? []))
 
@@ -163,7 +193,12 @@ onMounted(async () => {
           <dt>{{ t('fields.email') }}</dt>
           <dd>{{ me.email || '—' }}</dd>
           <dt>{{ t('auth.role') }}</dt>
-          <dd>{{ t('auth.roleAdmin') }}</dd>
+          <dd>{{ me.role || t('auth.roleAdmin') }}</dd>
+          <dt>Telegram</dt>
+          <dd>
+            <span v-if="me.telegram_id" class="mono">{{ me.telegram_id }}</span>
+            <span v-else class="text-ink-3">{{ t('usr.telegramUnbound') }}</span>
+          </dd>
           <dt>{{ t('auth.lastLogin') }}</dt>
           <dd><TimeText :value="me.last_login_at" mode="both" /></dd>
           <dt>{{ t('fields.last_login_ip') }}</dt>
@@ -287,6 +322,46 @@ onMounted(async () => {
             </NFormItem>
           </NForm>
         </template>
+      </section>
+
+      <section id="telegram" class="m-panel p-5 xl:col-span-2">
+        <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h2 class="m-0 text-[15px] font-semibold">{{ t('adm.tgTitle') }}</h2>
+          <StatusTag
+            v-if="me"
+            :value="me.telegram_id ? 'active' : 'disabled'"
+            :label="me.telegram_id ? `ID: ${me.telegram_id}` : t('usr.telegramUnbound')"
+          />
+        </div>
+        <p class="m-0 mb-3 text-[12.5px] text-ink-3">{{ t('adm.tgHint') }}</p>
+        <div class="flex flex-wrap items-center gap-2">
+          <NButton type="primary" size="small" :loading="tgBusy" @click="generateTelegramBind">
+            <template #icon><Send :size="14" /></template>
+            {{ tgCode ? t('usr.tg.regenerate') : me?.telegram_id ? t('adm.tgRebind') : t('usr.tg.bind') }}
+          </NButton>
+          <NButton size="small" secondary :loading="tgRefreshing" @click="refreshTelegramStatus">
+            <template #icon><RefreshCw :size="14" /></template>
+            {{ t('common.refresh') }}
+          </NButton>
+        </div>
+        <div v-if="tgCode" class="mt-3 flex flex-col gap-1.5 rounded-md border border-line bg-surface-2 px-3 py-2.5 text-[12.5px]">
+          <div class="text-ink-2">{{ tgCode.link ? t('adm.tgHowTo') : t('adm.tgHowToCommand') }}</div>
+          <div v-if="tgCode.link" class="flex min-w-0 items-center gap-2">
+            <a :href="tgCode.link" target="_blank" rel="noopener" class="m-link inline-flex min-w-0 items-center gap-1">
+              <ExternalLink :size="12" class="flex-none" /><span class="truncate">{{ tgCode.link }}</span>
+            </a>
+            <CopyText :text="tgCode.link" icon-only />
+          </div>
+          <div class="flex items-center gap-2">
+            <span v-if="tgCode.link" class="text-ink-3">{{ t('adm.tgOrSend') }}</span>
+            <CopyText :text="tgCode.command" />
+          </div>
+          <div class="text-ink-3">
+            <i18n-t keypath="usr.tg.expires" scope="global">
+              <template #time><TimeText :value="tgCode.expires_at" /></template>
+            </i18n-t>
+          </div>
+        </div>
       </section>
 
       <section id="sessions" class="m-panel overflow-hidden xl:col-span-2">

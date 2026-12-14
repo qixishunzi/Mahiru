@@ -1,14 +1,21 @@
 package notification
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/qixishunzi/Mahiru-Agent/agentproto"
 
+	"mahiru/internal/auth"
+	"mahiru/internal/clock"
+	"mahiru/internal/config"
+	"mahiru/internal/deps"
 	"mahiru/internal/events"
 	"mahiru/internal/model"
 	"mahiru/internal/notification/channel"
@@ -265,7 +272,8 @@ func TestMaintenanceSuppressesAlerts(t *testing.T) {
 }
 
 func TestQuietHours(t *testing.T) {
-	at := func(hh, mm int) time.Time { return time.Date(2026, 12, 2, hh, mm, 0, 0, time.UTC) }
+	loc := clock.Loc()
+	at := func(hh, mm int) time.Time { return time.Date(2026, 12, 2, hh, mm, 0, 0, loc) }
 	night := &model.AlertRule{QuietStart: "23:00", QuietEnd: "07:00"}
 	day := &model.AlertRule{QuietStart: "12:00", QuietEnd: "13:30"}
 	for _, tc := range []struct {
@@ -282,10 +290,22 @@ func TestQuietHours(t *testing.T) {
 		}
 	}
 
+	// Verify UTC timestamp is converted into clock.Loc() before checking quiet hours
+	prevZone := clock.Loc().String()
+	if err := clock.SetZone("Asia/Shanghai"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = clock.SetZone(prevZone) })
+	// 15:30 UTC == 23:30 Asia/Shanghai (inside 23:00-07:00 local quiet window)
+	utc1530 := time.Date(2026, 12, 2, 15, 30, 0, 0, time.UTC)
+	if !inQuiet(night, utc1530) {
+		t.Fatal("15:30 UTC should be inside 23:00-07:00 Asia/Shanghai quiet hours")
+	}
+
 	// during quiet hours the alert is recorded but not notified
 	e := engineDB(t)
 	h, ch := newHook(t, e)
-	now := time.Now().UTC()
+	now := time.Now().In(clock.Loc())
 	addRule(t, e, model.AlertRule{Name: "offline", Event: "server_offline", ChannelIDs: model.J([]string{ch.ID}),
 		QuietStart: now.Add(-time.Hour).Format("15:04"), QuietEnd: now.Add(time.Hour).Format("15:04")})
 	sid := addServer(t, e, "s1")
@@ -431,5 +451,127 @@ func TestBackupFailedAlertDelivered(t *testing.T) {
 	e.onAlertTopic(events.Event{Topic: "alert.backup_failed", Data: map[string]any{"backup_id": "bak_1", "error": "disk full"}})
 	if m := h.next(t); m.Title != "[严重] 备份失败" || m.Body != "disk full" {
 		t.Fatalf("delivery: %+v", m)
+	}
+}
+
+func TestServerRecoveredNoDuplicateResolveAndCustomTemplateSubjectMessage(t *testing.T) {
+	e := engineDB(t)
+	h, ch := newHook(t, e)
+	addRule(t, e, model.AlertRule{
+		Name:       "recovered",
+		Event:      "server_recovered",
+		Severity:   "info",
+		ChannelIDs: model.J([]string{ch.ID}),
+		Template:   "{{.Subject}} :: {{.Message}} :: {{.Event}}",
+	})
+	sid := addServer(t, e, "sg-1")
+	e.onServerStatus(events.Event{Topic: "server.status", Data: map[string]any{
+		"server_id": sid, "name": "sg-1", "status": model.ServerOnline, "previous": model.ServerOffline,
+		"message": "custom-up-msg",
+	}})
+	m := h.next(t)
+	if m.Title != "[提示] 服务器 sg-1 已恢复" || m.Body != "[提示] 服务器 sg-1 已恢复 :: custom-up-msg :: server_recovered" {
+		t.Fatalf("unexpected recovery delivery: %+v", m)
+	}
+	// Must NOT deliver a duplicate [已恢复] notification!
+	h.none(t)
+}
+
+func TestEvaluateMetricsCustomMetricAndOperators(t *testing.T) {
+	e := engineDB(t)
+	h, ch := newHook(t, e)
+	addRule(t, e, model.AlertRule{
+		Name:       "load1 gt",
+		Event:      "cpu_high",
+		Severity:   "warning",
+		ChannelIDs: model.J([]string{ch.ID}),
+		Condition:  model.J(model.AlertCondition{Metric: "load1", Op: ">", Threshold: 4.0}),
+	})
+	addRule(t, e, model.AlertRule{
+		Name:       "conns lt",
+		Event:      "mem_high",
+		Severity:   "info",
+		ChannelIDs: model.J([]string{ch.ID}),
+		Condition:  model.J(model.AlertCondition{Metric: "conns", Op: "<=", Threshold: 2}),
+	})
+	sid := addServer(t, e, "lax-1")
+
+	// load1 == 4.0 (not > 4.0), conns == 5 (not <= 2) -> neither fires
+	e.EvaluateMetrics(sid, agentproto.Metrics{Load1: 4.0, TCPConns: 3, UDPConns: 2}, nil)
+	h.none(t)
+
+	// load1 == 4.5 (> 4.0) and conns == 2 (<= 2) -> both fire
+	e.EvaluateMetrics(sid, agentproto.Metrics{Load1: 4.5, TCPConns: 1, UDPConns: 1}, nil)
+	got := map[string]bool{h.next(t).Title: true, h.next(t).Title: true}
+	if !got["[警告] 服务器 lax-1 负载 4.50"] || !got["[提示] 服务器 lax-1 连接数 2"] {
+		t.Fatalf("got metric deliveries: %v", got)
+	}
+	h.none(t)
+}
+
+func TestQuietValidationAndMarkReadAdminScope(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	e := engineDB(t)
+	r := gin.New()
+	var currentPrincipal *auth.Principal
+	adm := r.Group("/api/v1/admin", func(c *gin.Context) {
+		if currentPrincipal != nil {
+			auth.SetPrincipal(c, currentPrincipal)
+		}
+		c.Next()
+	})
+	admDeps := &deps.Deps{
+		Cfg:        config.Default(),
+		DB:         e.d.DB,
+		Bus:        e.d.Bus,
+		Admin:      adm,
+		Background: func(fn func(ctx context.Context)) {},
+	}
+	Register(admDeps)
+
+	currentPrincipal = &auth.Principal{Kind: auth.KindAdmin, ID: "adm_1", Name: "a1", Perms: auth.NewPermSet([]string{"*"})}
+
+	// 1. quiet_start without quiet_end -> field "quiet_end"
+	doRule := func(body string) (int, string) {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/alert-rules", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w.Code, w.Body.String()
+	}
+	if code, body := doRule(`{"name":"q1","event":"server_offline","quiet_start":"23:00"}`); code != 400 || !strings.Contains(body, `"field":"quiet_end"`) {
+		t.Fatalf("missing quiet_end: %d %s", code, body)
+	}
+	if code, body := doRule(`{"name":"q2","event":"server_offline","quiet_start":"23:00","quiet_end":"99:99"}`); code != 400 || !strings.Contains(body, `"field":"quiet_end"`) {
+		t.Fatalf("invalid quiet_end: %d %s", code, body)
+	}
+
+	// 2. markRead must NEVER mark recipient_kind='user' or other admin's notifications as read
+	nUser := model.InAppNotification{RecipientKind: "user", RecipientID: "usr_1", Title: "u", Body: "u"}
+	nOtherAdmin := model.InAppNotification{RecipientKind: "admin", RecipientID: "adm_2", Title: "a2", Body: "a2"}
+	nMyAdmin := model.InAppNotification{RecipientKind: "admin", RecipientID: "adm_1", Title: "a1", Body: "a1"}
+	nAllAdmins := model.InAppNotification{RecipientKind: "all_admins", Title: "all", Body: "all"}
+	for _, n := range []*model.InAppNotification{&nUser, &nOtherAdmin, &nMyAdmin, &nAllAdmins} {
+		if err := e.d.DB.Create(n).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/notifications/read", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != 204 {
+		t.Fatalf("markRead: %d %s", w.Code, w.Body.String())
+	}
+	isRead := func(id string) bool {
+		var row model.InAppNotification
+		e.d.DB.Where("id = ?", id).Take(&row)
+		return row.ReadAt != nil
+	}
+	if !isRead(nMyAdmin.ID) || !isRead(nAllAdmins.ID) {
+		t.Fatal("own admin and all_admins notifications should be marked read")
+	}
+	if isRead(nUser.ID) || isRead(nOtherAdmin.ID) {
+		t.Fatalf("user (%v) or other admin (%v) notification was wrongly marked read", isRead(nUser.ID), isRead(nOtherAdmin.ID))
 	}
 }

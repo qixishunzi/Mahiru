@@ -4,10 +4,10 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter, RouterLink } from 'vue-router'
 import {
   NButton,
+  NCheckbox,
   NDataTable,
   NDropdown,
   NInput,
-  NModal,
   NPagination,
   NSelect,
   NSwitch,
@@ -28,6 +28,7 @@ import { useBreakpoint } from '@/composables/useBreakpoint'
 import { useViewMode } from '@/composables/useViewMode'
 import { usePolling } from '@/composables/useAsync'
 import PageHeader from '@/components/common/PageHeader.vue'
+import AppDialog from '@/components/common/AppDialog.vue'
 import AsyncState from '@/components/common/AsyncState.vue'
 import ViewToggle from '@/components/common/ViewToggle.vue'
 import RefSelect from './RefSelect.vue'
@@ -349,6 +350,47 @@ const batchEditable = computed(() =>
 )
 const batchFieldMeta = computed(() => batchEditable.value.find((f) => f.name === batchField.value) ?? null)
 
+function defaultBatchValue(f: MetaField | null): unknown {
+  if (!f) return null
+  if (f.default !== undefined) return JSON.parse(JSON.stringify(f.default))
+  switch (f.type) {
+    case 'bool':
+      return false
+    case 'int':
+    case 'float':
+    case 'bytes':
+    case 'bps':
+      return f.min !== undefined ? Math.max(0, f.min) : 0
+    case 'enum':
+      return f.enum?.find((v) => v !== '') ?? f.enum?.[0] ?? ''
+    case 'refs':
+    case 'tags':
+    case 'cidrs':
+      return []
+    case 'ref':
+    case 'datetime':
+    case 'json':
+      return null
+    default:
+      return ''
+  }
+}
+
+const batchValueInvalid = computed(() => {
+  const f = batchFieldMeta.value
+  if (!f) return true
+  if (f.required && (batchValue.value === null || batchValue.value === undefined || batchValue.value === '')) return true
+  if ((f.type === 'bool' || f.type === 'int' || f.type === 'float' || f.type === 'bytes' || f.type === 'bps') && batchValue.value === null) {
+    return true
+  }
+  return false
+})
+
+function onBatchFieldChange(name: string) {
+  batchField.value = name
+  batchValue.value = defaultBatchValue(batchEditable.value.find((f) => f.name === name) ?? null)
+}
+
 function summarize(results: unknown) {
   if (!Array.isArray(results)) {
     feedback.success(t('common.done'))
@@ -375,6 +417,7 @@ async function runBatch(action: string, payload?: unknown) {
   batchRunning.value = true
   try {
     const res = await resourceApi.batch<unknown>(props.resource, { action, ids: [...checked.value], payload })
+    refStore.invalidate(props.resource)
     summarize(res)
     checked.value = []
     void load()
@@ -392,8 +435,9 @@ async function onBatch(action: string) {
     return
   }
   if (action === 'update') {
-    batchField.value = batchEditable.value[0]?.name ?? null
-    batchValue.value = null
+    const first = batchEditable.value[0] ?? null
+    batchField.value = first?.name ?? null
+    batchValue.value = defaultBatchValue(first)
     batchUpdateShow.value = true
     return
   }
@@ -569,7 +613,7 @@ const scrollX = computed(() =>
     columns.value.reduce((sum, c) => {
       const col = c as { type?: string; width?: number | string; minWidth?: number | string }
       if (col.type === 'selection') return sum + 48
-      return sum + (Number(col.width) || Number(col.minWidth) || 110)
+      return sum + (Number(col.width) || Number(col.minWidth) || 130)
     }, 0),
   ),
 )
@@ -618,6 +662,14 @@ const viewMode = useViewMode(`resource.${props.resource}`, props.overrides?.defa
 const cardView = computed(() => !!props.overrides?.card && viewMode.value === 'card')
 const CardCell = (p: { row: ResourceRow }) => props.overrides?.card?.(p.row)
 
+function toggleRowChecked(id: string, on: boolean) {
+  if (on) {
+    if (!checked.value.includes(id)) checked.value = [...checked.value, id]
+  } else {
+    checked.value = checked.value.filter((x) => x !== id)
+  }
+}
+
 // phones: without a card renderer, each row becomes a compact block (title + actions, then a few labelled values)
 // built from the same column definitions as the table, instead of a table that scrolls sideways
 const phoneList = computed(() => isMobile.value && !cardView.value)
@@ -630,6 +682,14 @@ function PhoneRow(p: { row: ResourceRow }): VNodeChild {
   const head = (c: PhoneCol) => (typeof c.title === 'function' ? (c.title as () => VNodeChild)() : String(c.title ?? ''))
   return h('div', { class: 'border-b border-line px-3 py-2.5 last:border-b-0' }, [
     h('div', { class: 'flex items-center gap-2' }, [
+      batchActions.value.length > 0
+        ? h(NCheckbox, {
+            checked: checked.value.includes(p.row.id),
+            'aria-label': rowLabel(p.row),
+            onClick: (e: MouseEvent) => e.stopPropagation(),
+            'onUpdate:checked': (v: boolean) => toggleRowChecked(p.row.id, v),
+          })
+        : null,
       h('div', { class: 'min-w-0 flex-1 text-[14px]' }, [title?.render ? title.render(p.row, 0) : rowLabel(p.row)]),
       actions?.render?.(p.row, 0) ?? null,
     ]),
@@ -922,29 +982,31 @@ defineExpose({ reload, openCreate, openEdit, ctx })
         @saved="onSaved"
       />
       <ReferencesDrawer :id="refsRow?.id ?? null" v-model:show="refsShow" :resource="resource" :label="refsRow ? rowLabel(refsRow) : ''" />
-      <NModal v-model:show="batchUpdateShow" preset="card" :title="t('resource.batchUpdate')" style="width: min(480px, calc(100vw - 32px))">
+      <AppDialog v-model:show="batchUpdateShow" :title="t('resource.batchUpdate')" :width="480">
         <div class="flex flex-col gap-3">
           <div class="text-[12.5px] text-ink-3">{{ t('common.selected', { n: checked.length }) }}</div>
           <div>
             <div class="mb-1 text-[13px]">{{ t('resource.batchUpdateField') }}</div>
             <NSelect
-              v-model:value="batchField"
+              :value="batchField"
               :options="batchEditable.map((f) => ({ label: fieldLabel(f.name), value: f.name }))"
-              @update:value="batchValue = null"
+              @update:value="onBatchFieldChange"
             />
           </div>
           <div v-if="batchFieldMeta">
             <div class="mb-1 text-[13px]">{{ t('resource.batchUpdateValue') }}</div>
             <FieldInput v-model="batchValue" :field="batchFieldMeta" mode="edit" />
           </div>
-          <div class="flex justify-end gap-2 pt-2">
+        </div>
+        <template #footer>
+          <div class="flex justify-end gap-2">
             <NButton @click="batchUpdateShow = false">{{ t('common.cancel') }}</NButton>
-            <NButton type="primary" :loading="batchRunning" :disabled="!batchField" @click="submitBatchUpdate">
+            <NButton type="primary" :loading="batchRunning" :disabled="!batchField || batchValueInvalid" @click="submitBatchUpdate">
               {{ t('common.apply') }}
             </NButton>
           </div>
-        </div>
-      </NModal>
+        </template>
+      </AppDialog>
     </template>
   </div>
 </template>

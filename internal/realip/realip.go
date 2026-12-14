@@ -3,8 +3,8 @@
 // visitor choose it.
 //
 // The connection's peer and the X-Forwarded-For hops (right to left) form a
-// chain. Local proxies (loopback, private networks, config trusted_proxies)
-// are skipped; the first other hop is the edge. When the edge is a trusted
+// chain. Local proxies (loopback and config trusted_proxies) are skipped;
+// the first other hop is the edge. When the edge is a trusted
 // CDN address (Cloudflare's published ranges in auto / cloudflare mode, the
 // ranges the administrator entered, or anyone with "trust all"), the CDN's
 // client header names the visitor; otherwise the edge is the visitor. The
@@ -145,7 +145,7 @@ func contains(nets []*net.IPNet, ip net.IP) bool {
 }
 
 func (r *Resolver) isLocal(ip net.IP) bool {
-	return ip.IsLoopback() || ip.IsPrivate() || contains(r.local, ip)
+	return ip.IsLoopback() || contains(r.local, ip)
 }
 
 // headers are the client headers of a mode, in order.
@@ -213,14 +213,12 @@ func (r *Resolver) Resolve(req *http.Request) Result {
 		i++
 	}
 	if i == len(chain) {
-		// only local proxies: the last one named, or X-Real-IP from a local proxy
-		if len(chain) == 1 {
-			if r.isLocal(peer) {
-				if xr := parseIP(req.Header.Get("X-Real-IP")); xr != nil {
-					res.IP, res.Edge = xr, xr
-				}
+		// only local proxies: X-Real-IP from a trusted local proxy, or the last hop named
+		if r.isLocal(peer) {
+			if xr := parseIP(req.Header.Get("X-Real-IP")); xr != nil {
+				res.IP, res.Edge = xr, xr
+				return res
 			}
-			return res
 		}
 		res.IP, res.Edge = chain[len(chain)-1], chain[len(chain)-1]
 		return res
@@ -236,11 +234,16 @@ func (r *Resolver) Resolve(req *http.Request) Result {
 			return res
 		}
 	}
-	// no usable header: keep walking past the CDN's own hops
+	// no usable CDN header: keep walking right-to-left past trusted proxy/CDN hops
 	for j := i; j < len(chain); j++ {
 		if !r.isLocal(chain[j]) && !isCDN(chain[j]) {
 			res.IP = chain[j]
 			return res
+		}
+	}
+	if cfg.Mode == ModeProxy || cfg.Mode == ModeAuto {
+		if xr := parseIP(req.Header.Get("X-Real-IP")); xr != nil {
+			res.IP = xr
 		}
 	}
 	return res

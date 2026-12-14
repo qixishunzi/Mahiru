@@ -5,8 +5,7 @@ import App from './App.vue'
 import { router } from './router'
 import { i18n } from './i18n'
 import { onUnauthorized } from './api'
-import { useAuthStore } from './stores/auth'
-import { useUserAuthStore } from './stores/userAuth'
+import { teardownAdminSession, teardownUserSession } from './services/sessionTeardown'
 import { installLabelToggle } from './utils/labelToggle'
 import './styles/main.css'
 
@@ -23,14 +22,14 @@ app.use(router)
 document.documentElement.lang = String(i18n.global.locale.value)
 installLabelToggle()
 
-// An expired session anywhere sends the user to the matching login page.
+// An expired session anywhere tears down cached state and sends the user to login.
 onUnauthorized('admin', () => {
-  useAuthStore(pinia).clear()
+  teardownAdminSession(pinia)
   const cur = router.currentRoute.value
   if (cur.path !== '/login') void router.push({ path: '/login', query: { redirect: cur.fullPath } })
 })
 onUnauthorized('user', () => {
-  useUserAuthStore(pinia).clear()
+  teardownUserSession(pinia)
   const cur = router.currentRoute.value
   if (cur.path !== '/login') void router.push({ path: '/login', query: { redirect: cur.fullPath } })
 })

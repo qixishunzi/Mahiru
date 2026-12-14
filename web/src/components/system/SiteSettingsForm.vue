@@ -330,6 +330,10 @@ const TIMEZONES = [
             <template #label><FieldLabel :text="t('fields.mcp_enabled')" :help="t('sett.mcpHint')" /></template>
             <NSwitch v-model:value="form.mcp_enabled" />
           </NFormItem>
+          <NFormItem :show-feedback="false">
+            <template #label><FieldLabel :text="t('fields.telegram_mini_app')" :help="t('sett.miniAppHint')" /></template>
+            <NSwitch v-model:value="form.telegram_mini_app" />
+          </NFormItem>
         </section>
       </div>
 

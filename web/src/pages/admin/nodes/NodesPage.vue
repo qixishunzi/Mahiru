@@ -2,7 +2,7 @@
 import { computed, h, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { NInput, NSpin, NTag } from 'naive-ui'
+import { NInput, NSpin, NTag, NTooltip } from 'naive-ui'
 import { Copy, Gauge, GitBranchPlus, Layers, Plus, QrCode, Route, Share2 } from '@lucide/vue'
 import type { Node, NodeProtocolCount, ResourceRow } from '@/api/types'
 import { networkApi } from '@/api/network'
@@ -13,6 +13,7 @@ import { formatLatency } from '@/utils/format'
 import ResourcePage from '@/components/resource/ResourcePage.vue'
 import RefSelect from '@/components/resource/RefSelect.vue'
 import RefLink from '@/components/common/RefLink.vue'
+import StatusTag from '@/components/common/StatusTag.vue'
 import NodeShareDialog from '@/components/network/NodeShareDialog.vue'
 import NodeExitDialog from '@/components/network/NodeExitDialog.vue'
 import RelayNodeDialog from '@/components/network/RelayNodeDialog.vue'
@@ -38,8 +39,8 @@ const pageRef = ref<InstanceType<typeof ResourcePage> | null>(null)
 const asNode = (r: ResourceRow) => r as unknown as Node
 const { isMobile } = useBreakpoint()
 
-// Drill-down filters from other pages (e.g. a server → its nodes).
-const FILTERS = ['inbound_id', 'parent_node_id', 'outbound_id', 'chain_id', 'server_id'] as const
+// Drill-down filters from other pages (e.g. a server → its nodes, or dashboard → unhealthy / maintenance nodes).
+const FILTERS = ['inbound_id', 'parent_node_id', 'outbound_id', 'chain_id', 'server_id', 'health', 'maintenance'] as const
 const fixedQuery = computed(() => {
   const q: Record<string, string> = {}
   if (route.query.create) return q
@@ -123,12 +124,6 @@ function open(kind: 'share' | 'sub', row: ResourceRow | Node) {
   else subShow.value = true
 }
 
-// 节点测速: the history of a node is its drawer's speed tab (the workbench collapses meanwhile)
-function speedHistory(id: string) {
-  workbench.show = false
-  workbench.collapsed = true
-  setQuery({ node: id, ntab: 'speed' })
-}
 // a finished test changes the stored latency / health shown in the list
 watch(
   () => Object.keys(workbench.nodes).some(isRunning),
@@ -246,12 +241,30 @@ const overrides = computed<ResourceOverrides>(() => ({
       title: t('node.address'),
       width: 170,
       render: (row) => {
-        const c = asNode(row).connect
-        return c ? h('span', { class: 'mono text-[12px]' }, c) : h('span', { class: 'text-ink-3' }, '—')
+        const n = asNode(row)
+        const c = n.connect
+        if (c) return h('span', { class: 'mono text-[12px]' }, c)
+        if (n.enabled !== false && (n.inbound_id || n.server_id)) {
+          return h(
+            NTooltip,
+            { trigger: 'hover', style: { maxWidth: '300px' } },
+            {
+              trigger: () =>
+                h(
+                  NTag,
+                  { size: 'tiny', type: 'warning', bordered: false, class: 'cursor-help' },
+                  () => t('node.missingAddressHint'),
+                ),
+              default: () => t('srv.missingPublicIpWarn'),
+            },
+          )
+        }
+        return h('span', { class: 'text-ink-3' }, '—')
       },
     },
+    server_id: { width: 150 },
     latency_ms: { width: 80, render: latencyCell },
-    enabled: { width: 70 },
+    enabled: { width: 76 },
   },
   extraColumns: [{ key: 'protocol', title: t('fields.protocol'), after: 'name', width: 140, render: protocolCell }],
   toolbarActions: [
@@ -366,7 +379,11 @@ function reload() {
           class="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-line bg-brand-softer px-3 py-2 text-[12.5px]"
         >
           <span class="text-ink-3">{{ t('node.filteredBy', { field: t(`fields.${filterNote.field}`) }) }}</span>
-          <RefLink :id="filterNote.id" :resource="refResource[filterNote.field] ?? 'nodes'" />
+          <RefLink v-if="refResource[filterNote.field]" :id="filterNote.id" :resource="refResource[filterNote.field]!" />
+          <StatusTag v-else-if="filterNote.field === 'health'" :value="filterNote.id" field="health" />
+          <NTag v-else size="small" :bordered="false">
+            {{ filterNote.id === 'true' ? t('common.yes') : filterNote.id === 'false' ? t('common.no') : enumLabel(filterNote.id) }}
+          </NTag>
           <RouterLink class="m-link ml-auto" :to="{ name: 'nodes' }">{{ t('common.clearFilters') }}</RouterLink>
         </div>
       </template>
@@ -384,7 +401,7 @@ function reload() {
       @changed="reload"
     />
     <NodeShareDialog v-model:show="shareShow" :node="current" />
-    <NodeSpeedWorkbench @history="speedHistory" />
+    <NodeSpeedWorkbench />
     <NodeExitDialog v-model:show="subShow" :node="current" @saved="reload" />
     <RelayNodeDialog v-model:show="relayShow" :landing-id="relayLanding" @created="reload" />
   </div>

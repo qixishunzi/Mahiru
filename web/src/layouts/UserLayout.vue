@@ -6,6 +6,7 @@ import { NButton, NDrawer, NDrawerContent, NDropdown, NMenu, NTooltip, type Drop
 import {
   ArrowLeftRight,
   Boxes,
+  FileCode,
   Import,
   Languages,
   LayoutDashboard,
@@ -59,6 +60,7 @@ const primary = computed<Item[]>(() => [
   { name: 'user-home', label: t('uc.nav.overview'), icon: LayoutDashboard },
   { name: 'user-nodes', label: t('uc.nav.nodes'), icon: Boxes },
   { name: 'user-subscriptions', label: t('uc.nav.subscriptions'), icon: Rss },
+  { name: 'user-templates', label: t('uc.nav.templates'), icon: FileCode },
   { name: 'user-logs', label: t('uc.nav.logs'), icon: ScrollText },
 ])
 // self-service pages: only what the plan grants
@@ -93,7 +95,6 @@ const menuOptions = computed<MenuOption[]>(() => {
 const ACTIVE_ALIAS: Record<string, string> = {
   'user-announcements': 'user-home',
   'user-tutorial': 'user-subscriptions',
-  'user-templates': 'user-subscriptions',
 }
 const activeName = computed(() => {
   const n = typeof route.name === 'string' ? route.name : ''
@@ -118,8 +119,11 @@ const userOptions = computed<DropdownOption[]>(() => [
 
 async function onUser(key: string) {
   if (key === 'logout') {
-    await ua.logout()
-    await router.push({ name: 'user-login' })
+    try {
+      await ua.logout()
+    } finally {
+      await router.push({ name: 'user-login' })
+    }
   } else if (key === 'profile') {
     await router.push({ name: 'user-profile' })
   }

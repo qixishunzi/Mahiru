@@ -25,11 +25,21 @@ import (
 	"mahiru/pkg/secret"
 )
 
-type module struct{ d *deps.Deps }
+type module struct {
+	d           *deps.Deps
+	trigger     chan string
+	newProvider func(kind string, creds map[string]string) (provider.Provider, error)
+}
 
 // Register mounts DNS endpoints.
 func Register(d *deps.Deps) {
-	m := &module{d: d}
+	m := &module{
+		d:       d,
+		trigger: make(chan string, 64),
+		newProvider: func(kind string, creds map[string]string) (provider.Provider, error) {
+			return provider.New(kind, creds, provider.Options{})
+		},
+	}
 	crud.Register(d.Admin, d.CRUD(), &crud.Resource[model.DNSProvider]{
 		Name: "dns-providers", Perm: "dns",
 		Fields: []crud.Field{
@@ -71,12 +81,16 @@ func Register(d *deps.Deps) {
 		References: func(db *gorm.DB, id string) ([]httpx.Reference, error) {
 			var out []httpx.Reference
 			var doms []model.Domain
-			db.Where("provider_id = ?", id).Limit(20).Find(&doms)
+			if err := db.Where("provider_id = ?", id).Limit(20).Find(&doms).Error; err != nil {
+				return nil, err
+			}
 			for _, x := range doms {
 				out = append(out, httpx.Reference{Type: "domains", ID: x.ID, Name: x.Name})
 			}
 			var certs []model.Certificate
-			db.Where("dns_provider_id = ?", id).Limit(20).Find(&certs)
+			if err := db.Where("dns_provider_id = ?", id).Limit(20).Find(&certs).Error; err != nil {
+				return nil, err
+			}
 			for _, x := range certs {
 				out = append(out, httpx.Reference{Type: "certificates", ID: x.ID, Name: x.Name})
 			}
@@ -106,6 +120,12 @@ func Register(d *deps.Deps) {
 				if !zoneAllowed(&p, dm.Name) {
 					return httpx.InvalidField("name", "this zone is not in the provider's allowed zone list")
 				}
+			}
+			return nil
+		},
+		BeforeSave: func(c *crud.Ctx, tx *gorm.DB, dm *model.Domain, old *model.Domain) error {
+			if old != nil && (dm.Name != old.Name || model.Deref(dm.ProviderID) != model.Deref(old.ProviderID)) {
+				dm.ZoneID = ""
 			}
 			return nil
 		},
@@ -174,7 +194,34 @@ func Register(d *deps.Deps) {
 		httpx.OK(c, out)
 	})
 	a.POST("/domains/:id/sync", auth.Perm("domains:write"), httpx.Handler(m.sync))
-	d.Bus.Handle("server.status", m.onServerStatus)
+	if d.Bus != nil {
+		d.Bus.Handle("server.status", m.onServerStatus)
+		d.Bus.Handle("resource.domains", func(ev events.Event) {
+			rc, ok := ev.Data.(events.ResourceChange)
+			if !ok || (rc.Op != "create" && rc.Op != "update") {
+				return
+			}
+			after, ok := rc.After.(*model.Domain)
+			if !ok || after == nil || !after.AutoSync || model.Deref(after.ProviderID) == "" {
+				return
+			}
+			needSync := rc.Op == "create"
+			if before, ok := rc.Before.(*model.Domain); ok && before != nil {
+				if !before.AutoSync || before.Name != after.Name || model.Deref(before.ProviderID) != model.Deref(after.ProviderID) {
+					needSync = true
+				}
+			}
+			if needSync {
+				select {
+				case m.trigger <- after.ID:
+				default:
+				}
+			}
+		})
+	}
+	if d.Background != nil {
+		d.Background(m.autoSyncLoop)
+	}
 }
 
 func zoneAllowed(p *model.DNSProvider, zone string) bool {
@@ -205,7 +252,13 @@ func (m *module) providerFor(ctx context.Context, db *gorm.DB, domainID string) 
 	if !zoneAllowed(&dp, dm.Name) {
 		return nil, provider.Zone{}, fmt.Errorf("zone %s is not authorised for provider %s", dm.Name, dp.Name)
 	}
-	p, err := provider.New(dp.Kind, dp.Credentials.V, provider.Options{})
+	makeProv := m.newProvider
+	if makeProv == nil {
+		makeProv = func(kind string, creds map[string]string) (provider.Provider, error) {
+			return provider.New(kind, creds, provider.Options{})
+		}
+	}
+	p, err := makeProv(dp.Kind, dp.Credentials.V)
 	if err != nil {
 		return nil, provider.Zone{}, err
 	}
@@ -261,7 +314,13 @@ func (m *module) test(c *gin.Context) error {
 	if err := m.d.DB.Where("id = ?", c.Param("id")).Take(&dp).Error; err != nil {
 		return err
 	}
-	p, err := provider.New(dp.Kind, dp.Credentials.V, provider.Options{})
+	makeProv := m.newProvider
+	if makeProv == nil {
+		makeProv = func(kind string, creds map[string]string) (provider.Provider, error) {
+			return provider.New(kind, creds, provider.Options{})
+		}
+	}
+	p, err := makeProv(dp.Kind, dp.Credentials.V)
 	if err == nil {
 		err = p.Verify(c.Request.Context())
 	}
@@ -278,7 +337,13 @@ func (m *module) zones(c *gin.Context) error {
 	if err := m.d.DB.Where("id = ?", c.Param("id")).Take(&dp).Error; err != nil {
 		return err
 	}
-	p, err := provider.New(dp.Kind, dp.Credentials.V, provider.Options{})
+	makeProv := m.newProvider
+	if makeProv == nil {
+		makeProv = func(kind string, creds map[string]string) (provider.Provider, error) {
+			return provider.New(kind, creds, provider.Options{})
+		}
+	}
+	p, err := makeProv(dp.Kind, dp.Credentials.V)
 	if err != nil {
 		return httpx.BadRequest(err.Error())
 	}
@@ -296,22 +361,18 @@ func (m *module) zones(c *gin.Context) error {
 	return nil
 }
 
-// sync imports provider records into the local table (A/AAAA/CNAME/TXT).
-func (m *module) sync(c *gin.Context) error {
-	var dm model.Domain
-	if err := m.d.DB.Where("id = ?", c.Param("id")).Take(&dm).Error; err != nil {
-		return err
-	}
-	p, z, err := m.providerFor(c.Request.Context(), m.d.DB, dm.ID)
+// syncDomain imports provider records into the local table (A/AAAA/CNAME/TXT).
+func (m *module) syncDomain(ctx context.Context, dm *model.Domain) (int, int, error) {
+	p, z, err := m.providerFor(ctx, m.d.DB, dm.ID)
 	if err != nil {
-		return httpx.BadRequest(err.Error())
+		return 0, 0, err
 	}
 	if p == nil {
-		return httpx.BadRequest("domain has no DNS provider")
+		return 0, 0, fmt.Errorf("domain has no DNS provider")
 	}
-	recs, err := p.ListRecords(c.Request.Context(), z, "", "")
+	recs, err := p.ListRecords(ctx, z, "", "")
 	if err != nil {
-		return httpx.BadRequest(err.Error())
+		return 0, 0, err
 	}
 	created, updated := 0, 0
 	now := time.Now().UTC()
@@ -332,9 +393,56 @@ func (m *module) sync(c *gin.Context) error {
 			updated++
 		}
 	}
+	return created, updated, nil
+}
+
+// sync imports provider records into the local table (A/AAAA/CNAME/TXT).
+func (m *module) sync(c *gin.Context) error {
+	var dm model.Domain
+	if err := m.d.DB.Where("id = ?", c.Param("id")).Take(&dm).Error; err != nil {
+		return err
+	}
+	created, updated, err := m.syncDomain(c.Request.Context(), &dm)
+	if err != nil {
+		return httpx.BadRequest(err.Error())
+	}
 	audit.Record(c.Request.Context(), m.d.DB, audit.Entry{Action: "domains.sync", ResourceType: "domains", ResourceID: dm.ID, Summary: fmt.Sprintf("%s：新增 %d，更新 %d", dm.Name, created, updated)})
 	httpx.OK(c, gin.H{"created": created, "updated": updated})
 	return nil
+}
+
+func (m *module) syncAutoDomains(ctx context.Context) {
+	var doms []model.Domain
+	m.d.DB.Where("auto_sync = ? AND provider_id IS NOT NULL AND provider_id <> ''", true).Find(&doms)
+	for i := range doms {
+		if ctx.Err() != nil {
+			return
+		}
+		if _, _, err := m.syncDomain(ctx, &doms[i]); err != nil {
+			slog.Warn("domain auto-sync failed", "domain", doms[i].Name, "err", err)
+		}
+	}
+}
+
+func (m *module) autoSyncLoop(ctx context.Context) {
+	m.syncAutoDomains(ctx)
+	t := time.NewTicker(30 * time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case id := <-m.trigger:
+			var dm model.Domain
+			if err := m.d.DB.Where("id = ? AND auto_sync = ?", id, true).Take(&dm).Error; err == nil && model.Deref(dm.ProviderID) != "" {
+				if _, _, err := m.syncDomain(ctx, &dm); err != nil {
+					slog.Warn("domain initial auto-sync failed", "domain", dm.Name, "err", err)
+				}
+			}
+		case <-t.C:
+			m.syncAutoDomains(ctx)
+		}
+	}
 }
 
 // onServerStatus withdraws / restores health-linked records.

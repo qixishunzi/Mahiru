@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NButton, NRadioButton, NRadioGroup, NSelect, NSwitch } from 'naive-ui'
 import { Play, RotateCw, Square } from '@lucide/vue'
-import { serverApi, type XrayInput, type XraySettings } from '@/api/ops'
+import { serverApi, taskApi, type XrayInput, type XraySettings } from '@/api/ops'
 import { useAsync } from '@/composables/useAsync'
 import { useEventStream } from '@/composables/useEventStream'
 import { useAuthStore } from '@/stores/auth'
@@ -41,12 +41,48 @@ const status = computed(() => {
 
 // --- service control ------------------------------------------------------------
 const acting = ref<string | null>(null)
+let pollRun = 0
+onBeforeUnmount(() => {
+  pollRun++
+})
+
+async function pollCoreTask(taskId: string | undefined, expectedRunning: boolean | null, prevSince: string) {
+  const token = ++pollRun
+  const steps = [1000, 1500, 2500, 5000, 6000]
+  for (const waitMs of steps) {
+    await new Promise((r) => setTimeout(r, waitMs))
+    if (token !== pollRun) return
+    let taskDone = false
+    if (taskId) {
+      try {
+        const task = await taskApi.get(taskId)
+        if (task.status === 'succeeded' || task.status === 'failed' || task.status === 'cancelled') {
+          taskDone = true
+        }
+      } catch {
+        // task endpoint may not be permitted; fall back to state reloads
+      }
+    }
+    await state.reload()
+    if (token !== pollRun) return
+    const cur = state.data.value?.core
+    const changed =
+      expectedRunning !== null
+        ? !!cur?.running === expectedRunning
+        : !!cur && (cur.since ?? '') !== prevSince
+    if (changed || (taskDone && waitMs >= 2500)) break
+  }
+}
+
 async function control(kind: 'core.start' | 'core.stop' | 'core.restart') {
   if (kind === 'core.stop' && !(await confirmDialog({ content: t('srv.xray.stopConfirm', { name: props.serverName }) }))) return
   acting.value = kind
+  const prevSince = x.value?.core?.since ?? ''
+  const expectedRunning = kind === 'core.start' ? true : kind === 'core.stop' ? false : null
   try {
-    await serverApi.createTask(props.serverId, { kind, params: {} })
+    const task = await serverApi.createTask(props.serverId, { kind, params: {} })
     feedback.success(t('srv.xray.sent'))
+    await pollCoreTask(task?.id, expectedRunning, prevSince)
   } catch (e) {
     reportError(e)
   } finally {

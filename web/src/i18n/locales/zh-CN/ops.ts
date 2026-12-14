@@ -330,6 +330,7 @@ export default {
     conns: '连接数',
     swap: 'Swap',
     noLiveMetrics: 'Agent 尚未上报资源指标',
+    missingPublicIpWarn: '该在线服务器尚未配置公网 IPv4 / IPv6 或通信地址，客户端连接地址将为空；请在服务器设置或节点连接地址中补充。',
     capNftables: 'nftables',
     capTc: 'tc 限速',
     capWireguard: 'WireGuard',
@@ -508,6 +509,8 @@ export default {
     error: '错误',
     summaryOk: '成功 {ok} / {total}',
     avgLatency: '平均延迟 {v}',
+    allFailed: '全部失败',
+    partialFailed: '失败 {n}',
     needTarget: '至少需要一个测速目标',
     kinds: {
       tcp_ping: 'TCP 连接延迟',
@@ -532,6 +535,9 @@ export default {
   },
   logs: {
     tabAgent: 'Agent 日志',
+    sourceAgent: 'Agent 日志',
+    sourceXray: 'Xray 错误日志',
+    changed: '已更改',
     pickServer: '选择服务器',
     lastN: '最近 {n} 条',
     levels: {

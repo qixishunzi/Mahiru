@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { adminApi, isApiError, session } from '@/api'
 import type { AdminLoginInput, AdminMe } from '@/api/types'
 import { hasPermission } from '@/utils/permission'
+import { teardownSharedCaches } from '@/services/sessionTeardown'
 
 /** Administrator session. The CSRF token lives in memory only. */
 export const useAuthStore = defineStore('auth', () => {
@@ -60,6 +61,7 @@ export const useAuthStore = defineStore('auth', () => {
       await adminApi.post('/auth/logout', {}, { silent401: true })
     } finally {
       clear()
+      teardownSharedCaches()
     }
   }
 

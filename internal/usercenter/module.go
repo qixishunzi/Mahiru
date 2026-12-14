@@ -302,8 +302,17 @@ func (m *module) resetSubscription(c *gin.Context) error {
 	if err := m.d.DB.Where("id = ? AND owner_kind = ? AND owner_id = ?", c.Param("id"), "user", uid).Take(&sub).Error; err != nil {
 		return httpx.NotFound("subscription")
 	}
-	if err := m.sub.ResetUser(uid); err != nil {
+	now := time.Now().UTC()
+	if err := m.d.DB.Model(&model.SubscriptionToken{}).
+		Where("subscription_id = ? AND revoked_at IS NULL", sub.ID).
+		Update("revoked_at", now).Error; err != nil {
 		return err
+	}
+	if _, err := m.sub.ActiveToken(sub.ID); err != nil {
+		return err
+	}
+	if m.d.Bus != nil {
+		m.d.Bus.Publish("subscription.token_reset", map[string]any{"subscription_id": sub.ID})
 	}
 	audit.Record(c.Request.Context(), m.d.DB, audit.Entry{Action: "subscriptions.user_reset", ResourceType: "subscriptions", ResourceID: sub.ID})
 	httpx.NoContent(c)
@@ -687,13 +696,55 @@ func (m *module) createExit(c *gin.Context) error {
 
 func (m *module) deleteExit(c *gin.Context) error {
 	uid := auth.FromGin(c).ID
-	res := m.d.DB.Where("id = ? AND subject_kind = ? AND subject_id = ? AND created_by_user = ?", c.Param("id"), "user", uid, true).Delete(&model.UserExitBinding{})
-	if res.RowsAffected == 0 {
+	var binding model.UserExitBinding
+	if err := m.d.DB.Where("id = ? AND subject_kind = ? AND subject_id = ? AND created_by_user = ?", c.Param("id"), "user", uid, true).Take(&binding).Error; err != nil {
 		return httpx.NotFound("exit binding")
 	}
-	m.d.Desired.InvalidateAll()
+	err := m.d.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(&binding).Error; err != nil {
+			return err
+		}
+		if binding.ExitKind == "outbound" && binding.ExitRefID != "" {
+			var out model.Outbound
+			if tx.Where("id = ?", binding.ExitRefID).Take(&out).Error == nil && isUserAutoExitOutbound(tx, &out, uid) {
+				var exitRefs, nodeRefs, viaRefs int64
+				tx.Model(&model.UserExitBinding{}).
+					Where("(exit_kind = ? AND exit_ref_id = ?) OR fallback_outbound_id = ?", "outbound", out.ID, out.ID).
+					Count(&exitRefs)
+				tx.Model(&model.Node{}).Where("outbound_id = ?", out.ID).Count(&nodeRefs)
+				tx.Model(&model.Outbound{}).Where("via_outbound_id = ? OR fallback_id = ? OR CAST(members AS TEXT) LIKE ?", out.ID, out.ID, "%\""+out.ID+"\"%").Count(&viaRefs)
+				if exitRefs == 0 && nodeRefs == 0 && viaRefs == 0 {
+					if err := tx.Delete(&out).Error; err != nil {
+						return err
+					}
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if m.d.Desired != nil {
+		m.d.Desired.InvalidateAll()
+	}
 	httpx.NoContent(c)
 	return nil
+}
+
+func isUserAutoExitOutbound(tx *gorm.DB, out *model.Outbound, uid string) bool {
+	if out == nil || out.Kind != model.OutboundExternal {
+		return false
+	}
+	if strings.HasPrefix(out.Tag, "uexit-") || strings.HasPrefix(out.Tag, "o-ux") || strings.HasPrefix(out.Remark, "created by user ") {
+		return true
+	}
+	if out.ExternalNodeID != nil && *out.ExternalNodeID != "" {
+		var n int64
+		tx.Model(&model.ExternalNode{}).Where("id = ? AND owner_user_id = ?", *out.ExternalNodeID, uid).Count(&n)
+		return n > 0
+	}
+	return false
 }
 
 func (m *module) listExternal(c *gin.Context) error {

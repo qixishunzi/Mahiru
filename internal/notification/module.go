@@ -19,6 +19,7 @@ import (
 	"github.com/qixishunzi/Mahiru-Agent/agentproto"
 	"mahiru/internal/audit"
 	"mahiru/internal/auth"
+	"mahiru/internal/clock"
 	"mahiru/internal/crud"
 	"mahiru/internal/deps"
 	"mahiru/internal/events"
@@ -81,7 +82,9 @@ func Register(d *deps.Deps) *Engine {
 		},
 		References: func(db *gorm.DB, id string) ([]httpx.Reference, error) {
 			var rules []model.AlertRule
-			db.Where("channel_ids LIKE ?", "%\""+id+"\"%").Limit(20).Find(&rules)
+			if err := db.Where("CAST(channel_ids AS TEXT) LIKE ?", "%\""+id+"\"%").Limit(20).Find(&rules).Error; err != nil {
+				return nil, err
+			}
 			var out []httpx.Reference
 			for _, r := range rules {
 				out = append(out, httpx.Reference{Type: "alert-rules", ID: r.ID, Name: r.Name})
@@ -114,11 +117,34 @@ func Register(d *deps.Deps) *Engine {
 					return httpx.InvalidField("template", err.Error())
 				}
 			}
-			for _, t := range []string{r.QuietStart, r.QuietEnd} {
-				if t != "" {
-					if _, err := time.Parse("15:04", t); err != nil {
-						return httpx.InvalidField("quiet_start", "use HH:MM")
-					}
+			if r.QuietStart != "" {
+				if _, err := time.Parse("15:04", r.QuietStart); err != nil {
+					return httpx.InvalidField("quiet_start", "use HH:MM")
+				}
+			}
+			if r.QuietEnd != "" {
+				if _, err := time.Parse("15:04", r.QuietEnd); err != nil {
+					return httpx.InvalidField("quiet_end", "use HH:MM")
+				}
+			}
+			if (r.QuietStart == "") != (r.QuietEnd == "") {
+				if r.QuietStart == "" {
+					return httpx.InvalidField("quiet_start", "quiet_start and quiet_end must both be set")
+				}
+				return httpx.InvalidField("quiet_end", "quiet_start and quiet_end must both be set")
+			}
+			if r.Condition.V.Metric != "" {
+				switch r.Condition.V.Metric {
+				case "cpu", "mem", "disk", "load1", "conns":
+				default:
+					return httpx.InvalidField("condition", "metric must be cpu, mem, disk, load1 or conns")
+				}
+			}
+			if r.Condition.V.Op != "" {
+				switch r.Condition.V.Op {
+				case ">", ">=", "<", "<=":
+				default:
+					return httpx.InvalidField("condition", "op must be >, >=, < or <=")
 				}
 			}
 			return nil
@@ -267,9 +293,13 @@ func inQuiet(r *model.AlertRule, now time.Time) bool {
 	if r == nil || r.QuietStart == "" || r.QuietEnd == "" {
 		return false
 	}
-	s, _ := time.Parse("15:04", r.QuietStart)
-	en, _ := time.Parse("15:04", r.QuietEnd)
-	cur := now.Hour()*60 + now.Minute()
+	s, err1 := time.Parse("15:04", r.QuietStart)
+	en, err2 := time.Parse("15:04", r.QuietEnd)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	local := now.In(clock.Loc())
+	cur := local.Hour()*60 + local.Minute()
 	a, b := s.Hour()*60+s.Minute(), en.Hour()*60+en.Minute()
 	if a <= b {
 		return cur >= a && cur < b
@@ -339,6 +369,70 @@ func (e *Engine) resolve(q *gorm.DB) {
 	}
 }
 
+type templateEvent struct {
+	*model.AlertEvent
+}
+
+func (te templateEvent) String() string {
+	if te.AlertEvent == nil {
+		return ""
+	}
+	return te.AlertEvent.Event
+}
+
+type templateContext struct {
+	Title    string
+	Subject  string
+	Message  string
+	Severity string
+	RefKind  string
+	RefID    string
+	FiredAt  time.Time
+	Count    int
+	Event    templateEvent
+	Data     map[string]any
+	Resolved bool
+}
+
+func renderCustom(tpl, title, sev string, ev *model.AlertEvent, data map[string]any, resolved bool) (string, bool) {
+	t, err := template.New("t").Option("missingkey=zero").Parse(tpl)
+	if err != nil {
+		return "", false
+	}
+	msg := ""
+	if data != nil {
+		if s, ok := data["message"].(string); ok {
+			msg = s
+		}
+	}
+	if msg == "" && ev != nil {
+		msg = ev.Message
+	}
+	ctx := templateContext{
+		Title:    title,
+		Subject:  title,
+		Message:  msg,
+		Severity: sev,
+		Event:    templateEvent{AlertEvent: ev},
+		Data:     data,
+		Resolved: resolved,
+	}
+	if ev != nil {
+		ctx.RefKind = ev.RefKind
+		ctx.RefID = ev.RefID
+		ctx.FiredAt = ev.FiredAt
+		ctx.Count = ev.Count
+		if ctx.Subject == "" {
+			ctx.Subject = ev.Subject
+		}
+	}
+	var buf bytes.Buffer
+	if t.Execute(&buf, ctx) != nil || buf.Len() >= 4096 {
+		return "", false
+	}
+	return buf.String(), true
+}
+
 func (e *Engine) notify(r *model.AlertRule, ev *model.AlertEvent, data map[string]any, resolved bool) {
 	title := "[" + SeverityName(ev.Severity) + "] " + ev.Subject
 	body := ev.Message
@@ -347,11 +441,8 @@ func (e *Engine) notify(r *model.AlertRule, ev *model.AlertEvent, data map[strin
 		title, sev = "[已恢复] "+ev.Subject, "resolved"
 	}
 	if r != nil && r.Template != "" {
-		if t, err := template.New("t").Option("missingkey=zero").Parse(r.Template); err == nil {
-			var buf bytes.Buffer
-			if t.Execute(&buf, map[string]any{"Event": ev, "Data": data, "Resolved": resolved}) == nil && buf.Len() < 4096 {
-				body = buf.String()
-			}
+		if rendered, ok := renderCustom(r.Template, title, sev, ev, data, resolved); ok {
+			body = rendered
 		}
 	}
 	// in-app notification for administrators always
@@ -400,7 +491,14 @@ func (e *Engine) onServerStatus(ev events.Event) {
 		if prev, _ := m["previous"].(string); prev == model.ServerOffline {
 			e.Resolve("server_offline", "server", sid)
 			e.Fire("server_recovered", "info", "服务器 "+name+" 已恢复", name+" 重新上线", "server", sid, m)
-			e.Resolve("server_recovered", "server", sid)
+			// server_recovered is a one-shot recovery record, not an ongoing outage:
+			// close its history rows quietly without calling e.Resolve (which would
+			// emit a duplicate "[已恢复]" notification).
+			now := time.Now().UTC()
+			fp := "server_recovered|server|" + sid
+			e.d.DB.Model(&model.AlertEvent{}).
+				Where("(fingerprint = ? OR fingerprint LIKE ?) AND status IN ?", fp, fp+"|%", []string{"firing", "suppressed"}).
+				Updates(map[string]any{"status": "resolved", "resolved_at": now})
 		}
 	}
 }
@@ -409,52 +507,111 @@ func (e *Engine) onServerStatus(ev events.Event) {
 func (e *Engine) onMetrics(ev events.Event) {
 	m, _ := ev.Data.(map[string]any)
 	sid, _ := m["server_id"].(string)
-	var rules []model.AlertRule
-	e.d.DB.Where("event IN ? AND enabled = ?", []string{"cpu_high", "mem_high", "disk_high"}, true).Find(&rules)
-	if len(rules) == 0 {
+	mm, ok := m["metrics"].(agentproto.Metrics)
+	if !ok {
 		return
 	}
-	var cpu, memPct, diskPct float64
-	if mm, ok := m["metrics"].(agentproto.Metrics); ok {
-		cpu = mm.CPU
-		if mm.MemTotal > 0 {
-			memPct = float64(mm.MemUsed) * 100 / float64(mm.MemTotal)
-		}
-		if mm.DiskTotal > 0 {
-			diskPct = float64(mm.DiskUsed) * 100 / float64(mm.DiskTotal)
-		}
-	} else {
+	e.EvaluateMetrics(sid, mm, m)
+}
+
+// EvaluateMetrics evaluates all metric threshold rules for server sid.
+func (e *Engine) EvaluateMetrics(sid string, mm agentproto.Metrics, data map[string]any) {
+	var all []model.AlertRule
+	e.d.DB.Where("enabled = ? AND (event IN ? OR CAST(condition AS TEXT) LIKE ?)", true, []string{"cpu_high", "mem_high", "disk_high"}, "%\"metric\"%").Find(&all)
+	if len(all) == 0 {
 		return
+	}
+	var memPct, diskPct float64
+	if mm.MemTotal > 0 {
+		memPct = float64(mm.MemUsed) * 100 / float64(mm.MemTotal)
+	}
+	if mm.DiskTotal > 0 {
+		diskPct = float64(mm.DiskUsed) * 100 / float64(mm.DiskTotal)
+	}
+	vals := map[string]float64{
+		"cpu":   mm.CPU,
+		"mem":   memPct,
+		"disk":  diskPct,
+		"load1": mm.Load1,
+		"conns": float64(mm.TCPConns + mm.UDPConns),
 	}
 	now := time.Now()
 	// each rule fires and resolves only its own incident: two rules on one
 	// metric (warning at 80, critical at 95) have different thresholds
-	for i := range rules {
-		r := &rules[i]
-		val := map[string]float64{"cpu_high": cpu, "mem_high": memPct, "disk_high": diskPct}[r.Event]
-		th := r.Condition.V.Threshold
-		if th <= 0 {
+	for i := range all {
+		r := &all[i]
+		metric := ruleMetric(r)
+		val, ok := vals[metric]
+		if !ok {
+			continue
+		}
+		cond := r.Condition.V
+		op := cond.Op
+		if op == "" {
+			op = ">="
+		}
+		th := cond.Threshold
+		if th <= 0 && (op == ">" || op == ">=") && (metric == "cpu" || metric == "mem" || metric == "disk") {
 			th = 90
 		}
 		key := r.ID + "|" + sid
 		e.mu.Lock()
-		if val >= th {
+		if matchMetricOp(val, op, th) {
 			first, ok := e.over[key]
 			if !ok {
 				e.over[key] = now
 				first = now
 			}
-			dur := time.Duration(r.Condition.V.DurationSec) * time.Second
+			dur := time.Duration(cond.DurationSec) * time.Second
 			e.mu.Unlock()
 			if now.Sub(first) >= dur {
-				e.record(r, r.Event, firstNonEmpty(r.Severity, "warning"), fmt.Sprintf("服务器 %s %s %.0f%%", e.serverName(sid), metricLabel(r.Event), val),
-					fmt.Sprintf("当前 %.1f，阈值 %.1f", val, th), "server", sid, r.Event+"|server|"+sid+"|"+r.ID, time.Now().UTC(), e.inMaintenance("server", sid), m)
+				e.record(r, r.Event, firstNonEmpty(r.Severity, "warning"), formatMetricSubject(e.serverName(sid), metric, val),
+					fmt.Sprintf("当前 %.1f，阈值 %.1f", val, th), "server", sid, r.Event+"|server|"+sid+"|"+r.ID, time.Now().UTC(), e.inMaintenance("server", sid), data)
 			}
 		} else {
 			delete(e.over, key)
 			e.mu.Unlock()
 			e.resolveRule(r, "server", sid)
 		}
+	}
+}
+
+func ruleMetric(r *model.AlertRule) string {
+	if r.Condition.V.Metric != "" {
+		return r.Condition.V.Metric
+	}
+	switch r.Event {
+	case "cpu_high":
+		return "cpu"
+	case "mem_high":
+		return "mem"
+	case "disk_high":
+		return "disk"
+	}
+	return ""
+}
+
+func matchMetricOp(val float64, op string, th float64) bool {
+	switch op {
+	case ">":
+		return val > th
+	case "<":
+		return val < th
+	case "<=":
+		return val <= th
+	default: // ">=" or ""
+		return val >= th
+	}
+}
+
+func formatMetricSubject(serverName, metric string, val float64) string {
+	switch metric {
+	case "load1":
+		return fmt.Sprintf("服务器 %s 负载 %.2f", serverName, val)
+	case "conns":
+		return fmt.Sprintf("服务器 %s 连接数 %.0f", serverName, val)
+	default:
+		return fmt.Sprintf("服务器 %s %s %.0f%%", serverName, metricLabel(metric), val)
 	}
 }
 
@@ -710,15 +867,22 @@ func (e *Engine) inbox(c *gin.Context) error {
 }
 
 func (e *Engine) markRead(c *gin.Context) error {
+	p := auth.FromGin(c)
+	if p == nil {
+		return httpx.Unauthenticated("authentication required")
+	}
 	var in struct {
 		IDs []string `json:"ids"`
 	}
-	httpx.Bind(c, &in)
-	q := e.d.DB.Model(&model.InAppNotification{}).Where("read_at IS NULL")
+	_ = httpx.Bind(c, &in)
+	q := e.d.DB.Model(&model.InAppNotification{}).
+		Where("read_at IS NULL AND ((recipient_kind = ? AND (recipient_id = ? OR recipient_id = '')) OR recipient_kind = ?)", "admin", p.ID, "all_admins")
 	if len(in.IDs) > 0 {
 		q = q.Where("id IN ?", in.IDs)
 	}
-	q.Update("read_at", time.Now().UTC())
+	if err := q.Update("read_at", time.Now().UTC()).Error; err != nil {
+		return err
+	}
 	httpx.NoContent(c)
 	return nil
 }
@@ -749,15 +913,19 @@ func (e *Engine) userName(id string) string {
 	return "（已删除）"
 }
 
-// metricLabel names a metric alert ("cpu_high" → "CPU").
+// metricLabel names a metric alert ("cpu_high" / "cpu" → "CPU").
 func metricLabel(event string) string {
 	switch event {
-	case "cpu_high":
+	case "cpu_high", "cpu":
 		return "CPU"
-	case "mem_high":
+	case "mem_high", "mem":
 		return "内存"
-	case "disk_high":
+	case "disk_high", "disk":
 		return "磁盘"
+	case "load1":
+		return "负载"
+	case "conns":
+		return "连接数"
 	}
 	return event
 }

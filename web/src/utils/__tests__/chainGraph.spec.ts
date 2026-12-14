@@ -156,6 +156,19 @@ describe('local validation', () => {
     c.edges.push({ id: 'e9', from: 'n2', to: 'n3' }, { id: 'e10', from: 'n3', to: 'n2' })
     expect(validateGraphLocally(c).map((i) => i.code)).toContain('cycle')
   })
+  it('reports servers missing public IP or entry address', () => {
+    const g = sample()
+    const servers = new Map([
+      ['srv_a', { name: 'Entry-A', public_ipv4: '', public_ipv6: '', comm_address: '' }],
+      ['srv_b', { name: 'Relay-B', public_ipv4: '203.0.113.10' }],
+      ['srv_c', { name: 'Relay-C', public_ipv4: '203.0.113.11' }],
+    ])
+    const issues = validateGraphLocally(g, { servers })
+    expect(issues.some((i) => i.code === 'no_address' && i.node_id === 'n1')).toBe(true)
+    // Providing an entryDomain satisfies entry node n1
+    const withDomain = validateGraphLocally(g, { servers, entryDomain: 'entry.example.com' })
+    expect(withDomain.some((i) => i.code === 'no_address')).toBe(false)
+  })
 })
 
 describe('History', () => {

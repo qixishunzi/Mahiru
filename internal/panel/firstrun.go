@@ -92,13 +92,17 @@ func (a *App) registerSetupRoutes() {
 		if err := httpx.Bind(c, &in); err != nil {
 			return err
 		}
-		if a.initialised() {
+		if a.setupClosing || a.initialised() {
 			return httpx.Forbidden("the panel is already initialised")
 		}
 		if err := a.checkSetupToken(in.Token); err != nil {
 			return err
 		}
-		httpx.OK(c, gin.H{"database": a.Cfg.Database.Driver, "public_url": a.Settings.Site().PublicURL})
+		pubURL := a.Settings.Site().PublicURL
+		if pubURL == "" {
+			pubURL = a.Cfg.PublicURL
+		}
+		httpx.OK(c, gin.H{"database": a.Cfg.Database.Driver, "public_url": pubURL})
 		return nil
 	}))
 	d.Public.POST("/setup/database", httpx.Handler(a.setupDatabase))
@@ -124,7 +128,7 @@ func (a *App) setupDatabase(c *gin.Context) error {
 	if err := httpx.Bind(c, &in); err != nil {
 		return err
 	}
-	if a.initialised() {
+	if a.setupClosing || a.initialised() {
 		return httpx.Forbidden("the panel is already initialised")
 	}
 	if err := a.checkSetupToken(in.Token); err != nil {
@@ -153,9 +157,18 @@ func (a *App) setupDatabase(c *gin.Context) error {
 	default:
 		return httpx.InvalidField("driver", "sqlite or postgres")
 	}
+	a.setupMu.Lock()
+	defer a.setupMu.Unlock()
+	if a.setupClosing || a.initialised() {
+		return httpx.Forbidden("the panel is already initialised")
+	}
+	if err := a.checkSetupToken(in.Token); err != nil {
+		return err
+	}
 	if err := config.WriteDatabaseFile(a.Cfg.DataDir, file); err != nil {
 		return err
 	}
+	a.setupClosing = true
 	slog.Info("setup: database chosen, restarting", "driver", file.Driver)
 	httpx.OK(c, gin.H{"restart": true})
 	go func() {
@@ -239,11 +252,12 @@ func SetupLink(publicURL, token string) string {
 // restoreFromBackup (从备份恢复) sets the panel up from a backup file instead
 // of a new administrator: the panel restarts into the restored database.
 func (a *App) restoreFromBackup(c *gin.Context) error {
-	if a.initialised() {
+	if a.setupClosing || a.initialised() {
 		return httpx.Forbidden("the panel is already initialised")
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, backup.MaxUpload+1<<20) // before the form is parsed
-	if err := a.checkSetupToken(c.PostForm("token")); err != nil {
+	tok := c.PostForm("token")
+	if err := a.checkSetupToken(tok); err != nil {
 		return err
 	}
 	if a.Cfg.Database.Driver != "sqlite" {
@@ -253,10 +267,21 @@ func (a *App) restoreFromBackup(c *gin.Context) error {
 	if err != nil {
 		return err
 	}
+	a.setupMu.Lock()
+	defer a.setupMu.Unlock()
+	if a.setupClosing || a.initialised() {
+		return httpx.Forbidden("the panel is already initialised")
+	}
+	if err := a.checkSetupToken(tok); err != nil {
+		return err
+	}
+	_ = a.DB.Exec("PRAGMA wal_checkpoint(TRUNCATE)").Error
 	man, err := backup.RestoreUpload(a.Cfg, data, c.PostForm("passphrase"))
 	if err != nil {
 		return err
 	}
+	a.setupClosing = true
+	_, _ = EnsureSetupToken(a.Cfg.DataDir, true)
 	slog.Warn("setup: restoring a backup", "made_at", man.CreatedAt)
 	httpx.OK(c, gin.H{"restart": true, "created_at": man.CreatedAt})
 	return nil
@@ -275,7 +300,7 @@ func (a *App) remoteSetup(c *gin.Context, in *remoteSetupInput) (settings.Backup
 	if err := httpx.Bind(c, in); err != nil {
 		return settings.Backup{}, err
 	}
-	if a.initialised() {
+	if a.setupClosing || a.initialised() {
 		return settings.Backup{}, httpx.Forbidden("the panel is already initialised")
 	}
 	if err := a.checkSetupToken(in.Token); err != nil {
@@ -317,10 +342,21 @@ func (a *App) restoreFromRemote(c *gin.Context) error {
 	if err != nil {
 		return httpx.BadRequest(err.Error())
 	}
+	a.setupMu.Lock()
+	defer a.setupMu.Unlock()
+	if a.setupClosing || a.initialised() {
+		return httpx.Forbidden("the panel is already initialised")
+	}
+	if err := a.checkSetupToken(in.Token); err != nil {
+		return err
+	}
+	_ = a.DB.Exec("PRAGMA wal_checkpoint(TRUNCATE)").Error
 	man, err := backup.RestoreUpload(a.Cfg, data, in.Passphrase)
 	if err != nil {
 		return err
 	}
+	a.setupClosing = true
+	_, _ = EnsureSetupToken(a.Cfg.DataDir, true)
 	slog.Warn("setup: restoring a backup from the cloud", "target", in.Source.Target, "made_at", man.CreatedAt)
 	httpx.OK(c, gin.H{"restart": true, "created_at": man.CreatedAt})
 	return nil

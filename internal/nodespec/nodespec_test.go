@@ -51,3 +51,49 @@ func TestPlainStaysPlain(t *testing.T) {
 		t.Fatalf("tls = %+v", p.TLS)
 	}
 }
+
+func TestXHTTPAndWSHeadersPreserved(t *testing.T) {
+	wsIb := wsInbound()
+	wsIb.Transport.V.Headers = map[string]string{"X-Custom": "ws-val", "User-Agent": "CustomUA"}
+	pWS, err := Build(Input{Node: &model.Node{Host: "ws.example.com"}, Inbound: wsIb, Cred: Cred{UUID: "u"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pWS.Transport.Headers["X-Custom"] != "ws-val" || pWS.Transport.Headers["User-Agent"] != "CustomUA" {
+		t.Fatalf("WS headers dropped: %+v", pWS.Transport.Headers)
+	}
+
+	xhttpIb := &model.Inbound{
+		Protocol: "vless",
+		Port:     443,
+		Transport: model.J(model.TransportSpec{
+			Type:               "xhttp",
+			Path:               "/xhttp",
+			Host:               "cdn.example.com",
+			Mode:               "packet-up",
+			Headers:            map[string]string{"X-Token": "abc"},
+			ExtraHeaders:       []string{"X-Extra: 123"},
+			XPaddingBytes:      "200-800",
+			ScMaxEachPostBytes: "500000",
+			NoGRPCHeader:       true,
+			XmuxMaxConcurrency: "16-32",
+			XmuxMaxConnections: "4",
+			XmuxMaxRequests:    "100-200",
+			XmuxMaxReuseSecs:   "600-900",
+			DownloadAddress:    "dl.example.com",
+			DownloadPort:       8443,
+		}),
+		Security: model.J(model.SecuritySpec{Type: "tls", ServerNames: []string{"cdn.example.com"}}),
+	}
+	pXH, err := Build(Input{Node: &model.Node{Host: "up.example.com"}, Inbound: xhttpIb, Cred: Cred{UUID: "u"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := pXH.Transport
+	if tr.XPaddingBytes != "200-800" || tr.ScMaxEachPostBytes != "500000" || !tr.NoGRPCHeader ||
+		len(tr.ExtraHeaders) != 1 || tr.ExtraHeaders[0] != "X-Extra: 123" || tr.Headers["X-Token"] != "abc" ||
+		tr.XmuxMaxConcurrency != "16-32" || tr.XmuxMaxConnections != "4" || tr.XmuxMaxRequests != "100-200" ||
+		tr.XmuxMaxReuseSecs != "600-900" || tr.DownloadAddress != "dl.example.com" || tr.DownloadPort != 8443 {
+		t.Fatalf("XHTTP advanced fields not preserved: %+v", tr)
+	}
+}

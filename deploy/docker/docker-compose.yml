@@ -17,6 +17,9 @@ services:
     volumes:
       - mahiru-data:/var/lib/mahiru
       # - ./panel.yaml:/etc/mahiru/panel.yaml:ro
+    # depends_on:
+    #   db:
+    #     condition: service_healthy
   # db:
   #   image: postgres:17-alpine
   #   restart: unless-stopped
@@ -24,6 +27,11 @@ services:
   #     POSTGRES_USER: mahiru
   #     POSTGRES_PASSWORD: change-me
   #     POSTGRES_DB: mahiru
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "pg_isready -U mahiru -d mahiru"]
+  #     interval: 5s
+  #     timeout: 3s
+  #     retries: 10
   #   volumes:
   #     - pg-data:/var/lib/postgresql/data
 volumes:

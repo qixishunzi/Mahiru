@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"mahiru/internal/clock"
 	"mahiru/internal/model"
 )
 
@@ -77,5 +78,78 @@ func TestLedgerHourlyMigration(t *testing.T) {
 	db.Model(&model.TrafficLedger{}).Count(&n)
 	if n != int64(len(want)) {
 		t.Fatalf("second run: %d rows", n)
+	}
+}
+
+func TestLedgerHourlyAutumnDSTTransition(t *testing.T) {
+	prevZone := clock.Loc().String()
+	t.Cleanup(func() { _ = clock.SetZone(prevZone) })
+	if err := clock.SetZone("America/New_York"); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := Open(Options{Driver: "sqlite", DSN: filepath.Join(t.TempDir(), "dst.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if s, err := db.DB(); err == nil {
+			_ = s.Close()
+		}
+	})
+	if err := db.AutoMigrate(&model.TrafficLedger{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2026-11-01 America/New_York fall-back:
+	// 01:15-04:00 (05:15Z), 01:45-04:00 (05:45Z), 01:15-05:00 (06:15Z), 01:45-05:00 (06:45Z), 02:10-05:00 (07:10Z).
+	samples := []struct {
+		rfc string
+		up  int64
+		bid string
+	}{
+		{"2026-11-01T01:15:00-04:00", 10, "b1"},
+		{"2026-11-01T01:45:00-04:00", 20, "b2"},
+		{"2026-11-01T01:15:00-05:00", 30, "b3"},
+		{"2026-11-01T01:45:00-05:00", 40, "b4"},
+		{"2026-11-01T02:10:00-05:00", 50, "b5"},
+	}
+	for _, s := range samples {
+		ts, err := time.Parse(time.RFC3339, s.rfc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.TrafficLedger{
+			At: ts.UTC(), UserID: "u1", NodeID: "n1", ServerID: "srv", EntitlementID: "ent",
+			Kind: model.LedgerUsage, RawUp: s.up, BilledUp: s.up, BatchID: s.bid,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- ledgerHourly(db) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("ledgerHourly: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ledgerHourly hung in an infinite loop on Autumn DST transition")
+	}
+
+	var rows []model.TrafficLedger
+	db.Order("at").Find(&rows)
+	if len(rows) != 3 {
+		t.Fatalf("merged rows = %d, want 3 (%+v)", len(rows), rows)
+	}
+	if rows[0].RawUp != 30 || !rows[0].At.Equal(time.Date(2026, 11, 1, 5, 0, 0, 0, time.UTC)) {
+		t.Fatalf("EDT 01:00 bucket = %+v", rows[0])
+	}
+	if rows[1].RawUp != 70 || !rows[1].At.Equal(time.Date(2026, 11, 1, 6, 0, 0, 0, time.UTC)) {
+		t.Fatalf("EST 01:00 bucket = %+v", rows[1])
+	}
+	if rows[2].RawUp != 50 || !rows[2].At.Equal(time.Date(2026, 11, 1, 7, 0, 0, 0, time.UTC)) {
+		t.Fatalf("EST 02:00 bucket = %+v", rows[2])
 	}
 }

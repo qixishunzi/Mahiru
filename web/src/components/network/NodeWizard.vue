@@ -247,6 +247,15 @@ const portRange = computed(() => {
   const s = serverRow.value
   return s && s.port_range_start > 0 ? `${s.port_range_start}–${s.port_range_end}` : ''
 })
+const portOutOfRange = computed(() => {
+  const s = serverRow.value
+  const p = draft.value.port
+  if (!s || !p || p <= 0 || s.port_range_start <= 0 || s.port_range_end <= 0) return ''
+  if (p < s.port_range_start || p > s.port_range_end) {
+    return t('nodew.portOutOfRange', { port: p, range: `${s.port_range_start}–${s.port_range_end}` })
+  }
+  return ''
+})
 // what clients connect to when the node sets no address (internal/nodespec ServerAddress)
 const serverAddress = computed(() => {
   const s = serverRow.value
@@ -905,7 +914,11 @@ watch(
               @update:value="(v: string | null) => setConnect(v ?? '')"
             />
           </NFormItem>
-          <NFormItem :label="t('fields.port')" :validation-status="err('port') ? 'error' : undefined" :feedback="err('port')">
+          <NFormItem
+            :label="t('fields.port')"
+            :validation-status="err('port') ? 'error' : portOutOfRange ? 'warning' : undefined"
+            :feedback="err('port') || portOutOfRange || undefined"
+          >
             <div class="flex w-full gap-1.5">
               <NInputNumber
                 :value="draft.port || null"

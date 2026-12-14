@@ -79,7 +79,12 @@ export const useRefStore = defineStore('refs', () => {
     return cache[res]?.[id]
   }
 
-  function invalidate(res: string, id?: string) {
+  function invalidate(res?: string, id?: string) {
+    if (!res) {
+      queue.length = 0
+      for (const k of Object.keys(cache)) delete cache[k]
+      return
+    }
     if (!cache[res]) return
     if (id) delete cache[res]![id]
     else cache[res] = {}

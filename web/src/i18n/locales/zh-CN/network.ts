@@ -425,6 +425,7 @@ export default {
     migrateTitle: '迁移到其他入站',
     migrateHint: '节点 ID 与用户凭据保持不变，只更换承载的入站。',
     filteredBy: '按{field}筛选',
+    missingAddressHint: '未配置服务器公网 IP 或节点连接地址',
   },
   ngrp: {
     subtitle: '静态分组列出成员；动态分组按条件实时匹配节点。',
@@ -492,7 +493,7 @@ export default {
     nftablesHint: 'nftables 引擎只做纯 DNAT：不支持限速、连接数、配额、访问控制、健康检查与 PROXY Protocol。',
   },
   uexit: {
-    subtitle: '为用户、用户分组或套餐指定专属出口；编译为用户作用域的路由规则。',
+    subtitle: '为用户或套餐指定专属出口；编译为用户作用域的路由规则。',
     subject: '对象',
     exit: '出口',
     exitKinds: {
@@ -508,7 +509,7 @@ export default {
       nodes: '指定节点',
     },
     selfService: '用户自建',
-    subjectKindHint: '绑定到单个用户、整个用户分组或某个套餐',
+    subjectKindHint: '绑定到单个用户或某个套餐',
     exitKindHint: '出口来源',
     egressHint: '服务器上可用作出口的 IP',
     scopeHint: '对哪些流量生效',
@@ -534,7 +535,7 @@ export default {
     kindHint: '专线、私有网络或 WireGuard 隧道',
     subnetHint: '链路使用的子网',
     fallbackHint: '链路故障时使用的备用链路',
-    ifaceNameHint: '接口名，最多 15 个字符，例如 wg0',
+    ifaceNameHint: '接口名必须以 mh 开头，最多 15 个字符，例如 mhwg0',
     privateKeyHint: '留空由 Agent 生成；加密保存',
     tableHint: '留空自动；off 表示不写路由表',
     peerServerHint: '对端为受管服务器时选择，便于自动维护',
@@ -658,6 +659,7 @@ export default {
     hostInvalid: '填 IP 或域名，可带端口（如 1.2.3.4:12001），不要带 http:// 或路径',
     portRandom: '随机',
     portRandomRange: '{range} 内随机',
+    portOutOfRange: '端口 {port} 超出该服务器配置的端口范围（{range}）',
     protocolSettings: '协议设置',
     nodeSection: '节点',
     certAutoIfEmpty: '留空则自动处理：优先用覆盖服务器地址的有效证书，没有则生成自签名证书',

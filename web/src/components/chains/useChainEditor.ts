@@ -1,7 +1,8 @@
 import { computed, getCurrentScope, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { i18n } from '@/i18n'
 import { chainApi, type ChainStatusLive } from '@/api/chains'
-import type { ChainGraph, ChainIssue, Deployment, ForwardChain } from '@/api/types'
+import { resourceApi } from '@/api/resources'
+import type { ChainGraph, ChainIssue, Deployment, ForwardChain, Server } from '@/api/types'
 import { History, emptyGraph, normalizeGraph, validateGraphLocally } from '@/utils/chainGraph'
 import { confirmDialog, feedback, reportError } from '@/services/feedback'
 import { useEventStream } from '@/composables/useEventStream'
@@ -59,8 +60,14 @@ export function useChainEditor(chainId: () => string) {
   const statusError = shallowRef<unknown>(null)
   const deployment = shallowRef<Deployment | null>(null)
   const liveOn = ref(false)
+  const serversById = shallowRef<Map<string, Server>>(new Map())
 
-  const localIssues = computed(() => validateGraphLocally(graph.value))
+  const localIssues = computed(() =>
+    validateGraphLocally(graph.value, {
+      servers: serversById.value.size ? serversById.value : undefined,
+      entryDomain: meta.value.entry_domain,
+    }),
+  )
   const issues = computed(() => mergeIssues(serverIssues.value, localIssues.value))
   const issueIndex = computed(() => indexIssues(issues.value))
   const serverStale = computed(() => validatedAt.value !== null && validatedAt.value !== canonical(graph.value))
@@ -103,7 +110,15 @@ export function useChainEditor(chainId: () => string) {
     loading.value = true
     loadError.value = null
     try {
-      const c = await chainApi.get(id)
+      const [c] = await Promise.all([
+        chainApi.get(id),
+        resourceApi
+          .all<Server>('servers')
+          .then((list) => {
+            serversById.value = new Map(list.map((s) => [s.id, s]))
+          })
+          .catch(() => undefined),
+      ])
       chain.value = c
       const g = normalizeGraph(c.graph)
       graph.value = g
@@ -133,7 +148,15 @@ export function useChainEditor(chainId: () => string) {
     const id = chainId()
     if (!id) return
     try {
-      const c = await chainApi.get(id)
+      const [c] = await Promise.all([
+        chainApi.get(id),
+        resourceApi
+          .all<Server>('servers')
+          .then((list) => {
+            serversById.value = new Map(list.map((s) => [s.id, s]))
+          })
+          .catch(() => undefined),
+      ])
       chain.value = c
       if (!graphDirty.value) {
         const g = normalizeGraph(c.graph)
@@ -239,6 +262,11 @@ export function useChainEditor(chainId: () => string) {
     if (!c) return null
     if (dirty.value) {
       feedback.warning(t('chain.editor.saveFirst'))
+      return null
+    }
+    const errCount = issues.value.filter((i) => i.level === 'error').length
+    if (errCount > 0) {
+      feedback.warning(t('chain.list.validateIssues', { n: errCount }))
       return null
     }
     const ok = await confirmDialog({

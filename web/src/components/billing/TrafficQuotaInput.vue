@@ -23,7 +23,8 @@ const { t } = useI18n()
   <div class="flex w-full flex-col gap-2">
     <UnitInput
       kind="bytes"
-      :model-value="bytes ?? 0"
+      :model-value="forced || unlimited ? null : (bytes ?? 0)"
+      :placeholder="forced || unlimited ? t('plan.trafficUnlimited') : undefined"
       :disabled="disabled || forced || !!unlimited"
       @update:model-value="(v) => emit('patch', { traffic_bytes: v ?? 0 })"
     />

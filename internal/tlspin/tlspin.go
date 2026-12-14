@@ -112,7 +112,8 @@ func CachedSelfSignedPin(certFile string) string {
 	return pin
 }
 
-// servedCache remembers, per address, whether it served a pin (10 minutes).
+// servedCache remembers, per address, whether it served a pin (10 minutes for
+// positive pins, 15 seconds for transient failures).
 var servedCache struct {
 	sync.Mutex
 	m map[string]servedEntry
@@ -123,40 +124,132 @@ type servedEntry struct {
 	at  time.Time
 }
 
+var localTLS struct {
+	sync.RWMutex
+	listenAddr string
+	certFile   string
+}
+
+// SetLocalTLS records the panel's own TLS listener address and certificate
+// file so ServedPin can fall back to the local listener / certificate when the
+// host runs inside a cloud VPC without Hairpin NAT.
+func SetLocalTLS(listenAddr, certFile string) {
+	localTLS.Lock()
+	localTLS.listenAddr = listenAddr
+	localTLS.certFile = certFile
+	localTLS.Unlock()
+	servedCache.Lock()
+	servedCache.m = nil
+	servedCache.Unlock()
+}
+
+func dialCertPin(d *net.Dialer, addr, serverName string) (string, error) {
+	// the certificate is only inspected, never trusted for anything here
+	conn, err := tls.DialWithDialer(d, "tcp", addr, &tls.Config{ServerName: serverName, InsecureSkipVerify: true}) //nolint:gosec
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close()
+	if certs := conn.ConnectionState().PeerCertificates; len(certs) > 0 {
+		return Pin(certs[0]), nil
+	}
+	return "", nil
+}
+
+func certFilePin(certFile string) string {
+	raw, err := os.ReadFile(certFile)
+	if err != nil {
+		return ""
+	}
+	b, _ := pem.Decode(raw)
+	if b == nil {
+		return ""
+	}
+	leaf, err := x509.ParseCertificate(b.Bytes)
+	if err != nil {
+		return ""
+	}
+	return Pin(leaf)
+}
+
 // ServedPin returns the key pin of the certificate an https URL presents
 // ("" when it cannot be reached). A panel behind a CDN or with a public
 // certificate does not present its self-signed certificate at that address,
-// so its agents must not pin it.
+// so its agents must not pin it. When a non-hairpin VPC prevents the panel
+// from dialing its own public address, ServedPin falls back to the local TLS
+// listener or certificate file.
 func ServedPin(rawURL string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return ""
 	}
 	host := u.Host
-	if u.Port() == "" {
+	urlPort := u.Port()
+	if urlPort == "" {
+		urlPort = "443"
 		host = net.JoinHostPort(u.Hostname(), "443")
 	}
 	servedCache.Lock()
 	if servedCache.m == nil {
 		servedCache.m = map[string]servedEntry{}
 	}
-	if e, ok := servedCache.m[host]; ok && time.Since(e.at) < 10*time.Minute {
-		servedCache.Unlock()
-		return e.pin
+	if e, ok := servedCache.m[host]; ok {
+		ttl := 10 * time.Minute
+		if e.pin == "" {
+			ttl = 15 * time.Second
+		}
+		if time.Since(e.at) < ttl {
+			servedCache.Unlock()
+			return e.pin
+		}
 	}
 	servedCache.Unlock()
-	pin := ""
-	d := &net.Dialer{Timeout: 5 * time.Second}
-	// the certificate is only inspected, never trusted for anything here
-	conn, err := tls.DialWithDialer(d, "tcp", host, &tls.Config{ServerName: u.Hostname(), InsecureSkipVerify: true}) //nolint:gosec
-	if err == nil {
-		if certs := conn.ConnectionState().PeerCertificates; len(certs) > 0 {
-			pin = Pin(certs[0])
-		}
-		_ = conn.Close() // only the handshake was needed
+
+	d := &net.Dialer{Timeout: 3 * time.Second}
+	pin, err := dialCertPin(d, host, u.Hostname())
+	if err != nil {
+		pin = localFallbackPin(d, u.Hostname(), urlPort)
 	}
 	servedCache.Lock()
 	servedCache.m[host] = servedEntry{pin: pin, at: time.Now()}
 	servedCache.Unlock()
 	return pin
+}
+
+func localFallbackPin(d *net.Dialer, serverName, urlPort string) string {
+	localTLS.RLock()
+	lAddr, cFile := localTLS.listenAddr, localTLS.certFile
+	localTLS.RUnlock()
+	if cFile == "" && lAddr == "" {
+		return ""
+	}
+	// If the URL already targeted a loopback address directly, external dial already tested loopback.
+	if ip := net.ParseIP(serverName); ip != nil && ip.IsLoopback() {
+		return ""
+	}
+	var lHost, lPort string
+	if lAddr != "" {
+		if h, p, err := net.SplitHostPort(lAddr); err == nil {
+			lHost, lPort = h, p
+		}
+	}
+	// 1. Try dialing local listener on urlPort (e.g. local reverse proxy on 127.0.0.1:443 or panel itself)
+	localTargets := []string{net.JoinHostPort("127.0.0.1", urlPort)}
+	if lPort != "" && lPort == urlPort {
+		if lHost != "" && lHost != "0.0.0.0" && lHost != "::" && lHost != "127.0.0.1" {
+			localTargets = append([]string{net.JoinHostPort(lHost, lPort)}, localTargets...)
+		}
+		localTargets = append(localTargets, net.JoinHostPort("::1", lPort))
+	}
+	ld := &net.Dialer{Timeout: 1500 * time.Millisecond}
+	for _, target := range localTargets {
+		if pin, err := dialCertPin(ld, target, serverName); err == nil && pin != "" {
+			return pin
+		}
+	}
+	// 2. If the URL targets the panel's own TLS port directly (or no port mismatch) and the panel serves TLS, use certFile SPKI pin
+	if cFile != "" && (lPort == "" || urlPort == lPort) {
+		return certFilePin(cFile)
+	}
+	return ""
 }

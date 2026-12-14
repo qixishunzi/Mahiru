@@ -207,16 +207,20 @@ func (m *module) dispatch(ctx context.Context, t *model.SpeedtestTask) (int, err
 			}
 		}
 		for _, tg := range t.Targets.V {
-			// 延迟检测: a node's latency is measured on its own server
+			// 延迟检测: a node's latency is measured on its own server ONLY when no
+			// different Source server (or PanelSource) was explicitly selected.
 			if t.Kind == "proxy" && tg.Kind == "node" && params["mode"] != "speed" {
-				ok, err := m.latencyOnServer(ctx, t, tg)
-				if err != nil {
-					m.d.DB.Create(&model.SpeedtestResult{TaskID: t.ID, ServerID: resultServer(sid), TargetKind: tg.Kind, TargetID: targetID(tg), Kind: t.Kind, OK: false, Error: err.Error(), At: now})
-					continue
-				}
-				if ok {
-					n++
-					continue
+				nodeServerID := m.nodeServer(tg.ID)
+				if sid == "" || (nodeServerID != "" && sid == nodeServerID) {
+					ok, err := m.latencyOnServer(ctx, t, tg)
+					if err != nil {
+						m.d.DB.Create(&model.SpeedtestResult{TaskID: t.ID, ServerID: resultServer(sid), TargetKind: tg.Kind, TargetID: targetID(tg), Kind: t.Kind, OK: false, Error: err.Error(), At: now})
+						continue
+					}
+					if ok {
+						n++
+						continue
+					}
 				}
 			}
 			kind, p, err := m.taskFor(ctx, t.Kind, sid, tg, params)
@@ -245,6 +249,8 @@ func (m *module) dispatch(ctx context.Context, t *model.SpeedtestTask) (int, err
 	return n, nil
 }
 
+var probeWaitTimeout = 30 * time.Second
+
 // deployProbe rebuilds the desired state of a server and waits (up to 30 s)
 // until the agent applied it.
 func (m *module) deployProbe(ctx context.Context, serverID string) error {
@@ -255,11 +261,15 @@ func (m *module) deployProbe(ctx context.Context, serverID string) error {
 	if rev == nil {
 		return nil
 	}
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(probeWaitTimeout)
+	var lastApplyErr string
 	for time.Now().Before(deadline) {
 		var s model.Server
-		if m.d.DB.Select("id", "applied_revision").Where("id = ?", serverID).Take(&s).Error == nil && s.AppliedRevision >= rev.Revision {
-			return nil
+		if m.d.DB.Select("id", "applied_revision", "last_apply_error").Where("id = ?", serverID).Take(&s).Error == nil {
+			if s.AppliedRevision >= rev.Revision {
+				return nil
+			}
+			lastApplyErr = strings.TrimSpace(s.LastApplyError)
 		}
 		select {
 		case <-ctx.Done():
@@ -267,7 +277,11 @@ func (m *module) deployProbe(ctx context.Context, serverID string) error {
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
-	return fmt.Errorf("the node's server has not applied the test credential yet; run the test again in a moment")
+	msg := "目标节点所在服务器尚未成功应用最新配置（请先检查该服务器的配置应用状态后再测速）"
+	if lastApplyErr != "" {
+		msg += "：" + lastApplyErr
+	}
+	return fmt.Errorf("%s", msg)
 }
 
 func targetID(t model.SpeedTarget) string {
@@ -509,7 +523,7 @@ func (m *module) record(stID, serverID string, params, res map[string]any, succe
 		}
 	}
 	var pending int64
-	m.d.DB.Model(&model.AgentTask{}).Where("status IN ? AND params LIKE ?", []string{model.TaskQueued, model.TaskDispatched, model.TaskRunning}, "%"+stID+"%").Count(&pending)
+	m.d.DB.Model(&model.AgentTask{}).Where("status IN ? AND CAST(params AS TEXT) LIKE ?", []string{model.TaskQueued, model.TaskDispatched, model.TaskRunning}, "%"+stID+"%").Count(&pending)
 	if pending == 0 && m.local.pending(stID) == 0 {
 		now := time.Now().UTC()
 		m.d.DB.Model(&model.SpeedtestTask{}).Where("id = ?", stID).Updates(map[string]any{"status": "done", "finished_at": now})

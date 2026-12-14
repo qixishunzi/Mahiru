@@ -393,8 +393,32 @@ func (b *biller) groupMembers(gid string) map[string]bool {
 		if g.Kind == "dynamic" {
 			var nodes []model.Node
 			b.tx.Find(&nodes)
+			var inbs []model.Inbound
+			b.tx.Select("id", "protocol").Find(&inbs)
+			inbProto := make(map[string]string, len(inbs))
+			for _, ib := range inbs {
+				inbProto[ib.ID] = ib.Protocol
+			}
+			nodeByID := make(map[string]*model.Node, len(nodes))
 			for i := range nodes {
-				if access.MatchFilter(g.Filter.V, &nodes[i], "") {
+				nodeByID[nodes[i].ID] = &nodes[i]
+			}
+			nodeProto := func(n *model.Node) string {
+				cur := n
+				for hop := 0; hop < 8 && cur != nil; hop++ {
+					if id := model.Deref(cur.InboundID); id != "" {
+						return inbProto[id]
+					}
+					next := model.Deref(cur.TargetNodeID)
+					if next == "" {
+						return ""
+					}
+					cur = nodeByID[next]
+				}
+				return ""
+			}
+			for i := range nodes {
+				if access.MatchFilter(g.Filter.V, &nodes[i], nodeProto(&nodes[i])) {
 					m[nodes[i].ID] = true
 				}
 			}

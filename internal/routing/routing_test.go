@@ -300,3 +300,45 @@ func TestAnalyzeOverlap(t *testing.T) {
 		}
 	}
 }
+
+func TestAnalyzeNoFalseShadowingOnOrthogonalDestinations(t *testing.T) {
+	// Orthogonal rules: domain_suffix: ["google.com"] before geosite: ["cn"], geoip: ["private"], or ip_cidr
+	rules := []model.RoutingRule{
+		rule("r1", "google", 1, model.RouteMatch{DomainSuffix: []string{"google.com"}}, model.RouteAction{Type: "outbound", OutboundID: "out_ai"}),
+		rule("r2", "cn-sites", 2, model.RouteMatch{GeoSite: []string{"cn"}}, model.RouteAction{Type: "direct"}),
+		rule("r3", "private-ip", 3, model.RouteMatch{GeoIP: []string{"private"}}, model.RouteAction{Type: "block"}),
+		rule("r4", "rfc1918", 4, model.RouteMatch{IPCIDR: []string{"10.0.0.0/8"}}, model.RouteAction{Type: "direct"}),
+		rule("r5", "regex", 5, model.RouteMatch{DomainRegex: []string{`^api\.example\.com$`}}, model.RouteAction{Type: "direct"}),
+	}
+	if issues := Analyze(rules); len(issues) != 0 {
+		t.Fatalf("expected 0 false shadowing warnings, got %+v", issues)
+	}
+
+	// True shadowing & conflict: identical geosite with same action is shadowed,
+	// identical geosite with different action is conflict, and empty match-all rule shadows subsequent rules.
+	trueShadow := []model.RoutingRule{
+		rule("s1", "cn-first", 1, model.RouteMatch{GeoSite: []string{"cn"}}, model.RouteAction{Type: "direct"}),
+		rule("s2", "cn-dup", 2, model.RouteMatch{GeoSite: []string{"CN"}}, model.RouteAction{Type: "direct"}),
+		rule("s3", "cn-conflict", 3, model.RouteMatch{GeoSite: []string{"cn"}}, model.RouteAction{Type: "block"}),
+		rule("s4", "all", 4, model.RouteMatch{}, model.RouteAction{Type: "direct"}),
+		rule("s5", "after-all", 5, model.RouteMatch{GeoIP: []string{"private"}}, model.RouteAction{Type: "block"}),
+	}
+	got := map[string]string{}
+	for _, is := range Analyze(trueShadow) {
+		got[is.RuleID] = is.Kind
+	}
+	if got["s2"] != "shadowed" || got["s3"] != "conflict" || got["s5"] != "shadowed" {
+		t.Fatalf("true shadowing/conflict not detected: %v", got)
+	}
+}
+
+func TestOutboundLoopViaFallbackID(t *testing.T) {
+	outs := map[string]*model.Outbound{
+		"grp": {Base: model.Base{ID: "grp"}, Kind: model.OutboundGroup, Members: model.J([]string{"m1"}), FallbackID: model.Ptr("fb")},
+		"m1":  {Base: model.Base{ID: "m1"}},
+		"fb":  {Base: model.Base{ID: "fb"}, ViaOutboundID: model.Ptr("grp")},
+	}
+	if is := DetectOutboundLoops(outs); len(is) == 0 {
+		t.Fatal("expected outbound loop through FallbackID to be detected")
+	}
+}

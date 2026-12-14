@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   BYTE_INPUT_UNITS,
+  bestScale,
   daysUntil,
   formatBits,
   formatBytes,
@@ -51,6 +52,7 @@ describe('formatRatio', () => {
     expect(formatRatio(1, 1)).toBe('1×')
     expect(formatRatio(3, 2)).toBe('1.5×')
     expect(formatRatio(1, 3)).toBe('0.333×')
+    expect(formatRatio(0, 1)).toBe('0×')
     expect(formatRatio(1, 0)).toBe('—')
     expect(formatRatio(null, null)).toBe('1×')
   })
@@ -98,6 +100,9 @@ describe('misc', () => {
     expect(pickUnit(1024 ** 3 * 100, BYTE_INPUT_UNITS).label).toBe('GB')
     expect(pickUnit(1024 ** 2 * 1500, BYTE_INPUT_UNITS).label).toBe('MB')
     expect(pickUnit(0, BYTE_INPUT_UNITS).label).toBe('MB')
+    expect(bestScale(107374182400, BYTE_INPUT_UNITS).label).toBe('GB')
+    expect(bestScale(1024 ** 4 * 2, BYTE_INPUT_UNITS).label).toBe('TB')
+    expect(bestScale(100_000_000, RATE_INPUT_UNITS).label).toBe('Mbps')
   })
 })
 

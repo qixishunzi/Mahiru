@@ -82,12 +82,16 @@ func Register(d *deps.Deps) {
 		References: func(db *gorm.DB, id string) ([]httpx.Reference, error) {
 			var out []httpx.Reference
 			var ibs []model.Inbound
-			db.Where("security LIKE ?", "%\""+id+"\"%").Limit(20).Find(&ibs)
+			if err := db.Where("CAST(security AS TEXT) LIKE ?", "%\""+id+"\"%").Limit(20).Find(&ibs).Error; err != nil {
+				return nil, err
+			}
 			for _, ib := range ibs {
 				out = append(out, httpx.Reference{Type: "inbounds", ID: ib.ID, Name: ib.Name})
 			}
 			var ngx []model.NginxService
-			db.Where("certificate_id = ?", id).Limit(20).Find(&ngx)
+			if err := db.Where("certificate_id = ?", id).Limit(20).Find(&ngx).Error; err != nil {
+				return nil, err
+			}
 			for _, n := range ngx {
 				out = append(out, httpx.Reference{Type: "nginx-services", ID: n.ID, Name: n.Name})
 			}
@@ -190,6 +194,8 @@ func (m *module) importCert(c *gin.Context) error {
 		if err := m.d.DB.Where("id = ?", in.ID).Take(ct).Error; err != nil {
 			return err
 		}
+		ct.Source = "import"
+		ct.AutoRenew = false
 	}
 	if in.Name != "" {
 		ct.Name = in.Name

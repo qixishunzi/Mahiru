@@ -87,6 +87,11 @@ export default {
     import: 'Import certificate',
     importTitle: 'Import certificate',
     imported: 'Certificate imported',
+    selfSigned: 'Generate self-signed',
+    selfSignedTitle: 'Generate self-signed certificate',
+    selfSignedCreated: 'Self-signed certificate generated',
+    selfSignedDomainsHint: 'Domains or IP addresses (one per entry), useful for nodes and internal encrypted links',
+    selfSignedDays: 'Validity (days)',
     certPem: 'Certificate (PEM)',
     keyPem: 'Private key (PEM)',
     chainHint: 'Full chain including intermediates, leaf certificate first',
@@ -103,7 +108,8 @@ export default {
     issueFailed: 'The certificate was created but the issue request failed; retry it from the list',
     domainsHint: 'One domain per entry; wildcards are written as *.example.com',
     badDomain: 'Invalid domain: {v}',
-    challengeHint: 'DNS-01 validates through the DNS provider API and supports wildcards; HTTP-01 needs port 80 reachable from the internet',
+    challengeHint:
+      'DNS-01 validates through the DNS provider API and supports wildcards; HTTP-01 requires the domain to resolve to the panel host with port 80 reachable',
     wildcardNeedsDns: 'Wildcard certificates require DNS-01 validation',
     emailHint: 'Optional; the CA can contact you through it',
     caLabel: 'Certificate authority',
@@ -113,7 +119,7 @@ export default {
       letsencryptStaging: "Let's Encrypt staging",
       custom: 'Custom ACME directory',
     },
-    http01Hint: 'During HTTP-01 validation the agent temporarily answers challenge requests on port 80.',
+    http01Hint: 'During HTTP-01 validation the panel answers challenge requests on port 80; ensure the domain resolves to the panel host.',
     details: 'Certificate details',
     issue: 'Issue',
     renew: 'Renew',
@@ -163,7 +169,7 @@ export default {
     upstreamsHint: 'host:port entries, balanced round robin',
     aclAllow: 'Allowed sources',
     aclDeny: 'Denied sources',
-    aclHint: 'Empty means no restriction; when both are set the allow list is checked first',
+    aclHint: 'Empty means no restriction; when both allow and deny lists are set, the deny list is matched first',
   },
   alert: {
     tabChannels: 'Notification channels',
@@ -235,7 +241,7 @@ export default {
     target: 'Target',
     test: 'Send test message',
     testSent: 'Test message sent',
-    inappHint: 'In-app messages appear in the admin console and need no configuration.',
+    inappHint: 'In-app notifications are stored in panel notification records and require no external configuration.',
     cfg: {
       telegram: { bot_token: 'Bot token', chat_id: 'Chat ID', api_base: 'Bot API base URL' },
       smtp: {

@@ -1,10 +1,14 @@
 package admin
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -12,6 +16,7 @@ import (
 	"mahiru/internal/auth"
 	"mahiru/internal/database"
 	"mahiru/internal/deps"
+	"mahiru/internal/events"
 	"mahiru/internal/httpx"
 	"mahiru/internal/model"
 	"mahiru/pkg/secret"
@@ -180,5 +185,151 @@ func TestCheckOutranks(t *testing.T) {
 	}
 	if err := checkOutranks(db, &auth.Principal{Perms: auth.NewPermSet([]string{"*"})}, target); err != nil {
 		t.Fatalf("super administrator: %v", err)
+	}
+}
+
+func TestSessionOnlyAuthEndpointsAndAPITokenEscalationGuards(t *testing.T) {
+	db := testDB(t)
+	super := model.Role{Name: "super_admin", Permissions: model.J([]string{"*"})}
+	observer := model.Role{Name: "observer", Permissions: model.J([]string{"servers:read"})}
+	for _, r := range []*model.Role{&super, &observer} {
+		if err := db.Create(r).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	pwHash, _ := auth.HashPassword("Admin-Pass-123")
+	root := model.Admin{Username: "root", PasswordHash: pwHash, RoleID: super.ID, Status: model.StatusActive}
+	if err := db.Create(&root).Error; err != nil {
+		t.Fatal(err)
+	}
+	svc := auth.NewService(db, time.Hour, time.Hour)
+	r := gin.New()
+	pub := r.Group("/api/v1")
+	adm := pub.Group("/admin", svc.RequireAdmin())
+	Register(&deps.Deps{DB: db, Auth: svc, Bus: events.New(), Public: pub, Admin: adm})
+
+	// Mint a restricted API token (no mcp:write, rate_per_min=30, allowed_cidrs=10.0.0.0/8, expires in 1h).
+	exp := time.Now().UTC().Add(time.Hour)
+	callerTok := &model.APIToken{
+		Name:         "restricted",
+		AdminID:      root.ID,
+		Scopes:       model.J([]string{"api_tokens:write", "api_tokens:read", "servers:read", "admins:write", "admins:read"}),
+		ExpiresAt:    &exp,
+		AllowedCIDRs: model.J([]string{"10.0.0.0/8"}),
+		RatePerMin:   30,
+	}
+	plain, err := svc.IssueAPIToken(callerTok)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	doTok := func(method, path string, body any) *httptest.ResponseRecorder {
+		var raw []byte
+		if body != nil {
+			raw, _ = json.Marshal(body)
+		}
+		req := httptest.NewRequest(method, path, bytes.NewReader(raw))
+		req.RemoteAddr = "10.1.2.3:12345"
+		req.Header.Set("Authorization", "Bearer "+plain)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+
+	// 1. GET /me works for API tokens, while all session-only endpoints reject API tokens with 403.
+	if w := doTok(http.MethodGet, "/api/v1/admin/auth/me", nil); w.Code != 200 {
+		t.Fatalf("GET /me with API token: %d %s", w.Code, w.Body.String())
+	}
+	for _, ep := range []struct{ m, p string }{
+		{http.MethodPost, "/api/v1/admin/auth/logout"},
+		{http.MethodPost, "/api/v1/admin/auth/password"},
+		{http.MethodPost, "/api/v1/admin/auth/totp/setup"},
+		{http.MethodPost, "/api/v1/admin/auth/totp/enable"},
+		{http.MethodPost, "/api/v1/admin/auth/totp/disable"},
+		{http.MethodGet, "/api/v1/admin/auth/sessions"},
+		{http.MethodDelete, "/api/v1/admin/auth/sessions/ses_123"},
+	} {
+		if w := doTok(ep.m, ep.p, map[string]any{}); w.Code != 403 {
+			t.Errorf("%s %s with API token: got %d, want 403 (%s)", ep.m, ep.p, w.Code, w.Body.String())
+		}
+	}
+
+	// 2. An API token cannot modify itself.
+	if w := doTok(http.MethodPatch, "/api/v1/admin/api-tokens/"+callerTok.ID, map[string]any{"name": "hacked"}); w.Code != 403 {
+		t.Fatalf("API token modified itself: %d %s", w.Code, w.Body.String())
+	}
+
+	// 3. Cannot create an MCP token without mcp:write permission.
+	if w := doTok(http.MethodPost, "/api/v1/admin/api-tokens", map[string]any{
+		"name":          "mcp-attempt",
+		"scopes":        []string{"servers:read"},
+		"mcp":           true,
+		"rate_per_min":  10,
+		"allowed_cidrs": []string{"10.1.0.0/16"},
+		"expires_at":    exp.Add(-10 * time.Minute),
+	}); w.Code != 403 {
+		t.Fatalf("created MCP token without mcp:write: %d %s", w.Code, w.Body.String())
+	}
+
+	// 4. Cannot create a token with looser rate_per_min, expires_at, or allowed_cidrs than caller token.
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+	}{
+		{"higher rate", map[string]any{"name": "x", "scopes": []string{"servers:read"}, "rate_per_min": 100, "allowed_cidrs": []string{"10.1.0.0/16"}, "expires_at": exp.Add(-time.Minute)}},
+		{"unlimited rate", map[string]any{"name": "x", "scopes": []string{"servers:read"}, "rate_per_min": 0, "allowed_cidrs": []string{"10.1.0.0/16"}, "expires_at": exp.Add(-time.Minute)}},
+		{"later expiry", map[string]any{"name": "x", "scopes": []string{"servers:read"}, "rate_per_min": 10, "allowed_cidrs": []string{"10.1.0.0/16"}, "expires_at": exp.Add(time.Hour)}},
+		{"no expiry", map[string]any{"name": "x", "scopes": []string{"servers:read"}, "rate_per_min": 10, "allowed_cidrs": []string{"10.1.0.0/16"}}},
+		{"wider cidr", map[string]any{"name": "x", "scopes": []string{"servers:read"}, "rate_per_min": 10, "allowed_cidrs": []string{"0.0.0.0/0"}, "expires_at": exp.Add(-time.Minute)}},
+		{"empty cidr", map[string]any{"name": "x", "scopes": []string{"servers:read"}, "rate_per_min": 10, "expires_at": exp.Add(-time.Minute)}},
+	} {
+		if w := doTok(http.MethodPost, "/api/v1/admin/api-tokens", tc.body); w.Code != 403 {
+			t.Errorf("%s: got %d, want 403 (%s)", tc.name, w.Code, w.Body.String())
+		}
+	}
+
+	// Valid narrower child token succeeds.
+	if w := doTok(http.MethodPost, "/api/v1/admin/api-tokens", map[string]any{
+		"name":          "child",
+		"scopes":        []string{"servers:read"},
+		"rate_per_min":  15,
+		"allowed_cidrs": []string{"10.1.2.0/24"},
+		"expires_at":    exp.Add(-5 * time.Minute),
+	}); w.Code != 201 {
+		t.Fatalf("narrower child token refused: %d %s", w.Code, w.Body.String())
+	}
+
+	// 5. Admins CRUD exposes role_id (can create an admin with observer role, and cannot change own role_id).
+	wCreate := doTok(http.MethodPost, "/api/v1/admin/admins", map[string]any{
+		"username": "obs_admin",
+		"role_id":  observer.ID,
+	})
+	if wCreate.Code != 201 {
+		t.Fatalf("create admin with role_id: %d %s", wCreate.Code, wCreate.Body.String())
+	}
+	var createdAdmin model.Admin
+	db.Where("username = ?", "obs_admin").Take(&createdAdmin)
+	if createdAdmin.RoleID != observer.ID {
+		t.Fatalf("admin role_id = %q, want %q", createdAdmin.RoleID, observer.ID)
+	}
+	superPlain, err := svc.IssueAPIToken(&model.APIToken{
+		Name:    "super-tok",
+		AdminID: root.ID,
+		Scopes:  model.J([]string{"*"}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawBody, _ := json.Marshal(map[string]any{"role_id": observer.ID})
+	reqSelf := httptest.NewRequest(http.MethodPatch, "/api/v1/admin/admins/"+root.ID, bytes.NewReader(rawBody))
+	reqSelf.Header.Set("Authorization", "Bearer "+superPlain)
+	reqSelf.Header.Set("Content-Type", "application/json")
+	wSelf := httptest.NewRecorder()
+	r.ServeHTTP(wSelf, reqSelf)
+	if wSelf.Code != 400 {
+		t.Fatalf("admin allowed to change own role_id: %d %s", wSelf.Code, wSelf.Body.String())
 	}
 }

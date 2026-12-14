@@ -20,5 +20,10 @@ export const useCapabilityStore = defineStore('capabilities', () => {
     return clients.value
   }
 
-  return { protocols, clients, loadProtocols, loadClients }
+  function reset() {
+    protocols.value = null
+    clients.value = null
+  }
+
+  return { protocols, clients, loadProtocols, loadClients, reset }
 })

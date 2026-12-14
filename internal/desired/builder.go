@@ -11,11 +11,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
 
 	"github.com/qixishunzi/Mahiru-Agent/agentproto"
@@ -598,7 +600,25 @@ func (bc *buildCtx) compileCore(ci model.CoreInstance, inbounds []model.Inbound,
 	for _, is := range res.Issues {
 		bc.warnings = append(bc.warnings, fmt.Sprintf("routing: %s", is.Message))
 	}
-	in.Rules = res.Rules
+	var filteredRules []core.Rule
+	for _, r := range res.Rules {
+		m := r.Match
+		if len(m.RuleSets) > 0 && !hasDirectDest(m) {
+			hasEntry := false
+			for _, tag := range m.RuleSets {
+				if ref, ok := in.RuleSets[tag]; ok && ref.HasEntries() {
+					hasEntry = true
+					break
+				}
+			}
+			if !hasEntry {
+				bc.warnings = append(bc.warnings, fmt.Sprintf("routing: skipped rule %q because rule set(s) %s have no inline/compiled entries", r.Name, strings.Join(m.RuleSets, ",")))
+				continue
+			}
+		}
+		filteredRules = append(filteredRules, r)
+	}
+	in.Rules = filteredRules
 	in.FinalTag = res.FinalTag
 
 	// outbounds: defaults + used (with dependencies) + synthetic
@@ -621,6 +641,11 @@ func (bc *buildCtx) compileCore(ci model.CoreInstance, inbounds []model.Inbound,
 		}
 		for _, m := range o.Members.V {
 			if err := addOut(m); err != nil {
+				return err
+			}
+		}
+		if f := model.Deref(o.FallbackID); f != "" {
+			if err := addOut(f); err != nil {
 				return err
 			}
 		}
@@ -681,6 +706,11 @@ func (bc *buildCtx) compileCore(ci model.CoreInstance, inbounds []model.Inbound,
 	return cc, identities, nil
 }
 
+func hasDirectDest(m model.RouteMatch) bool {
+	return len(m.Domain) > 0 || len(m.DomainSuffix) > 0 || len(m.DomainKeyword) > 0 ||
+		len(m.DomainRegex) > 0 || len(m.GeoSite) > 0 || len(m.IPCIDR) > 0 || len(m.GeoIP) > 0
+}
+
 // RuleSetRef converts a stored rule set into a compiler reference.
 func RuleSetRef(rs *model.RuleSet) core.RuleSetRef {
 	ref := core.RuleSetRef{Tag: routing.RuleSetTag(rs), Kind: rs.Kind}
@@ -692,18 +722,35 @@ func RuleSetRef(rs *model.RuleSet) core.RuleSetRef {
 		}
 		return ref
 	}
-	for _, line := range strings.Split(rs.Content, "\n") {
+	var lines []string
+	switch rs.Format {
+	case "yaml":
+		var doc struct {
+			Payload []string `yaml:"payload"`
+		}
+		if err := yaml.Unmarshal([]byte(rs.Content), &doc); err == nil {
+			lines = doc.Payload
+		}
+	case "srs", "mrs":
+		return ref
+	default:
+		lines = strings.Split(rs.Content, "\n")
+	}
+	for _, line := range lines {
 		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "//") {
 			continue
 		}
 		kind, val, found := strings.Cut(line, ",")
 		if !found {
-			// plain list: CIDR or domain suffix
-			if strings.Contains(line, "/") || strings.Count(line, ":") > 1 {
+			// plain list: CIDR/IP or domain suffix (including Clash +. / *. / . prefix)
+			if strings.Contains(line, "/") || net.ParseIP(line) != nil {
 				ref.CIDRs = append(ref.CIDRs, line)
 			} else {
-				ref.Suffix = append(ref.Suffix, strings.TrimPrefix(line, "+."))
+				clean := strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(line, "+."), "*."), ".")
+				if clean != "" {
+					ref.Suffix = append(ref.Suffix, clean)
+				}
 			}
 			continue
 		}
@@ -712,7 +759,10 @@ func RuleSetRef(rs *model.RuleSet) core.RuleSetRef {
 		case "DOMAIN", "FULL":
 			ref.Domains = append(ref.Domains, val)
 		case "DOMAIN-SUFFIX", "DOMAIN_SUFFIX":
-			ref.Suffix = append(ref.Suffix, val)
+			clean := strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(val, "+."), "*."), ".")
+			if clean != "" {
+				ref.Suffix = append(ref.Suffix, clean)
+			}
 		case "DOMAIN-KEYWORD", "KEYWORD":
 			ref.Keyword = append(ref.Keyword, val)
 		case "DOMAIN-REGEX", "REGEXP":

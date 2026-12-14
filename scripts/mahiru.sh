@@ -4,7 +4,7 @@
 # 一键安装（root；Debian / Ubuntu / RHEL 系 / Alpine，也可以在 LXC / OpenVZ 等容器里）：
 #   curl -fsSL https://github.com/qixishunzi/Mahiru/releases/latest/download/mahiru.sh -o mahiru.sh && sh mahiru.sh
 # 安装后输入 `mahiru` 打开菜单；也可直接带子命令运行（适合脚本 / 自动化）：
-#   mahiru install [--mode selfsigned|proxy|http] [--port N] [--host IP或域名] [--url 公网地址] [--username NAME] [-y]
+#   mahiru install [--mode selfsigned|proxy|http] [--port N] [--host IP或域名] [--url 公网地址] [--username NAME] [--force-config] [-y]
 #   mahiru update [--version vX.Y.Z] [--force]      （Agent 程序一起更新到 Mahiru-Agent 的最新发布；面板里也可一键更新）
 #   mahiru uninstall [--purge] [-y]
 #   mahiru reset-password [--username NAME] [--reset-2fa]
@@ -151,9 +151,31 @@ as_panel() {
 }
 cur_version() { "$BIN" version 2>/dev/null | awk '{print $2}'; }
 svc_state() { svc "$SVC" state; }
-listen_port() { sed -n 's/^listen: *"\{0,1\}[^:]*:\([0-9]*\)"\{0,1\}.*/\1/p' "$CONF" 2>/dev/null | head -1; }
-tls_on() { grep -qE '^\s*cert_file: *"?[^" ]+' "$CONF" 2>/dev/null; }
+listen_raw() { sed -n 's/^listen:[[:space:]]*//p' "$CONF" 2>/dev/null | head -1 | sed -E 's/[[:space:]]*(#.*)?$//; s/^"(.*)"$/\1/; s/^'\''(.*)'\''$/\1/'; }
+listen_port() {
+  local raw; raw="$(listen_raw)"
+  [[ "$raw" == *:* ]] || return 0
+  echo "${raw##*:}"
+}
+listen_host() {
+  local raw; raw="$(listen_raw)"
+  [[ "$raw" == *:* ]] || return 0
+  echo "${raw%:*}"
+}
+tls_on() { grep -qE '^\s*cert_file: *"?[^" #]+' "$CONF" 2>/dev/null; }
 site_value() { as_panel site 2>/dev/null | sed -n "s/^$1=//p"; }
+sqlite_db_path() {
+  local drv="" dsn=""
+  if [ -f "$DATA/database.json" ]; then
+    drv="$(sed -n 's/.*"driver"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$DATA/database.json" | head -1)"
+    dsn="$(sed -n 's/.*"dsn"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$DATA/database.json" | head -1)"
+  fi
+  [ -n "$drv" ] || drv="$(sed -n 's/^[[:space:]]*driver:[[:space:]]*"\{0,1\}\([^"#[:space:]]*\).*/\1/p' "$CONF" 2>/dev/null | head -1)"
+  [ "${drv:-sqlite}" = sqlite ] || return 1
+  [ -n "$dsn" ] || dsn="$(sed -n 's/^[[:space:]]*dsn:[[:space:]]*"\{0,1\}\([^"#]*\)"\{0,1\}.*/\1/p' "$CONF" 2>/dev/null | head -1 | sed 's/[[:space:]]*$//')"
+  dsn="${dsn%%[?]*}"
+  echo "${dsn:-$DATA/mahiru.db}"
+}
 
 port_free() { ! ss -lntuH 2>/dev/null | awk '{print $5}' | grep -qE "[:.]$1\$"; }
 # DEFAULT_PORT is the panel port the installer suggests (a random free one
@@ -218,56 +240,73 @@ dl() {
   rm -f "$3/$2"
   return 1
 }
-verify() {
-  if [ -f "$1/SHA256SUMS" ]; then
-    (cd "$1" && sha256sum -c --ignore-missing --quiet SHA256SUMS) || die "校验失败：文件不完整或被篡改"
+# verify_file DIR FILENAME: verify FILENAME against DIR/SHA256SUMS on both GNU coreutils and BusyBox
+verify_file() {
+  local dir="$1" filename="$2"
+  if [ -f "$dir/SHA256SUMS" ]; then
+    grep -Eq "[[:space:]]\*?(\./)?${filename}\$" "$dir/SHA256SUMS" || die "校验失败：SHA256SUMS 中缺少 $filename"
+    (cd "$dir" && grep -E "[[:space:]]\*?(\./)?${filename}\$" SHA256SUMS | sha256sum -c - >/dev/null) || die "校验失败：$filename 不完整或被篡改"
   else
-    [ -n "$FROM" ] || die "缺少 SHA256SUMS，无法校验"
-    warn "本地目录没有 SHA256SUMS，跳过校验"
+    [ -n "$FROM" ] || die "缺少 SHA256SUMS，无法校验 $filename"
+    warn "本地目录没有 SHA256SUMS，跳过校验 $filename"
   fi
 }
 # fetch_panel DIR VERSION: the panel binary for this machine, checksum verified
 fetch_panel() {
-  local dir="$1" ver="$2" a f
+  local dir="$1" ver="$2" a f filename
   a="$(arch)"
+  filename="mahiru-panel-linux-$a"
   if [ -n "$FROM" ]; then
     info "从本地目录 $FROM 安装"
-    for f in "mahiru-panel-linux-$a" SHA256SUMS; do [ -f "$FROM/$f" ] && cp "$FROM/$f" "$dir/"; done
+    for f in "$filename" SHA256SUMS; do [ -f "$FROM/$f" ] && cp "$FROM/$f" "$dir/"; done
   else
     local base; base="$(release_base "$REPO" "$ver")"
     dl_sums "$base" "$dir" || die "下载失败：SHA256SUMS（网络不通时可设置 MAHIRU_GH_PROXY 或用 MAHIRU_FROM 从本地安装）"
-    dl "$base" "mahiru-panel-linux-$a" "$dir" || die "下载失败：mahiru-panel-linux-$a（网络不通时可设置 MAHIRU_GH_PROXY 或用 MAHIRU_FROM 从本地安装）"
+    dl "$base" "$filename" "$dir" || die "下载失败：$filename（网络不通时可设置 MAHIRU_GH_PROXY 或用 MAHIRU_FROM 从本地安装）"
   fi
-  [ -f "$dir/mahiru-panel-linux-$a" ] || die "缺少 mahiru-panel-linux-$a"
-  verify "$dir"
+  [ -f "$dir/$filename" ] || die "缺少 $filename"
+  verify_file "$dir" "$filename"
   ok "面板程序校验通过"
-  chmod 0755 "$dir/mahiru-panel-linux-$a"
+  chmod 0755 "$dir/$filename"
 }
 # agent_target: the agent to install, the latest release of $AGENT_REPO
 agent_target() { latest_version "$AGENT_REPO"; }
 # fetch_agent DIR: the agent binaries the panel hands to servers (both
 # architectures) and their VERSION, from the latest Mahiru-Agent release
 fetch_agent() {
-  local dir="$1" f target
+  local dir="$1" filename target verified=0
   mkdir -p "$dir"
   if [ -n "$FROM" ]; then
     [ -d "$FROM/agent" ] || { warn "本地目录没有 agent/ 子目录"; return 1; }
-    for f in mahiru-agent-linux-amd64 mahiru-agent-linux-arm64 SHA256SUMS VERSION; do
-      if [ -f "$FROM/agent/$f" ]; then cp "$FROM/agent/$f" "$dir/"; fi
+    for filename in mahiru-agent-linux-amd64 mahiru-agent-linux-arm64 SHA256SUMS VERSION; do
+      if [ -f "$FROM/agent/$filename" ]; then cp "$FROM/agent/$filename" "$dir/"; fi
     done
   else
     target="$(agent_target)"
     [ -n "$target" ] || { warn "获取 Agent 最新版本失败（$AGENT_REPO）"; return 1; }
     local base; base="$(release_base "$AGENT_REPO" "$target")"
     dl_sums "$base" "$dir" || { warn "下载 Agent 失败（$AGENT_REPO $target）"; return 1; }
-    for f in mahiru-agent-linux-amd64 mahiru-agent-linux-arm64; do
-      dl "$base" "$f" "$dir" || warn "跳过 $f"
+    for filename in mahiru-agent-linux-amd64 mahiru-agent-linux-arm64; do
+      dl "$base" "$filename" "$dir" || warn "跳过 $filename"
     done
     echo "$target" >"$dir/VERSION"
   fi
-  ls "$dir"/mahiru-agent-linux-* >/dev/null 2>&1 || { warn "没有可用的 Agent 程序"; return 1; }
-  verify "$dir"
-  chmod 0755 "$dir"/mahiru-agent-linux-*
+  for filename in mahiru-agent-linux-amd64 mahiru-agent-linux-arm64; do
+    [ -f "$dir/$filename" ] || continue
+    if [ -f "$dir/SHA256SUMS" ]; then
+      if ! grep -Eq "[[:space:]]\*?(\./)?${filename}\$" "$dir/SHA256SUMS" || ! (cd "$dir" && grep -E "[[:space:]]\*?(\./)?${filename}\$" SHA256SUMS | sha256sum -c - >/dev/null); then
+        warn "Agent 程序校验失败：$filename"
+        rm -f "$dir/$filename"
+        return 1
+      fi
+    elif [ -z "$FROM" ]; then
+      warn "缺少 SHA256SUMS，无法校验 $filename"
+      return 1
+    fi
+    chmod 0755 "$dir/$filename"
+    verified=1
+  done
+  [ "$verified" -eq 1 ] || { warn "没有可用的 Agent 程序"; return 1; }
   ok "Agent 程序校验通过（版本 $(cat "$dir/VERSION" 2>/dev/null || echo 未知)）"
 }
 install_agents() {
@@ -310,12 +349,12 @@ firewall_hint() {
 # fetch_self DIR VERSION: prints the path of the management script of a
 # release, checked against that release's SHA256SUMS (which must list it)
 fetch_self() {
-  local dir="$1/self" base
+  local dir="$1/self" base filename="mahiru.sh"
   mkdir -p "$dir"
   base="$(release_base "$REPO" "$2")"
-  { dl_sums "$base" "$dir" && dl "$base" mahiru.sh "$dir"; } >&2 || return 1
-  grep -qE '[[:space:]]\*?mahiru\.sh$' "$dir/SHA256SUMS" || { warn "该版本的 SHA256SUMS 不含 mahiru.sh"; return 1; }
-  (cd "$dir" && sha256sum -c --ignore-missing --quiet SHA256SUMS) >&2 || { warn "mahiru.sh 校验失败"; return 1; }
+  { dl_sums "$base" "$dir" && dl "$base" "$filename" "$dir"; } >&2 || return 1
+  grep -Eq "[[:space:]]\*?(\./)?${filename}\$" "$dir/SHA256SUMS" || { warn "该版本的 SHA256SUMS 不含 mahiru.sh"; return 1; }
+  (cd "$dir" && grep -E "[[:space:]]\*?(\./)?${filename}\$" SHA256SUMS | sha256sum -c - >/dev/null) >&2 || { warn "mahiru.sh 校验失败"; return 1; }
   echo "$dir/mahiru.sh"
 }
 # install_self [FILE]: install the management command: a verified release
@@ -394,7 +433,11 @@ ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
-ReadWritePaths=/var/lib/mahiru /var/log/mahiru
+StateDirectory=mahiru
+StateDirectoryMode=0700
+LogsDirectory=mahiru
+LogsDirectoryMode=0750
+ReadWritePaths=/var/lib/mahiru -/var/log/mahiru
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 
@@ -546,11 +589,22 @@ cmd_panel_update() {
 }
 
 wait_ready() {
-  local port scheme i
+  local port bhost probe scheme i
   port="$(listen_port)"
+  bhost="$(listen_host)"
+  case "$bhost" in
+    "" | "0.0.0.0" | "[::]" | "::" | "*") probe="127.0.0.1" ;;
+    "[::1]" | "::1") probe="[::1]" ;;
+    "["*"]") probe="$bhost" ;;
+    *:*) probe="[$bhost]" ;;
+    *) probe="$bhost" ;;
+  esac
   scheme=http; tls_on && scheme=https
   for i in $(seq 1 30); do
-    curl -fsSk --max-time 2 "$scheme://127.0.0.1:${port:-1206}/readyz" >/dev/null 2>&1 && return 0
+    curl -fsSk --max-time 2 "$scheme://$probe:${port:-1206}/readyz" >/dev/null 2>&1 && return 0
+    if [ "$bhost" = "[::]" ] || [ "$bhost" = "::" ]; then
+      curl -fsSk --max-time 2 "$scheme://[::1]:${port:-1206}/readyz" >/dev/null 2>&1 && return 0
+    fi
     sleep 1
   done
   return 1
@@ -558,7 +612,7 @@ wait_ready() {
 
 # ---------------------------------------------------------------- install
 cmd_install() {
-  local mode="" port="" host="" url="" user=""
+  local mode="" port="" host="" url="" user="" force_config=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --mode) mode="$2"; shift 2 ;;
@@ -566,6 +620,7 @@ cmd_install() {
       --host) host="$2"; shift 2 ;;
       --url) url="$2"; shift 2 ;;
       --username) user="$2"; shift 2 ;;
+      --force-config) force_config=1; shift ;;
       -y | --yes) ASSUME_YES=1; shift ;;
       *) die "未知参数 $1" ;;
     esac
@@ -578,20 +633,21 @@ cmd_install() {
 
   echo
   echo "${B}安装 Mahiru 面板${N}"
-  # data kept by an earlier `mahiru uninstall`: reuse it (admins, nodes, users,
-  # the secret key) with the same port, mode and certificate, so installed
-  # agents keep working
-  local reuse=0
-  if [ -f "$DATA/mahiru.db" ]; then
+  # data or config kept by an earlier `mahiru uninstall`: reuse it (admins,
+  # nodes, users, the secret key, panel.yaml) so installed agents keep working
+  local reuse=0 keep_conf=0
+  if [ -f "$DATA/mahiru.db" ] || [ -f "$DATA/database.json" ]; then
     reuse=1
     warn "检测到上次卸载时保留的数据（$DATA），将沿用：管理员、节点、用户都不变"
-    if [ -f "$CONF" ]; then
-      [ -n "$port" ] || port="$(listen_port)"
-      if [ -z "$mode" ]; then
-        if tls_on; then mode=selfsigned
-        elif grep -qE '^listen: *"?127\.0\.0\.1:' "$CONF"; then mode=proxy
-        else mode=http; fi
-      fi
+  fi
+  if [ -f "$CONF" ] && [ "$force_config" -eq 0 ]; then
+    keep_conf=1
+    reuse=1
+    [ -n "$port" ] || port="$(listen_port)"
+    if [ -z "$mode" ]; then
+      if tls_on; then mode=selfsigned
+      elif [ "$(listen_host)" = "127.0.0.1" ] || [ "$(listen_host)" = "[::1]" ]; then mode=proxy
+      else mode=http; fi
     fi
   fi
   if [ -z "$mode" ]; then
@@ -656,7 +712,20 @@ cmd_install() {
   if [ "$mode" != proxy ] && [ "$mode" != http ]; then
     cert="$DATA/tls/cert.pem"; key="$DATA/tls/key.pem"
   fi
-  write_config "$listen" "$cert" "$key" "$proxies"
+  if [ "$keep_conf" -eq 1 ]; then
+    info "保留已有配置文件 $CONF（如需重写默认配置请加 --force-config）"
+    chmod 0640 "$CONF"
+    chgrp mahiru "$CONF" 2>/dev/null || true
+    if [ -n "$cert" ]; then
+      local c_existing k_existing
+      c_existing="$(sed -n 's/^[[:space:]]*cert_file:[[:space:]]*"\{0,1\}\([^"#]*\)"\{0,1\}.*/\1/p' "$CONF" | head -1 | sed 's/[[:space:]]*$//')"
+      k_existing="$(sed -n 's/^[[:space:]]*key_file:[[:space:]]*"\{0,1\}\([^"#]*\)"\{0,1\}.*/\1/p' "$CONF" | head -1 | sed 's/[[:space:]]*$//')"
+      [ -z "$c_existing" ] || cert="$c_existing"
+      [ -z "$k_existing" ] || key="$k_existing"
+    fi
+  else
+    write_config "$listen" "$cert" "$key" "$proxies"
+  fi
   local pin=""
   if [ -n "$cert" ]; then
     # keep the existing certificate: agents trust exactly its pin
@@ -731,6 +800,7 @@ cmd_update() {
   done
   need_root
   installed || die "面板未安装"
+  alpine_deps
   local cur target="" panel=1
   cur="$(cur_version)"
   if [ -z "$FROM" ]; then
@@ -746,15 +816,33 @@ cmd_update() {
     local new="$tmp/mahiru-panel-linux-$(arch)"
     "$new" version >/dev/null || die "新版本无法运行"
     info "备份数据库"
-    as_panel backup create || die "备份失败，已取消更新"
+    local db_path="" db_bak="" bak_out=""
+    if db_path="$(sqlite_db_path)"; then
+      bak_out="$(as_panel backup create)" || die "备份失败，已取消更新"
+      echo "$bak_out"
+      db_bak="$(echo "$bak_out" | sed -n 's/^backup written to //p' | tail -1)"
+    else
+      warn "当前使用外部数据库（PostgreSQL），跳过本地 SQLite 文件备份"
+    fi
     cp -f "$BIN" "$BIN.previous"
     install -m 0755 "$new" "$BIN"
     svc "$SVC" restart
     if ! wait_ready; then
       warn "新版本没有启动，回滚到 $cur"
+      svc "$SVC" stop >/dev/null 2>&1 || true
       install -m 0755 "$BIN.previous" "$BIN"
-      svc "$SVC" restart
-      die "更新失败，已回滚"
+      if [ -n "$db_bak" ] && [ -f "$db_bak" ] && [ -n "$db_path" ]; then
+        info "恢复更新前的 SQLite 数据库备份（$db_bak）"
+        rm -f "${db_path}-wal" "${db_path}-shm"
+        install -o mahiru -g mahiru -m 0600 "$db_bak" "$db_path"
+      fi
+      svc "$SVC" start
+      if wait_ready; then
+        die "更新失败，已回滚到 $cur（程序与数据库均已恢复）"
+      else
+        panel_log 30 >&2 || true
+        die "更新失败，已回滚程序与数据库，但服务仍未就绪，请检查上方日志"
+      fi
     fi
     ok "面板已更新到 $(cur_version)"
   fi
@@ -786,6 +874,7 @@ cmd_agents() {
   done
   need_root
   installed || die "面板未安装"
+  alpine_deps
   workdir
   update_agents "$WORK" "$force"
 }
@@ -887,7 +976,8 @@ cmd_port() {
   port_free "$p" || die "端口 $p 已被占用"
   warn "已安装的 Agent 记录的是旧地址，修改后需要在服务器页重新生成安装命令重新安装 Agent。"
   confirm "确定把面板端口从 $old 改为 $p 吗？" n || { echo "已取消"; return; }
-  sed -i "s|^listen: .*|listen: \"$(sed -n 's/^listen: *"\{0,1\}\([^:]*\):.*/\1/p' "$CONF" | head -1):$p\"|" "$CONF"
+  local bhost; bhost="$(listen_host)"
+  sed -i "s|^listen: .*|listen: \"${bhost}:$p\"|" "$CONF"
   local url; url="$(site_value public_url)"
   if [[ "$url" == *":$old" ]]; then as_panel site --public-url "${url%:$old}:$p" >/dev/null; fi
   svc "$SVC" restart
@@ -959,9 +1049,9 @@ menu() {
       8)
         echo "  1) 启动  2) 停止  3) 重启"
         case "$(ask "选择" 3)" in
-          1) svc "$SVC" start && ok "已启动" ;;
+          1) svc "$SVC" start && { wait_ready && ok "已启动" || { panel_log 30 >&2 || true; warn "面板未就绪（/readyz 超时），请检查上方日志"; }; } ;;
           2) svc "$SVC" stop && ok "已停止" ;;
-          *) svc "$SVC" restart && wait_ready && ok "已重启" ;;
+          *) svc "$SVC" restart && { wait_ready && ok "已重启" || { panel_log 30 >&2 || true; warn "面板未就绪（/readyz 超时），请检查上方日志"; }; } ;;
         esac || true ;;
       9) (cmd_log) || true ;;
       10) (cmd_backup) || true ;;
@@ -994,7 +1084,13 @@ main() {
     uninstall | remove) cmd_uninstall "$@" ;;
     reset-password | passwd) cmd_reset_password "$@" ;;
     info | status) cmd_info ;;
-    start | stop | restart) need_root; svc "$SVC" "$cmd"; [ "$cmd" = stop ] || wait_ready; ok "已$(case "$cmd" in start) echo 启动 ;; stop) echo 停止 ;; *) echo 重启 ;; esac)" ;;
+    start | stop | restart)
+      need_root; svc "$SVC" "$cmd"
+      if [ "$cmd" != stop ] && ! wait_ready; then
+        panel_log 30 >&2 || true
+        die "面板未就绪（/readyz 超时），请检查上方日志或运行 mahiru log"
+      fi
+      ok "已$(case "$cmd" in start) echo 启动 ;; stop) echo 停止 ;; *) echo 重启 ;; esac)" ;;
     log | logs) cmd_log ;;
     backup) cmd_backup ;;
     port) cmd_port "$@" ;;

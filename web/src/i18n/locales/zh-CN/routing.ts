@@ -28,6 +28,7 @@ export default {
     add: '添加',
     quickAdd: '快速添加',
     pickNode: '选择节点',
+    pickNodeEmpty: '当前没有可选节点。分流出口节点需要位于其他服务器或为外部节点（本机上的入站节点不能作为本机自身的分流出站目标）。',
     customRule: '自定义规则',
     quick: {
       noBt: '禁止 BT',

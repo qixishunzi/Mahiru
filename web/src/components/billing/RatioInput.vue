@@ -13,7 +13,7 @@ const props = withDefaults(defineProps<{ num: number | null | undefined; den: nu
 const emit = defineEmits<{ update: [{ num: number; den: number }] }>()
 const { t } = useI18n()
 
-const n = computed(() => (props.num && props.num > 0 ? props.num : 1))
+const n = computed(() => (typeof props.num === 'number' && props.num >= 0 ? props.num : 1))
 const d = computed(() => (props.den && props.den > 0 ? props.den : 1))
 const exact = ref(false)
 const decimal = computed(() => Math.round((n.value / d.value) * 1000) / 1000)
@@ -33,7 +33,7 @@ function onDecimal(v: number | null) {
       <NInputNumber
         v-if="!exact && !lossy"
         :value="decimal"
-        :min="0.001"
+        :min="0"
         :step="0.1"
         :disabled="disabled"
         class="min-w-0 flex-1"
@@ -44,7 +44,7 @@ function onDecimal(v: number | null) {
       <template v-else>
         <NInputNumber
           :value="n"
-          :min="1"
+          :min="0"
           :precision="0"
           :disabled="disabled"
           class="min-w-0 flex-1"

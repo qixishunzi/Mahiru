@@ -90,11 +90,14 @@ export function isSpeedResult(r: SpeedtestResult): boolean {
   return r.detail?.mode === 'speed' || r.down_bps > 0 || r.detail?.threads !== undefined
 }
 
+const ACCEPTED_NODE_KINDS = new Set(['proxy', 'real_ping', 'tcp_ping'])
+
 /** The latest stored node test of every node (from any source). */
 export async function loadLatest(force = false) {
   if (workbench.loaded && !force) return
-  const page = await adminApi.page<SpeedtestResult>('/speedtest-results', { target_kind: 'node', kind: 'proxy', page_size: 500 })
+  const page = await adminApi.page<SpeedtestResult>('/speedtest-results', { target_kind: 'node', page_size: 500 })
   for (const r of page.items) {
+    if (!ACCEPTED_NODE_KINDS.has(r.kind)) continue
     const m = measures(r.target_id)
     const slot = isSpeedResult(r) ? m.speed : m.latency
     if (slot.state === 'idle' && !slot.result) slot.result = r

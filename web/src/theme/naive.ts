@@ -67,11 +67,27 @@ export function naiveOverrides(mode: ThemeMode): GlobalThemeOverrides {
       fontWeight: '500',
     },
     Card: {
+      color: p.surface,
+      colorModal: p.surface,
+      colorPopover: p.surface,
+      colorEmbedded: p.surface,
       borderColor: p.border,
       titleFontSizeSmall: '14px',
       titleFontSizeMedium: '15px',
       titleFontWeight: '600',
       paddingMedium: '16px 20px 20px',
+    },
+    Modal: {
+      color: p.surface,
+      textColor: p.text,
+    },
+    Dialog: {
+      color: p.surface,
+      textColor: p.text,
+    },
+    Popover: {
+      color: p.surface,
+      textColor: p.text,
     },
     DataTable: {
       thColor: p.surface2,

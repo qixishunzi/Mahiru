@@ -9,6 +9,7 @@ import { enumLabel } from '@/utils/labels'
 import RefSelect from '@/components/resource/RefSelect.vue'
 import TagsInput from '@/components/resource/TagsInput.vue'
 import Labeled from './Labeled.vue'
+import { isValidFilterRegex } from '@/components/billing/groups'
 
 // Dynamic selection filter (model.GroupFilter). `fields` limits which
 // conditions are offered (e.g. external subscriptions only filter by name,
@@ -50,19 +51,15 @@ const triOptions = computed(() => [
   { label: t('netc.filter.no'), value: 'false' },
 ])
 
-const regexInvalid = computed(() => {
-  const r = v.value.name_regex
-  if (!r) return ''
-  try {
-    new RegExp(r)
-    return ''
-  } catch {
-    return t('netc.filter.regexInvalid')
-  }
-})
+const regexInvalid = computed(() => (isValidFilterRegex(v.value.name_regex) ? '' : t('netc.filter.regexInvalid')))
 
 function patch(p: Partial<GroupFilter>) {
-  emit('update:modelValue', { ...v.value, ...p })
+  const next: GroupFilter = { ...v.value, ...p }
+  for (const k of Object.keys(next) as (keyof GroupFilter)[]) {
+    const val = next[k]
+    if (val === undefined || val === null || val === '' || (Array.isArray(val) && !val.length)) delete next[k]
+  }
+  emit('update:modelValue', next)
 }
 
 const tri = (x: boolean | null | undefined) => (x === true ? 'true' : x === false ? 'false' : null)

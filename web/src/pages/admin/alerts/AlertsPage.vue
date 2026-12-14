@@ -37,18 +37,20 @@ watchEffect(() => {
 })
 
 const SEVERITIES = ['info', 'warning', 'critical']
-const TEMPLATE_VARS = '.Subject .Message .Severity .Event .RefKind .RefID .FiredAt .Count'
+const TEMPLATE_VARS = '{{.Title}} {{.Subject}} {{.Message}} {{.Severity}} {{.Event.Subject}} {{.Event.Message}} {{.Resolved}}'
 
 const eventLabel = (id: string) => tOr(`alert.events.${id}`, id)
 const eventOptions = computed(() => ALERT_EVENTS.map((e) => ({ label: `${eventLabel(e.id)}`, value: e.id })))
 
 function conditionSummary(event: string, c: AlertCondition | null | undefined): string {
   const cond = c ?? {}
-  const kind = alertEventSpec(event)?.kind
+  const spec = alertEventSpec(event)
+  const kind = spec?.kind
   const parts: string[] = []
   if (cond.metric || cond.threshold !== undefined) {
-    const metric = cond.metric ? tOr(`alert.metrics.${cond.metric}`, cond.metric) : ''
-    parts.push(`${metric} ${cond.op ?? '>'} ${cond.threshold ?? ''}`.trim())
+    const rawMetric = cond.metric || spec?.metrics?.[0] || ''
+    const metric = rawMetric ? tOr(`alert.metrics.${rawMetric}`, rawMetric) : ''
+    parts.push(`${metric} ${cond.op ?? '>='} ${cond.threshold ?? ''}`.trim())
     if (cond.duration_sec) parts.push(t('alert.forDuration', { d: formatDuration(cond.duration_sec) }))
   }
   if (cond.days_before !== undefined) parts.push(t('alert.daysBeforeSummary', { n: cond.days_before }))
@@ -58,7 +60,18 @@ function conditionSummary(event: string, c: AlertCondition | null | undefined): 
 }
 
 function setEvent(model: FormModel, v: string) {
-  if (model.event !== v) model.condition = {}
+  if (model.event !== v) {
+    const spec = alertEventSpec(v)
+    if (spec?.kind === 'threshold') {
+      model.condition = { metric: spec.metrics?.[0], op: '>=', threshold: 90, duration_sec: 60 }
+    } else if (spec?.kind === 'days') {
+      model.condition = { days_before: 7 }
+    } else if (spec?.kind === 'percent') {
+      model.condition = { percent: 90 }
+    } else {
+      model.condition = {}
+    }
+  }
   model.event = v
 }
 

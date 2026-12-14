@@ -8,12 +8,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"mahiru/internal/auth"
 	"mahiru/internal/clock"
@@ -605,12 +607,7 @@ func (m *module) retention(ctx context.Context) {
 		quota.RefreshAll(db, now)
 		// compact raw metrics older than 48h into hourly averages, then drop raw
 		cut := now.Add(-48 * time.Hour).Truncate(time.Hour)
-		db.Exec(`INSERT INTO server_metrics (server_id, ts, cpu, load1, mem_used, mem_total, swap_used, swap_total, disk_used, disk_total, net_rx_rate, net_tx_rate, tcp_conns, udp_conns, bucket)
-			SELECT server_id, MIN(ts), AVG(cpu), AVG(load1), CAST(AVG(mem_used) AS INTEGER), MAX(mem_total), CAST(AVG(swap_used) AS INTEGER), MAX(swap_total),
-			CAST(AVG(disk_used) AS INTEGER), MAX(disk_total), CAST(AVG(net_rx_rate) AS INTEGER), CAST(AVG(net_tx_rate) AS INTEGER),
-			CAST(AVG(tcp_conns) AS INTEGER), CAST(AVG(udp_conns) AS INTEGER), '1h'
-			FROM server_metrics WHERE bucket = 'raw' AND ts < ? GROUP BY server_id, `+hourExpr(db.Dialector.Name()), cut)
-		db.Where("bucket = ? AND ts < ?", "raw", cut).Delete(&model.ServerMetric{})
+		_ = rollupMetrics(db, cut)
 		mdays := site.MetricsRetainDays
 		if mdays <= 0 {
 			mdays = 7
@@ -638,6 +635,19 @@ func (m *module) retention(ctx context.Context) {
 		db.Where("hour < ?", now.AddDate(0, 0, -mon)).Delete(&model.TrafficMonitorRecord{})
 		db.Where("finished_at IS NOT NULL AND finished_at < ?", now.AddDate(0, 0, -90)).Delete(&model.AgentTask{})
 	}
+}
+
+func rollupMetrics(db *gorm.DB, cut time.Time) error {
+	err := db.Exec(`INSERT INTO server_metrics (server_id, ts, cpu, load1, mem_used, mem_total, swap_used, swap_total, disk_used, disk_total, net_rx_rate, net_tx_rate, tcp_conns, udp_conns, bucket)
+		SELECT server_id, MIN(ts), AVG(cpu), AVG(load1), CAST(AVG(mem_used) AS BIGINT), MAX(mem_total), CAST(AVG(swap_used) AS BIGINT), MAX(swap_total),
+		CAST(AVG(disk_used) AS BIGINT), MAX(disk_total), CAST(AVG(net_rx_rate) AS BIGINT), CAST(AVG(net_tx_rate) AS BIGINT),
+		CAST(AVG(tcp_conns) AS BIGINT), CAST(AVG(udp_conns) AS BIGINT), '1h'
+		FROM server_metrics WHERE bucket = 'raw' AND ts < ? GROUP BY server_id, `+hourExpr(db.Dialector.Name()), cut).Error
+	if err != nil {
+		slog.Error("metrics rollup failed; raw metrics retained", "err", err)
+		return err
+	}
+	return db.Where("bucket = ? AND ts < ?", "raw", cut).Delete(&model.ServerMetric{}).Error
 }
 
 func hourExpr(dialect string) string {

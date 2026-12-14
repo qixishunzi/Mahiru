@@ -129,7 +129,7 @@ func (a *App) setup(c *gin.Context) error {
 	if err := httpx.Bind(c, &in); err != nil {
 		return err
 	}
-	if a.initialised() {
+	if a.setupClosing || a.initialised() {
 		return httpx.Forbidden("the panel is already initialised")
 	}
 	if err := a.checkSetupToken(in.Token); err != nil {
@@ -150,6 +150,14 @@ func (a *App) setup(c *gin.Context) error {
 	}
 	hash, err := auth.HashPassword(in.AdminPassword)
 	if err != nil {
+		return err
+	}
+	a.setupMu.Lock()
+	defer a.setupMu.Unlock()
+	if a.setupClosing || a.initialised() {
+		return httpx.Forbidden("the panel is already initialised")
+	}
+	if err := a.checkSetupToken(in.Token); err != nil {
 		return err
 	}
 	var created model.Admin

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/qixishunzi/Mahiru-Agent/agent/xrayrt"
 	"mahiru/internal/model"
 )
 
@@ -402,5 +403,117 @@ func TestXrayIPRulesResolve(t *testing.T) {
 	m := compile(t, "xray", in)
 	if get(m, "routing", "domainStrategy") != "IPIfNonMatch" {
 		t.Fatalf("IP rules: %v", get(m, "routing", "domainStrategy"))
+	}
+}
+
+func TestXraySkipsEmptyRuleSetAndNonDefaultEmptyRule(t *testing.T) {
+	in := &CompileInput{
+		Outbounds: baseOutbounds(),
+		FinalTag:  "direct",
+		RuleSets: map[string]RuleSetRef{
+			"rset-unfetched": {Tag: "rset-unfetched", Kind: "domain"}, // 0 entries
+			"rset-srs":       {Tag: "rset-srs", Kind: "mixed"},        // binary non-geo, 0 entries
+		},
+		Rules: []Rule{
+			{Name: "unfetched-global", Match: model.RouteMatch{RuleSets: []string{"rset-unfetched"}}, Block: true},
+			{Name: "unfetched-scoped", Match: model.RouteMatch{RuleSets: []string{"rset-srs"}, InboundTags: []string{"in-1"}}, Block: true},
+			{Name: "accidental-empty", Match: model.RouteMatch{}, Block: true, IsDefault: false},
+			{Name: "default:srv-pol", Match: model.RouteMatch{}, OutboundTag: "landing", IsDefault: true},
+		},
+	}
+	m := compile(t, "xray", in)
+	rules, _ := get(m, "routing", "rules").([]any)
+	if len(rules) != 1 {
+		t.Fatalf("expected only the explicit IsDefault rule to be emitted, got %d rules: %v", len(rules), rules)
+	}
+	if get(rules, 0, "ruleTag") != "default:srv-pol" || get(rules, 0, "network") != "tcp,udp" || get(rules, 0, "outboundTag") != "landing" {
+		t.Fatalf("unexpected default rule: %v", rules[0])
+	}
+}
+
+func TestXrayDNSPolicyDetourStrategyHostsAndRuleSets(t *testing.T) {
+	outs := []OutboundInput{
+		{Tag: "direct", Kind: model.OutboundDirect},
+		{Tag: "block", Kind: model.OutboundBlock},
+		{Tag: "landing", Kind: model.OutboundProxy, Proxy: &model.ProxySpec{Protocol: "socks", Server: "10.0.0.2", Port: 1080}},
+	}
+	in := &CompileInput{
+		Outbounds: outs,
+		FinalTag:  "direct",
+		RuleSets: map[string]RuleSetRef{
+			"rset-ai": {Tag: "rset-ai", Kind: "domain", Domains: []string{"api.openai.com"}, Suffix: []string{"claude.ai"}},
+		},
+		DNS: &DNSInput{
+			Strategy: "prefer_ipv4",
+			Final:    "remote-tcp",
+			Hosts:    map[string][]string{"router.lan": {"192.168.1.1"}},
+			Servers: []model.DNSServerSpec{
+				{Tag: "remote-tcp", Address: "tcp://8.8.8.8:53", DetourID: "landing", Strategy: "prefer_ipv4"},
+				{Tag: "remote-doh", Address: "https://1.1.1.1/dns-query", DetourID: "landing", Strategy: "prefer_ipv6"},
+				{Tag: "local-tcp", Address: "tcp://223.5.5.5:53"},
+				{Tag: "local-quic", Address: "quic://dns.adguard-dns.com"},
+			},
+			Rules: []model.DNSRuleSpec{
+				{Server: "remote-doh", Match: model.RouteMatch{RuleSets: []string{"rset-ai"}, DomainRegex: []string{`^.*\.chatgpt\.com$`}}},
+				{Server: "hosts", Match: model.RouteMatch{DomainSuffix: []string{"ads.example"}, IPCIDR: []string{"0.0.0.0/32"}}},
+			},
+		},
+	}
+	a, err := Get("xray")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := a.Compile(in)
+	if err != nil {
+		t.Fatalf("compile failed: %v", err)
+	}
+	if err := xrayrt.Validate(out.Config); err != nil {
+		t.Fatalf("Xray rejected compiled DNS config: %v\n%s", err, out.Config)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(out.Config, &m); err != nil {
+		t.Fatal(err)
+	}
+	if get(m, "dns", "tag") != "dns-out" || get(m, "dns", "queryStrategy") != "UseIP" {
+		t.Fatalf("dns top-level (relaxed to UseIP when a server overrides UseIPv6): %v", get(m, "dns"))
+	}
+	// Also verify pure policy-level prefer_ipv4 / prefer_ipv6 without conflicting server override
+	mV4 := compile(t, "xray", &CompileInput{Outbounds: outs, FinalTag: "direct", DNS: &DNSInput{Strategy: "prefer_ipv4", Servers: []model.DNSServerSpec{{Tag: "cf", Address: "https://1.1.1.1/dns-query"}}}})
+	if get(mV4, "dns", "queryStrategy") != "UseIPv4" {
+		t.Fatalf("prefer_ipv4 must map to UseIPv4, got %v", get(mV4, "dns", "queryStrategy"))
+	}
+	mV6 := compile(t, "xray", &CompileInput{Outbounds: outs, FinalTag: "direct", DNS: &DNSInput{Strategy: "prefer_ipv6", Servers: []model.DNSServerSpec{{Tag: "cf", Address: "https://1.1.1.1/dns-query"}}}})
+	if get(mV6, "dns", "queryStrategy") != "UseIPv6" {
+		t.Fatalf("prefer_ipv6 must map to UseIPv6, got %v", get(mV6, "dns", "queryStrategy"))
+	}
+	// Detoured tcp:// and https:// must NOT be rewritten to +local://, whereas non-detoured tcp:// becomes tcp+local://
+	if get(m, "dns", "servers", 0, "address") != "tcp://8.8.8.8:53" || get(m, "dns", "servers", 0, "queryStrategy") != "UseIPv4" {
+		t.Fatalf("detoured tcp server: %v", get(m, "dns", "servers", 0))
+	}
+	s1 := get(m, "dns", "servers", 1)
+	if get(s1, "address") != "https://1.1.1.1/dns-query" || get(s1, "queryStrategy") != "UseIPv6" {
+		t.Fatalf("detoured doh server: %v", s1)
+	}
+	domsStr := string(mustJSON(t, get(s1, "domains")))
+	for _, want := range []string{"full:api.openai.com", "domain:claude.ai", `regexp:^.*\\.chatgpt\\.com$`} {
+		if !strings.Contains(domsStr, want) {
+			t.Errorf("DNS server domains missing %q: %s", want, domsStr)
+		}
+	}
+	if get(m, "dns", "servers", 2, "address") != "tcp+local://223.5.5.5:53" {
+		t.Fatalf("non-detoured tcp server should use tcp+local://, got %v", get(m, "dns", "servers", 2))
+	}
+	if get(m, "dns", "servers", 3, "address") != "quic+local://dns.adguard-dns.com" {
+		t.Fatalf("quic server should use Xray-valid quic+local://, got %v", get(m, "dns", "servers", 3))
+	}
+	// hosts rule merged with static Hosts
+	if get(m, "dns", "hosts", "domain:ads.example") != "0.0.0.0" || get(m, "dns", "hosts", "router.lan") != "192.168.1.1" {
+		t.Fatalf("dns hosts: %v", get(m, "dns", "hosts"))
+	}
+	// Routing rules route DNS inbound tags (including dns-out) to the detour outbound
+	r0 := get(m, "routing", "rules", 0)
+	if get(r0, "outboundTag") != "landing" || !strings.Contains(string(mustJSON(t, get(r0, "inboundTag"))), "remote-tcp") ||
+		!strings.Contains(string(mustJSON(t, get(r0, "inboundTag"))), "dns-out") {
+		t.Fatalf("missing DNS detour routing rule: %v", get(m, "routing", "rules"))
 	}
 }

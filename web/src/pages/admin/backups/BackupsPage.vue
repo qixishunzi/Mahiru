@@ -228,6 +228,15 @@ const confirmText = ref('')
 const passphrase = ref('')
 const restoring = ref(false)
 const restoreResult = ref<RestoreResult | undefined>(undefined)
+const restoreOutcome = ref<'done' | 'manual' | 'timeout'>('done')
+
+const restoreInstructions = computed(() => {
+  const r = restoreResult.value
+  if (!r || typeof r !== 'object') return ''
+  if (typeof r.instructions === 'string' && r.instructions) return r.instructions
+  if (typeof r.note === 'string' && r.note) return r.note
+  return ''
+})
 
 function openRestore(b: BackupRecord) {
   restoreTarget.value = b
@@ -236,6 +245,7 @@ function openRestore(b: BackupRecord) {
   confirmText.value = ''
   passphrase.value = ''
   restoreResult.value = undefined
+  restoreOutcome.value = 'done'
   restoreShow.value = true
 }
 
@@ -254,18 +264,19 @@ async function runDry() {
 }
 
 const restarting = ref(false)
-async function waitForPanel() {
+async function waitForPanel(): Promise<boolean> {
   await new Promise((r) => setTimeout(r, 2500))
   const deadline = Date.now() + 120_000
   while (Date.now() < deadline) {
     try {
       const res = await fetch('/readyz', { cache: 'no-store' })
-      if (res.ok) return
+      if (res.ok) return true
     } catch {
       // still restarting
     }
     await new Promise((r) => setTimeout(r, 1500))
   }
+  return false
 }
 
 async function runRestore() {
@@ -273,11 +284,26 @@ async function runRestore() {
   restoring.value = true
   try {
     const r = await systemApi.restoreBackup(restoreTarget.value.id, false, passphrase.value)
+    const isManual =
+      !!r &&
+      (r.restored === false || (!r.staged && !r.restart && (typeof r.instructions === 'string' || typeof r.note === 'string')))
+    if (isManual) {
+      restoreOutcome.value = 'manual'
+      restoreResult.value = r
+      feedback.info(t('bak.restoreManualTitle'))
+      return
+    }
     // the panel restarts to swap the database in: wait until it answers again
     restarting.value = true
-    await waitForPanel()
+    const healthy = await waitForPanel()
     restarting.value = false
     restoreResult.value = r
+    if (!healthy) {
+      restoreOutcome.value = 'timeout'
+      feedback.warning(t('bak.restoreTimeout'))
+      return
+    }
+    restoreOutcome.value = 'done'
     feedback.success(t('bak.restoreDone'))
     // the restored database may carry different sessions / permissions
     await auth.fetchMe(true).catch(() => null)
@@ -285,6 +311,7 @@ async function runRestore() {
     reportError(e)
   } finally {
     restoring.value = false
+    restarting.value = false
   }
 }
 
@@ -313,9 +340,9 @@ const mobileColumns = computed<DataTableColumns<BackupRecord>>(() => [
             b.encrypted ? h(Lock, { size: 13, class: 'text-ink-3', 'aria-label': t('fields.encrypted') }) : null,
           ]),
         ]),
-        b.status !== 'running' && (b.status !== 'failed' || canWrite.value)
+        b.status !== 'running' && (canWrite.value || (canRestore.value && b.status !== 'failed'))
           ? h('div', { class: 'flex gap-2' }, [
-              b.status !== 'failed'
+              canWrite.value && b.status !== 'failed'
                 ? h(
                     NButton,
                     { size: 'small', secondary: true, class: 'flex-1', loading: downloading.value === b.id, onClick: () => download(b) },
@@ -378,7 +405,7 @@ const columns = computed<DataTableColumns<BackupRecord>>(() => [
     fixed: isMobile.value ? undefined : 'right',
     render: (b) =>
       h('div', { class: 'flex justify-end gap-1' }, [
-        b.status !== 'failed' && b.status !== 'running'
+        canWrite.value && b.status !== 'failed' && b.status !== 'running'
           ? h(
               NButton,
               { size: 'tiny', quaternary: true, loading: downloading.value === b.id, onClick: () => download(b) },
@@ -457,12 +484,13 @@ function onPageSize(s: number) {
           remote
           size="small"
           :bordered="false"
+          :show-header="!isMobile"
           :columns="isMobile ? mobileColumns : columns"
           :data="rows"
           :loading="list.loading.value"
           :row-key="(b: BackupRecord) => b.id"
           :pagination="pagination"
-          :scroll-x="isMobile ? undefined : 990"
+          :scroll-x="isMobile ? undefined : 1040"
           table-layout="fixed"
           @update:page="onPage"
           @update:page-size="onPageSize"
@@ -490,7 +518,9 @@ function onPageSize(s: number) {
               <NRadio :value="k">
                 <span class="font-medium">{{ enumLabel(k) }}</span>
               </NRadio>
-              
+              <div class="mt-1 pl-6 text-[12px] leading-relaxed text-ink-3">
+                {{ k === 'full' ? t('bak.kindFullHint') : t('bak.kindConfigHint') }}
+              </div>
             </div>
           </div>
         </NRadioGroup>
@@ -585,7 +615,13 @@ function onPageSize(s: number) {
         </div>
 
         <template v-if="restoreResult !== undefined">
-          <NAlert type="success" :show-icon="false" class="text-[12.5px]">{{ t('bak.restoreDone') }}</NAlert>
+          <NAlert v-if="restoreOutcome === 'manual'" type="warning" :title="t('bak.restoreManualTitle')" class="text-[12.5px]">
+            <p class="m-0 whitespace-pre-wrap">{{ restoreInstructions }}</p>
+          </NAlert>
+          <NAlert v-else-if="restoreOutcome === 'timeout'" type="warning" class="text-[12.5px]">
+            {{ t('bak.restoreTimeout') }}
+          </NAlert>
+          <NAlert v-else type="success" :show-icon="false" class="text-[12.5px]">{{ t('bak.restoreDone') }}</NAlert>
           <CodeBlock v-if="restoreResult" :code="restoreResult" max-height="200px" />
         </template>
 

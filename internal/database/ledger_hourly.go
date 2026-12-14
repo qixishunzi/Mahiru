@@ -32,6 +32,10 @@ func ledgerHourly(tx *gorm.DB) error {
 		}
 		hour := clock.HourStart(at).UTC()
 		end := hour.Add(time.Hour)
+		if !end.After(at) {
+			hour = at.UTC().Truncate(time.Hour)
+			end = hour.Add(time.Hour)
+		}
 		var rows []model.TrafficLedger
 		if err := tx.Where("kind = ? AND batch_id <> '' AND at >= ? AND at < ?", model.LedgerUsage, hour, end).Find(&rows).Error; err != nil {
 			return err

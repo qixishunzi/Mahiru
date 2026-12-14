@@ -24,7 +24,7 @@ const (
 	ss2022     = "shadowsocks2022"
 	ss2022Like = `%"method":"2022-%`
 	// listProtocol is the protocol key of an inbound row in the node list
-	listProtocol = `CASE WHEN inbounds.protocol = 'shadowsocks' AND inbounds.settings LIKE '` + ss2022Like + `' THEN '` + ss2022 + `' ELSE inbounds.protocol END`
+	listProtocol = `CASE WHEN inbounds.protocol = 'shadowsocks' AND CAST(inbounds.settings AS TEXT) LIKE '` + ss2022Like + `' THEN '` + ss2022 + `' ELSE inbounds.protocol END`
 )
 
 // scope narrows node lists by ?protocol= (the protocol of the terminating
@@ -86,7 +86,7 @@ func present(c *crud.Ctx, n *model.Node) any {
 	if host != "" && port > 0 {
 		out.Connect = net.JoinHostPort(host, strconv.Itoa(port))
 	}
-	c.DB.Model(&model.Plan{}).Select("id", "name").Where("node_ids LIKE ?", `%"`+n.ID+`"%`).Order("sort asc, name asc").Find(&out.Plans)
+	c.DB.Model(&model.Plan{}).Select("id", "name").Where("CAST(node_ids AS TEXT) LIKE ?", `%"`+n.ID+`"%`).Order("sort asc, name asc").Find(&out.Plans)
 	if oid := model.Deref(n.OutboundID); oid != "" {
 		var o model.Outbound
 		if c.DB.Select("id", "name", "node_id").Where("id = ?", oid).Take(&o).Error == nil {

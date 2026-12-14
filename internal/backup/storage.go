@@ -141,12 +141,59 @@ func s3Key(cfg map[string]string, name string) string {
 	return strings.TrimPrefix(strings.TrimSuffix(cfg["prefix"], "/")+"/"+name, "/")
 }
 
-// s3Escape encodes a query value the way SigV4 expects.
-func s3Escape(s string) string { return strings.ReplaceAll(url.QueryEscape(s), "+", "%20") }
+// s3URIEncode performs strict RFC 3986 / AWS SigV4 URI encoding:
+// A-Z, a-z, 0-9, '-', '_', '.', '~' are left unencoded; '/' is left
+// unencoded only when encodeSlash is false; every other byte is %XX uppercase.
+func s3URIEncode(s string, encodeSlash bool) string {
+	const hexUpper = "0123456789ABCDEF"
+	var b strings.Builder
+	b.Grow(len(s) + 16)
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z') || ('0' <= c && c <= '9') ||
+			c == '-' || c == '_' || c == '.' || c == '~' || (c == '/' && !encodeSlash) {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('%')
+			b.WriteByte(hexUpper[c>>4])
+			b.WriteByte(hexUpper[c&0x0f])
+		}
+	}
+	return b.String()
+}
+
+func s3CanonicalQuery(query url.Values) string {
+	if len(query) == 0 {
+		return ""
+	}
+	type kv struct{ k, v string }
+	var pairs []kv
+	for k, vals := range query {
+		ek := s3URIEncode(k, true)
+		if len(vals) == 0 {
+			pairs = append(pairs, kv{ek, ""})
+			continue
+		}
+		for _, v := range vals {
+			pairs = append(pairs, kv{ek, s3URIEncode(v, true)})
+		}
+	}
+	sort.Slice(pairs, func(i, j int) bool {
+		if pairs[i].k != pairs[j].k {
+			return pairs[i].k < pairs[j].k
+		}
+		return pairs[i].v < pairs[j].v
+	})
+	parts := make([]string, len(pairs))
+	for i, p := range pairs {
+		parts[i] = p.k + "=" + p.v
+	}
+	return strings.Join(parts, "&")
+}
 
 // s3Request sends a SigV4 signed, path-style request (key "" = the bucket).
 func s3Request(ctx context.Context, cfg map[string]string, method, key string, query url.Values, data []byte) ([]byte, error) {
-	endpoint := strings.TrimSuffix(cfg["endpoint"], "/")
+	endpoint := strings.TrimSuffix(strings.TrimSpace(cfg["endpoint"]), "/")
 	bucket, region := cfg["bucket"], cfg["region"]
 	if endpoint == "" || bucket == "" || cfg["access_key"] == "" || cfg["secret_key"] == "" {
 		return nil, errors.New("endpoint, bucket, access_key and secret_key are required")
@@ -155,29 +202,24 @@ func s3Request(ctx context.Context, cfg map[string]string, method, key string, q
 		region = "us-east-1"
 	}
 	u, err := url.Parse(endpoint)
-	if err != nil || u.Host == "" {
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil, errors.New("invalid endpoint")
 	}
-	p := "/" + bucket
+	basePath := strings.TrimSuffix(u.Path, "/")
+	p := basePath + "/" + strings.TrimPrefix(bucket, "/")
 	if key != "" {
-		p += "/" + key
+		p += "/" + strings.TrimPrefix(key, "/")
 	}
-	keys := make([]string, 0, len(query))
-	for k := range query {
-		keys = append(keys, k)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
 	}
-	sort.Strings(keys)
-	parts := make([]string, 0, len(keys))
-	for _, k := range keys {
-		parts = append(parts, s3Escape(k)+"="+s3Escape(query.Get(k)))
-	}
-	qs := strings.Join(parts, "&")
+	qs := s3CanonicalQuery(query)
 	now := time.Now().UTC()
 	amzDate := now.Format("20060102T150405Z")
 	date := now.Format("20060102")
 	sum := sha256.Sum256(data)
 	payloadHash := hex.EncodeToString(sum[:])
-	escaped := (&url.URL{Path: p}).EscapedPath()
+	escaped := s3URIEncode(p, false)
 	canonical := strings.Join([]string{method, escaped, qs,
 		"host:" + u.Host, "x-amz-content-sha256:" + payloadHash, "x-amz-date:" + amzDate, "",
 		"host;x-amz-content-sha256;x-amz-date", payloadHash}, "\n")

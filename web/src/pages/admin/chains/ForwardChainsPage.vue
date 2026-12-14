@@ -83,10 +83,12 @@ const overrides = computed<ResourceOverrides>(() => ({
   columns: {
     status: { width: 120, render: (row) => h(StatusTag, { value: String(row.status ?? '') }) },
     version: { title: t('common.version'), width: 140, render: versionCell },
+    entry_domain: { width: 150 },
     last_error: {
+      width: 220,
       render: (row) =>
         row.last_error
-          ? h('span', { class: 'block max-w-[280px] truncate text-[12.5px] text-bad', title: String(row.last_error) }, String(row.last_error))
+          ? h('span', { class: 'block max-w-[210px] truncate text-[12.5px] text-bad', title: String(row.last_error) }, String(row.last_error))
           : h('span', { class: 'text-ink-3' }, '—'),
     },
   },

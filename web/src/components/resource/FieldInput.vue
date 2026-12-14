@@ -39,6 +39,7 @@ const asString = computed(() =>
   typeof props.modelValue === 'string' ? props.modelValue : props.modelValue == null ? '' : String(props.modelValue),
 )
 const asNumber = computed(() => (typeof props.modelValue === 'number' ? props.modelValue : null))
+const zeroUnlimitedInt = computed(() => props.field.name === 'conn_limit' || props.field.name === 'device_limit')
 const asList = computed(() => (Array.isArray(props.modelValue) ? (props.modelValue as string[]) : []))
 const asTs = computed(() => parseDate(props.modelValue as string | null)?.getTime() ?? null)
 const secretIsSet = computed(() => props.mode === 'edit' && typeof props.original === 'string' && props.original !== '')
@@ -52,7 +53,7 @@ const refFilterValues = computed(() => {
 <template>
   <NSwitch v-if="field.type === 'bool'" :value="!!modelValue" :disabled="disabled" @update:value="set" />
   <NSelect
-    v-else-if="field.type === 'enum'"
+    v-else-if="field.type === 'enum' || (options && options.length)"
     :value="asString === '' && !(field.enum ?? []).includes('') ? null : asString"
     :options="enumOptions"
     :disabled="disabled"
@@ -82,18 +83,20 @@ const refFilterValues = computed(() => {
   <TagsInput v-else-if="field.type === 'cidrs'" :model-value="asList" cidr :disabled="disabled" @update:model-value="set" />
   <NInputNumber
     v-else-if="field.type === 'int' || field.type === 'float'"
-    :value="asNumber"
+    :value="zeroUnlimitedInt && asNumber === 0 ? null : asNumber"
     :min="field.min"
     :max="field.max"
+    :clearable="zeroUnlimitedInt"
     :precision="field.type === 'int' ? 0 : undefined"
     :disabled="disabled"
-    :placeholder="t('common.inputPlaceholder')"
+    :placeholder="zeroUnlimitedInt ? t('common.unlimited') : t('common.inputPlaceholder')"
     class="w-full"
     @update:value="(v: number | null) => set(v ?? 0)"
   />
   <UnitInput
     v-else-if="field.type === 'bytes'"
     kind="bytes"
+    zero-unlimited
     :model-value="asNumber"
     :disabled="disabled"
     :placeholder="t('common.unlimited')"
@@ -102,6 +105,7 @@ const refFilterValues = computed(() => {
   <UnitInput
     v-else-if="field.type === 'bps'"
     kind="rate"
+    zero-unlimited
     :model-value="asNumber"
     :disabled="disabled"
     :placeholder="t('common.unlimited')"

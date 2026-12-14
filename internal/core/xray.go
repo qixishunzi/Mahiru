@@ -145,6 +145,15 @@ func (x xrayAdapter) Compile(in *CompileInput) (*Output, error) {
 			balancerTags[o.Tag] = true
 		}
 	}
+	if in.DNS != nil {
+		d, dnsRules, dnsWarns, err := x.dns(in.DNS, in.RuleSets, tags, balancerTags)
+		if err != nil {
+			return nil, err
+		}
+		cfg["dns"] = d
+		rules = append(rules, dnsRules...)
+		out.Warnings = append(out.Warnings, dnsWarns...)
+	}
 	ipRules := false
 	for _, r := range in.Rules {
 		rs, err := x.rule(r, in.RuleSets, tags, balancerTags)
@@ -179,13 +188,6 @@ func (x xrayAdapter) Compile(in *CompileInput) (*Output, error) {
 	if len(observe) > 0 {
 		cfg["observatory"] = obj{"subjectSelector": dedupe(observe), "probeURL": "https://www.gstatic.com/generate_204",
 			"probeInterval": "1m", "enableConcurrency": true}
-	}
-	if in.DNS != nil {
-		d, err := x.dns(in.DNS, tags)
-		if err != nil {
-			return nil, err
-		}
-		cfg["dns"] = d
 	}
 	raw, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
@@ -833,6 +835,11 @@ func (x xrayAdapter) rule(r Rule, sets map[string]RuleSetRef, tags, balancers ma
 			domains = append(domains, "geosite:"+rs.GeoCode)
 		}
 	}
+	if len(m.RuleSets) > 0 && len(domains) == 0 && len(ips) == 0 {
+		// Rule sets expanded to zero conditions (e.g. unfetched remote or binary srs/mrs)
+		// and the rule has no other destination conditions: never turn it into match-all.
+		return nil, nil
+	}
 	if len(m.ASN) > 0 {
 		return nil, cerr("rule "+r.Name, "ASN conditions must be compiled to rule sets before reaching the core compiler")
 	}
@@ -876,8 +883,14 @@ func (x xrayAdapter) rule(r Rule, sets map[string]RuleSetRef, tags, balancers ma
 	if len(m.Protocol) > 0 {
 		rule["protocol"] = m.Protocol
 	}
-	if len(rule) <= 2 && len(domains) == 0 && len(ips) == 0 {
-		rule["network"] = "tcp,udp" // match-all rule
+	hasCond := len(domains) > 0 || len(ips) > 0 || m.IPVersion != 0 || len(m.Port) > 0 ||
+		len(m.SourcePort) > 0 || m.Network != "" || len(m.SourceIP) > 0 ||
+		len(r.Identities) > 0 || len(m.InboundTags) > 0 || len(m.Protocol) > 0
+	if !hasCond {
+		if !r.IsDefault {
+			return nil, nil
+		}
+		rule["network"] = "tcp,udp" // policy default_action match-all rule
 	}
 	switch {
 	case r.Block:
@@ -915,13 +928,26 @@ func (x xrayAdapter) rule(r Rule, sets map[string]RuleSetRef, tags, balancers ma
 	return []obj{rule}, nil
 }
 
-func (x xrayAdapter) dns(d *DNSInput, tags map[string]bool) (obj, error) {
+func xrayQueryStrategy(s string) string {
+	switch s {
+	case "ipv4_only", "prefer_ipv4":
+		return "UseIPv4"
+	case "ipv6_only", "prefer_ipv6":
+		return "UseIPv6"
+	default:
+		return "UseIP"
+	}
+}
+
+func (x xrayAdapter) dns(d *DNSInput, sets map[string]RuleSetRef, tags, balancers map[string]bool) (obj, []any, []string, error) {
 	var servers []any
+	var detourRules []any
+	var warnings []string
 	// rules sending names to the system resolver ("local")
 	var localDomains []string
 	for _, r := range d.Rules {
 		if r.Server == "local" {
-			localDomains = append(localDomains, dnsDomains(r.Match)...)
+			localDomains = append(localDomains, dnsDomains(r.Match, sets)...)
 		}
 	}
 	if len(localDomains) > 0 {
@@ -933,41 +959,107 @@ func (x xrayAdapter) dns(d *DNSInput, tags map[string]bool) (obj, error) {
 	if d.Final == "local" {
 		servers = append(servers, obj{"address": "localhost"})
 	}
+	topQS := xrayQueryStrategy(d.Strategy)
+	conflictQS := false
+	if topQS != "UseIP" {
+		for _, s := range list {
+			if s.ClientSide || s.Strategy == "" {
+				continue
+			}
+			if sqs := xrayQueryStrategy(s.Strategy); sqs != "UseIP" && sqs != topQS {
+				conflictQS = true
+				break
+			}
+		}
+	}
+	hasDetour := false
+	usedServerTags := map[string]bool{}
+	for _, s := range list {
+		if !s.ClientSide && s.Tag != "" {
+			usedServerTags[s.Tag] = true
+		}
+	}
+	dnsOutClaimed := usedServerTags["dns-out"]
 	for _, s := range list {
 		if s.ClientSide {
 			continue
 		}
 		addr := s.Address
+		isLocalOnlyQuic := false
 		switch {
 		case strings.HasPrefix(addr, "udp://"):
 			addr = strings.TrimPrefix(addr, "udp://")
 		case strings.HasPrefix(addr, "tcp://"):
-			addr = "tcp+local://" + strings.TrimPrefix(addr, "tcp://")
+			if s.DetourID == "" {
+				addr = "tcp+local://" + strings.TrimPrefix(addr, "tcp://")
+			}
 		case strings.HasPrefix(addr, "tls://"):
-			return nil, cerr("dns "+s.Tag, "DNS over TLS is not supported by Xray; use DoH or DoQ")
+			return nil, nil, nil, cerr("dns "+s.Tag, "DNS over TLS is not supported by Xray; use DoH or DoQ")
 		case strings.HasPrefix(addr, "https://"):
 			if s.DetourID == "" {
 				addr = "https+local://" + strings.TrimPrefix(addr, "https://")
 			}
 		case strings.HasPrefix(addr, "quic://"):
+			// Xray-core's DNS config parser only supports "quic+local://" for DoQ
+			// (it has no proxied "quic://" scheme and rejects bare "quic://").
 			addr = "quic+local://" + strings.TrimPrefix(addr, "quic://")
+			if s.DetourID != "" {
+				isLocalOnlyQuic = true
+				warnings = append(warnings, fmt.Sprintf("dns %s: Xray only supports quic+local:// for DoQ; use https:// or tcp:// to detour DNS", s.Tag))
+			}
 		case addr == "local" || addr == "system":
 			addr = "localhost"
 		}
-		entry := obj{"address": addr, "tag": s.Tag}
+		entry := obj{"address": addr}
+		if s.Tag != "" {
+			entry["tag"] = s.Tag
+		}
+		if s.Strategy != "" {
+			entry["queryStrategy"] = xrayQueryStrategy(s.Strategy)
+		} else if conflictQS {
+			entry["queryStrategy"] = topQS
+		}
 		var domains []string
 		for _, r := range d.Rules {
-			if r.Server == s.Tag {
-				domains = append(domains, dnsDomains(r.Match)...)
+			if r.Server == s.Tag && s.Tag != "" {
+				domains = append(domains, dnsDomains(r.Match, sets)...)
 			}
 		}
 		if len(domains) > 0 {
 			entry["domains"] = domains
 			entry["skipFallback"] = true
 		}
+		if s.DetourID != "" && !isLocalOnlyQuic {
+			if !tags[s.DetourID] && !balancers[s.DetourID] {
+				return nil, nil, nil, cerr("dns "+s.Tag, "detour outbound %s does not exist", s.DetourID)
+			}
+			hasDetour = true
+			var inTags []string
+			if s.Tag != "" {
+				inTags = append(inTags, s.Tag)
+			}
+			if !dnsOutClaimed {
+				inTags = append(inTags, "dns-out")
+				dnsOutClaimed = true
+			}
+			ruleTag := "dns-detour"
+			if s.Tag != "" {
+				ruleTag = "dns-detour:" + s.Tag
+			}
+			dr := obj{"type": "field", "inboundTag": inTags, "ruleTag": ruleTag}
+			if balancers[s.DetourID] {
+				dr["balancerTag"] = s.DetourID
+			} else {
+				dr["outboundTag"] = s.DetourID
+			}
+			detourRules = append(detourRules, dr)
+		}
 		servers = append(servers, entry)
 	}
 	out := obj{"servers": servers, "disableCache": d.DisableCache}
+	if hasDetour {
+		out["tag"] = "dns-out"
+	}
 	for k, on := range map[string]bool{"serveStale": d.ServeStale, "enableParallelQuery": d.ParallelQuery,
 		"disableFallback": d.DisableFallback, "disableFallbackIfMatch": d.DisableFallbackIfMatch, "useSystemHosts": d.UseSystemHosts} {
 		if on {
@@ -977,17 +1069,39 @@ func (x xrayAdapter) dns(d *DNSInput, tags map[string]bool) (obj, error) {
 	if d.ClientIP != "" {
 		out["clientIp"] = d.ClientIP
 	}
-	switch d.Strategy {
-	case "ipv4_only":
-		out["queryStrategy"] = "UseIPv4"
-	case "ipv6_only":
-		out["queryStrategy"] = "UseIPv6"
-	default:
+	if conflictQS {
 		out["queryStrategy"] = "UseIP"
+	} else {
+		out["queryStrategy"] = topQS
 	}
-	if len(d.Hosts) > 0 {
+
+	hosts := map[string][]string{}
+	for _, r := range d.Rules {
+		if r.Server != "hosts" {
+			continue
+		}
+		var ips []string
+		for _, c := range r.Match.IPCIDR {
+			ip := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(c), "/32"), "/128")
+			if ip != "" && !strings.Contains(ip, "/") {
+				ips = append(ips, ip)
+			}
+		}
+		if len(ips) == 0 {
+			ips = []string{"127.0.0.1"}
+		}
+		for _, dom := range dnsDomains(r.Match, sets) {
+			hosts[dom] = ips
+		}
+	}
+	for k, v := range d.Hosts {
+		if len(v) > 0 {
+			hosts[k] = v
+		}
+	}
+	if len(hosts) > 0 {
 		h := obj{}
-		for k, v := range d.Hosts {
+		for k, v := range hosts {
 			if len(v) == 1 {
 				h[k] = v[0]
 			} else {
@@ -996,11 +1110,11 @@ func (x xrayAdapter) dns(d *DNSInput, tags map[string]bool) (obj, error) {
 		}
 		out["hosts"] = h
 	}
-	return out, nil
+	return out, detourRules, warnings, nil
 }
 
 // dnsDomains is a DNS rule's match in Xray's domain syntax.
-func dnsDomains(m model.RouteMatch) []string {
+func dnsDomains(m model.RouteMatch, sets map[string]RuleSetRef) []string {
 	var out []string
 	for _, x := range m.Domain {
 		out = append(out, "full:"+x)
@@ -1009,8 +1123,33 @@ func dnsDomains(m model.RouteMatch) []string {
 		out = append(out, "domain:"+x)
 	}
 	out = append(out, m.DomainKeyword...)
+	for _, x := range m.DomainRegex {
+		out = append(out, "regexp:"+x)
+	}
 	for _, g := range m.GeoSite {
 		out = append(out, "geosite:"+strings.ToLower(g))
+	}
+	for _, tag := range m.RuleSets {
+		rs, ok := sets[tag]
+		if !ok && sets != nil {
+			rs, ok = sets["rset-"+tag]
+		}
+		if !ok {
+			continue
+		}
+		for _, d := range rs.Domains {
+			out = append(out, "full:"+d)
+		}
+		for _, d := range rs.Suffix {
+			out = append(out, "domain:"+d)
+		}
+		out = append(out, rs.Keyword...)
+		for _, d := range rs.Regex {
+			out = append(out, "regexp:"+d)
+		}
+		if rs.Kind == "geosite" && rs.GeoCode != "" {
+			out = append(out, "geosite:"+rs.GeoCode)
+		}
 	}
 	return out
 }

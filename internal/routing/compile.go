@@ -144,7 +144,7 @@ func Compile(env *Env) *Result {
 			s.applies = len(s.inbound) > 0
 		case model.ScopeNode:
 			s.identities = c.identitiesWhere(func(r IdentityRef) bool { return r.NodeID == sid })
-			s.applies = c.nodeHere(sid)
+			s.applies = c.nodeHere(sid) && len(s.identities) > 0
 		case model.ScopePlan:
 			s.identities = c.identitiesWhere(func(r IdentityRef) bool { return contains(r.PlanIDs, sid) })
 			s.applies = len(s.identities) > 0
@@ -619,6 +619,7 @@ func (c *compiler) emitPolicy(p Policy, identities, inboundTags []string) {
 			return
 		}
 		r.Name = "default:" + p.Policy.Name
+		r.IsDefault = true
 		restrict(&r)
 		c.res.Rules = append(c.res.Rules, r)
 		c.res.Origins = append(c.res.Origins, Origin{PolicyID: p.Policy.ID, Name: r.Name, Scope: scope})

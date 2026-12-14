@@ -23,7 +23,10 @@ const showThreshold = computed(() => kind.value === 'threshold' || kind.value ==
 const showDays = computed(() => kind.value === 'days' || kind.value === 'custom')
 const showPercent = computed(() => kind.value === 'percent' || kind.value === 'custom')
 
-const OPS = ['>', '>=', '<', '<=']
+const opOptions = computed(() => {
+  const list = kind.value === 'threshold' ? ['>=', '>'] : ['>=', '>', '<=', '<']
+  return list.map((o) => ({ label: o, value: o }))
+})
 
 function set(patch: Partial<AlertCondition>) {
   const next: AlertCondition = { ...cond.value, ...patch }
@@ -49,9 +52,9 @@ const metricOptions = computed(() =>
         <NSelect
           v-if="metricOptions.length"
           size="small"
-          :value="cond.metric ?? null"
+          :value="cond.metric ?? spec?.metrics?.[0] ?? null"
           :options="metricOptions"
-          :disabled="disabled"
+          :disabled="disabled || metricOptions.length === 1"
           @update:value="(v: string) => set({ metric: v })"
         />
         <NInput v-else size="small" class="mono" :value="cond.metric ?? ''" :disabled="disabled" @update:value="(v: string) => set({ metric: v.trim() })" />
@@ -60,8 +63,8 @@ const metricOptions = computed(() =>
         <span class="text-[12px] text-ink-3">{{ t('alert.op') }}</span>
         <NSelect
           size="small"
-          :value="cond.op ?? '>'"
-          :options="OPS.map((o) => ({ label: o, value: o }))"
+          :value="cond.op ?? '>='"
+          :options="opOptions"
           :disabled="disabled"
           @update:value="(v: string) => set({ op: v })"
         />

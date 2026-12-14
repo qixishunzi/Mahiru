@@ -31,6 +31,10 @@ type Node struct {
 	Region      string          `json:"region,omitempty"`
 	CountryCode string          `json:"country_code,omitempty"`
 	Tags        []string        `json:"tags,omitempty"`
+	ServerID    string          `json:"server_id,omitempty"`
+	Type        string          `json:"type,omitempty"`
+	Enabled     *bool           `json:"enabled,omitempty"`
+	Health      string          `json:"health,omitempty"`
 	// Dialer is the name of a node or group this node must be dialed through
 	// (client side chain); "" = none.
 	Dialer string `json:"dialer,omitempty"`

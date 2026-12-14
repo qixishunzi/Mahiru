@@ -24,6 +24,8 @@ const (
 	rolloutSettle = 30 * time.Second
 	// and come back within this long after its upgrade task finished
 	rolloutVerifyTimeout = 5 * time.Minute
+	// maximum lifetime of an active rollout before auto-aborting
+	rolloutMaxTimeout = 30 * time.Minute
 )
 
 // Rollout states.
@@ -98,9 +100,16 @@ func (m *module) watchRollouts(ctx context.Context) {
 
 // step advances r as far as the servers' state allows.
 func (m *module) step(ctx context.Context, r *Rollout, now time.Time) {
+	if r == nil || !r.Active() {
+		return
+	}
 	fail := func(msg string) {
 		r.State, r.Error, r.Finished = RolloutFailed, msg, &now
 		m.saveRollout(r)
+	}
+	if !r.Started.IsZero() && now.Sub(r.Started) > rolloutMaxTimeout {
+		fail("agent rollout timed out")
+		return
 	}
 	switch r.State {
 	case RolloutFirst:
@@ -127,6 +136,11 @@ func (m *module) step(ctx context.Context, r *Rollout, now time.Time) {
 			r.Healthy = &now
 			m.saveRollout(r)
 		case ok && now.Sub(*r.Healthy) >= rolloutSettle:
+			if len(r.Rest) == 0 {
+				r.State, r.Finished = RolloutDone, &now
+				m.saveRollout(r)
+				return
+			}
 			r.State = RolloutRest
 			for _, sid := range r.Rest {
 				t, err := server.CreateTask(ctx, m.d, sid, agentUpgradeKind, r.Params[sid], 900, 2, nil, r.By)
@@ -136,8 +150,9 @@ func (m *module) step(ctx context.Context, r *Rollout, now time.Time) {
 				}
 				r.RestTasks = append(r.RestTasks, t.ID)
 			}
-			if len(r.Rest) == 0 {
-				r.State, r.Finished = RolloutDone, &now
+			if len(r.RestTasks) == 0 {
+				fail("failed to create upgrade tasks for remaining servers")
+				return
 			}
 			m.saveRollout(r)
 		case !ok && r.Healthy != nil:
@@ -148,9 +163,19 @@ func (m *module) step(ctx context.Context, r *Rollout, now time.Time) {
 			fail(fmt.Sprintf("%s did not come back healthy after the upgrade: %s", r.FirstName, why))
 		}
 	case RolloutRest:
+		if len(r.RestTasks) == 0 {
+			fail("no upgrade tasks exist for remaining servers")
+			return
+		}
 		var tasks []model.AgentTask
 		m.d.DB.Select("id", "status").Where("id IN ?", r.RestTasks).Find(&tasks)
-		done, failed := 0, 0
+		if len(tasks) == 0 {
+			fail("the remaining servers' upgrade tasks are gone")
+			return
+		}
+		// Any missing DB task row counts as finished + failed so the rollout cannot wedge.
+		missing := len(r.RestTasks) - len(tasks)
+		done, failed := missing, missing
 		for _, t := range tasks {
 			switch t.Status {
 			case model.TaskSucceeded:

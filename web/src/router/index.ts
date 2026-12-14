@@ -27,13 +27,13 @@ router.beforeEach(async (to) => {
     // The panel is unreachable; let the page render its own error state.
   }
   if (!initialized && to.name !== 'setup') return { name: 'setup' }
-  if (initialized && to.name === 'setup') return { name: 'admin-login' }
+  if (initialized && to.name === 'setup') return { name: 'user-login' }
 
   const realm = to.matched.find((r) => r.meta.realm && r.meta.realm !== 'public')?.meta.realm
   if (realm === 'admin') {
     const auth = useAuthStore()
     const me = await auth.fetchMe().catch(() => null)
-    if (!me) return { name: 'admin-login', query: { redirect: to.fullPath } }
+    if (!me) return { name: 'user-login', query: { redirect: to.fullPath } }
     // a section opened on a tab this admin cannot see lands on one they can
     const name = typeof to.name === 'string' ? to.name : null
     const fallback = permittedFallback(name, auth.permissions)
@@ -47,9 +47,27 @@ router.beforeEach(async (to) => {
     const ua = useUserAuthStore()
     const u = await ua.fetchMe().catch(() => null)
     if (!u) return { name: 'user-login', query: { redirect: to.fullPath } }
-  } else if (to.name === 'admin-login') {
-    const auth = useAuthStore()
-    if (auth.me) return { name: 'dashboard' }
+  } else if (to.name === 'user-login' && !to.query.switch) {
+    const redirect = typeof to.query.redirect === 'string' ? to.query.redirect : ''
+    if (redirect.startsWith('/admin')) {
+      const auth = useAuthStore()
+      const me = await auth.fetchMe().catch(() => null)
+      if (me) return redirect
+    } else if (redirect.startsWith('/user')) {
+      const ua = useUserAuthStore()
+      const u = await ua.fetchMe().catch(() => null)
+      if (u) return redirect
+    } else {
+      const auth = useAuthStore()
+      const me = await auth.fetchMe().catch(() => null)
+      if (me) {
+        const landing = landingRoute(auth.permissions)
+        return { name: landing || 'dashboard' }
+      }
+      const ua = useUserAuthStore()
+      const u = await ua.fetchMe().catch(() => null)
+      if (u) return { name: 'user-home' }
+    }
   }
   return true
 })

@@ -7,8 +7,10 @@ import (
 )
 
 // serverScoped resources invalidate only the server they belong to.
+// Note: "inbounds" is intentionally NOT serverScoped because entry servers
+// reference landing servers' inbounds via OutboundLanding / OutboundNode / ForwardRule.
 var serverScoped = map[string]bool{
-	"servers": true, "core-instances": true, "inbounds": true, "forward-rules": true, "wireguard-interfaces": true,
+	"servers": true, "core-instances": true, "forward-rules": true, "wireguard-interfaces": true,
 	"nginx-services": true, "server-addresses": true,
 }
 

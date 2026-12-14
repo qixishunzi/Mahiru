@@ -4,6 +4,8 @@ package admin
 
 import (
 	"errors"
+	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -104,6 +106,7 @@ func Register(d *deps.Deps) {
 		Fields: []crud.Field{
 			{Name: "username", Type: crud.TString, Required: true, List: true, Search: true, Sort: true, Immutable: true},
 			{Name: "email", Type: crud.TString, List: true, Search: true},
+			{Name: "role_id", Type: crud.TRef, Ref: "roles", List: true, Filter: true},
 			{Name: "status", Type: crud.TEnum, Enum: []string{"active", "disabled"}, List: true, Filter: true},
 			{Name: "totp_enabled", Type: crud.TBool, List: true, ReadOnly: true},
 			{Name: "last_login_at", Type: crud.TTime, List: true, ReadOnly: true, Sort: true},
@@ -112,8 +115,13 @@ func Register(d *deps.Deps) {
 		},
 		Defaults: func(c *crud.Ctx, a *model.Admin) { a.Status = model.StatusActive },
 		Validate: func(c *crud.Ctx, a *model.Admin, old *model.Admin) error {
+			if old != nil {
+				if err := checkOutranks(c.DB, c.P, old); err != nil {
+					return err
+				}
+			}
 			// accounts are users or administrators: a new administrator gets
-			// full access (the role system stays underneath, not in the UI)
+			// full access when role_id is omitted
 			if a.RoleID == "" {
 				if old != nil {
 					a.RoleID = old.RoleID
@@ -124,6 +132,9 @@ func Register(d *deps.Deps) {
 					}
 					a.RoleID = super.ID
 				}
+			}
+			if old != nil && old.ID == c.P.ID && a.RoleID != old.RoleID {
+				return httpx.BadRequest("you cannot change your own role")
 			}
 			var role model.Role
 			if err := c.DB.Where("id = ?", a.RoleID).Take(&role).Error; err != nil {
@@ -198,11 +209,20 @@ func Register(d *deps.Deps) {
 		},
 		Validate: func(c *crud.Ctx, t *model.APIToken, old *model.APIToken) error {
 			if old != nil {
+				if c.P != nil && c.P.TokenID != "" && c.P.TokenID == old.ID {
+					return httpx.Forbidden("an API token cannot modify itself")
+				}
 				if err := canManageToken(c.P, old); err != nil {
 					return err
 				}
 			}
-			return checkScopes(c.P, t.Scopes.V)
+			if t.MCP && (old == nil || !old.MCP) && !c.P.Has("mcp:write") {
+				return httpx.Forbidden("missing permission mcp:write")
+			}
+			if err := checkScopes(c.P, t.Scopes.V); err != nil {
+				return err
+			}
+			return checkTokenRestrictions(c.DB, c.P, t)
 		},
 		BeforeDelete: func(c *crud.Ctx, tx *gorm.DB, t *model.APIToken) error {
 			return canManageToken(c.P, t)
@@ -238,6 +258,84 @@ func checkScopes(p *auth.Principal, scopes []string) error {
 		}
 	}
 	return nil
+}
+
+// requireSession refuses API tokens on session-only account management endpoints.
+func requireSession(p *auth.Principal) error {
+	if p == nil || p.TokenID != "" {
+		return httpx.Forbidden("session authentication required")
+	}
+	return nil
+}
+
+// checkTokenRestrictions ensures an API token caller cannot create or edit
+// another API token with looser rate limits, CIDR bounds, or expiry than
+// the calling token itself.
+func checkTokenRestrictions(db *gorm.DB, p *auth.Principal, t *model.APIToken) error {
+	if p == nil || p.TokenID == "" {
+		return nil
+	}
+	var caller model.APIToken
+	if err := db.Where("id = ?", p.TokenID).Take(&caller).Error; err != nil {
+		return httpx.Forbidden("caller API token not found")
+	}
+	if caller.RatePerMin > 0 && (t.RatePerMin <= 0 || t.RatePerMin > caller.RatePerMin) {
+		return httpx.Forbidden("cannot set rate_per_min looser than caller token")
+	}
+	if caller.ExpiresAt != nil && (t.ExpiresAt == nil || t.ExpiresAt.After(*caller.ExpiresAt)) {
+		return httpx.Forbidden("cannot set expires_at later than caller token")
+	}
+	if len(caller.AllowedCIDRs.V) > 0 && (len(t.AllowedCIDRs.V) == 0 || !cidrsSubset(t.AllowedCIDRs.V, caller.AllowedCIDRs.V)) {
+		return httpx.Forbidden("cannot set allowed_cidrs looser than caller token")
+	}
+	return nil
+}
+
+func parsePrefixOrAddr(s string) (netip.Prefix, bool) {
+	s = strings.TrimSpace(s)
+	if p, err := netip.ParsePrefix(s); err == nil {
+		addr := p.Addr().Unmap()
+		if addr != p.Addr() && p.Bits() >= 96 {
+			return netip.PrefixFrom(addr, p.Bits()-96).Masked(), true
+		}
+		return p.Masked(), true
+	}
+	if a, err := netip.ParseAddr(s); err == nil {
+		a = a.Unmap()
+		return netip.PrefixFrom(a, a.BitLen()), true
+	}
+	return netip.Prefix{}, false
+}
+
+func cidrsSubset(child, parent []string) bool {
+	if len(child) == 0 {
+		return false
+	}
+	parents := make([]netip.Prefix, 0, len(parent))
+	for _, s := range parent {
+		p, ok := parsePrefixOrAddr(s)
+		if !ok {
+			return false
+		}
+		parents = append(parents, p)
+	}
+	for _, s := range child {
+		cp, ok := parsePrefixOrAddr(s)
+		if !ok {
+			return false
+		}
+		covered := false
+		for _, pp := range parents {
+			if pp.Addr().BitLen() == cp.Addr().BitLen() && pp.Bits() <= cp.Bits() && pp.Contains(cp.Addr()) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			return false
+		}
+	}
+	return true
 }
 
 // isSessionSuperAdmin reports whether p is a super administrator signed in
@@ -350,6 +448,9 @@ func (m *module) sharedLogin(c *gin.Context) error {
 
 func (m *module) logout(c *gin.Context) error {
 	p := auth.FromGin(c)
+	if err := requireSession(p); err != nil {
+		return err
+	}
 	if p.SessionID != "" {
 		_ = m.d.Auth.Logout(p.SessionID)
 	}
@@ -374,8 +475,8 @@ func (m *module) me(c *gin.Context) error {
 
 func (m *module) changePassword(c *gin.Context) error {
 	p := auth.FromGin(c)
-	if p.TokenID != "" {
-		return httpx.Forbidden("not available for API tokens")
+	if err := requireSession(p); err != nil {
+		return err
 	}
 	var in struct {
 		Current string `json:"current_password"`
@@ -450,8 +551,8 @@ func (m *module) resetAdminPassword(c *gin.Context) error {
 
 func (m *module) totpSetup(c *gin.Context) error {
 	p := auth.FromGin(c)
-	if p.TokenID != "" {
-		return httpx.Forbidden("not available for API tokens")
+	if err := requireSession(p); err != nil {
+		return err
 	}
 	var a model.Admin
 	if err := m.d.DB.Where("id = ?", p.ID).Take(&a).Error; err != nil {
@@ -474,6 +575,9 @@ func (m *module) totpSetup(c *gin.Context) error {
 
 func (m *module) totpEnable(c *gin.Context) error {
 	p := auth.FromGin(c)
+	if err := requireSession(p); err != nil {
+		return err
+	}
 	var in struct {
 		Code string `json:"code"`
 	}
@@ -502,6 +606,9 @@ func (m *module) totpEnable(c *gin.Context) error {
 
 func (m *module) totpDisable(c *gin.Context) error {
 	p := auth.FromGin(c)
+	if err := requireSession(p); err != nil {
+		return err
+	}
 	var in struct {
 		Password string `json:"password"`
 		Code     string `json:"code"`
@@ -530,6 +637,9 @@ func (m *module) totpDisable(c *gin.Context) error {
 
 func (m *module) sessions(c *gin.Context) error {
 	p := auth.FromGin(c)
+	if err := requireSession(p); err != nil {
+		return err
+	}
 	var list []model.Session
 	if err := m.d.DB.Where("subject_kind = ? AND subject_id = ? AND expires_at > ?", auth.KindAdmin, p.ID, time.Now().UTC()).
 		Order("last_seen_at desc").Find(&list).Error; err != nil {
@@ -549,6 +659,9 @@ func (m *module) sessions(c *gin.Context) error {
 
 func (m *module) revokeSession(c *gin.Context) error {
 	p := auth.FromGin(c)
+	if err := requireSession(p); err != nil {
+		return err
+	}
 	res := m.d.DB.Where("id = ? AND subject_kind = ? AND subject_id = ?", c.Param("id"), auth.KindAdmin, p.ID).Delete(&model.Session{})
 	if res.Error != nil {
 		return res.Error
@@ -629,11 +742,17 @@ func (m *module) issueToken(c *gin.Context) error {
 	if in.Name == "" {
 		return httpx.InvalidField("name", "is required")
 	}
+	if in.MCP && !p.Has("mcp:write") {
+		return httpx.Forbidden("missing permission mcp:write")
+	}
 	if err := checkScopes(p, in.Scopes); err != nil {
 		return err
 	}
 	t := &model.APIToken{Name: in.Name, AdminID: p.ID, Scopes: model.J(in.Scopes), ExpiresAt: in.ExpiresAt,
 		AllowedCIDRs: model.J(in.AllowedCIDRs), RatePerMin: in.RatePerMin, MCP: in.MCP}
+	if err := checkTokenRestrictions(m.d.DB, p, t); err != nil {
+		return err
+	}
 	plain, err := m.d.Auth.IssueAPIToken(t)
 	audit.Record(c.Request.Context(), m.d.DB, audit.Entry{Action: "api-tokens.create", ResourceType: "api-tokens", ResourceID: t.ID, Summary: in.Name, Err: err})
 	if err != nil {
@@ -678,6 +797,12 @@ func (m *module) rotateToken(c *gin.Context) error {
 	}
 	// the new token carries the old one's scopes: never more than the caller holds
 	if err := checkScopes(p, old.Scopes.V); err != nil {
+		return err
+	}
+	if old.MCP && !p.Has("mcp:write") {
+		return httpx.Forbidden("missing permission mcp:write")
+	}
+	if err := checkTokenRestrictions(m.d.DB, p, &old); err != nil {
 		return err
 	}
 	if old.RevokedAt != nil {

@@ -4,10 +4,19 @@ import { useI18n } from 'vue-i18n'
 import { NButton, NDataTable, NInput, NModal, NRadioButton, NRadioGroup, NSelect, NSpin, NTooltip, type DataTableColumns } from 'naive-ui'
 import { Gauge, History, Search, Zap } from '@lucide/vue'
 import { adminApi } from '@/api'
+import { speedtestApi } from '@/api/ops'
 import { resourceApi } from '@/api/resources'
 import type { Node, Server, SpeedtestResult } from '@/api/types'
 import { reportError } from '@/services/feedback'
+import { useBreakpoint } from '@/composables/useBreakpoint'
 import { formatDateTime, formatLatency, formatLimitRate } from '@/utils/format'
+import { stackColumns } from '@/utils/stackColumns'
+import AppDialog from '@/components/common/AppDialog.vue'
+import AsyncState from '@/components/common/AsyncState.vue'
+import RefLink from '@/components/common/RefLink.vue'
+import StatusTag from '@/components/common/StatusTag.vue'
+import TimeText from '@/components/common/TimeText.vue'
+import { speedKindLabel } from '@/components/ops/labels'
 import { countryFlag, protocolName } from './display'
 import {
   PANEL_SOURCE,
@@ -21,12 +30,9 @@ import {
   type SpeedMode,
 } from './useSpeedWorkbench'
 
-// 节点测速: every node in one table. Speed = a timed download through the
-// node (plus latency), latency = three requests to Cloudflare's 204 page
-// (the mean of the fastest two); both report the exit IP. Tests run from the
-// panel itself or from a server; one source runs them one after another.
-const emit = defineEmits<{ history: [nodeId: string] }>()
+defineEmits<{ history: [nodeId: string] }>()
 const { t } = useI18n()
+const { isMobile } = useBreakpoint()
 
 const nodes = shallowRef<Node[]>([])
 const servers = shallowRef<Server[]>([])
@@ -34,6 +40,72 @@ const panelSource = ref<{ available: boolean; reason: string }>({ available: fal
 const checked = ref<string[]>([])
 const search = ref('')
 const loading = ref(false)
+
+// --- per-node history dialog ------------------------------------------------
+const historyShow = ref(false)
+const historyNode = shallowRef<Node | null>(null)
+const historyRows = shallowRef<SpeedtestResult[]>([])
+const historyLoading = ref(false)
+const historyError = shallowRef<unknown>(null)
+
+async function loadNodeHistory() {
+  const n = historyNode.value
+  if (!n) return
+  historyLoading.value = true
+  historyError.value = null
+  try {
+    historyRows.value = (await speedtestApi.results({ target_id: n.id, page_size: 100 })).items
+  } catch (e) {
+    historyError.value = e
+  } finally {
+    historyLoading.value = false
+  }
+}
+
+function openNodeHistory(n: Node) {
+  historyNode.value = n
+  historyRows.value = []
+  historyShow.value = true
+  void loadNodeHistory()
+}
+
+function historyModeLabel(r: SpeedtestResult): string {
+  const mode = r.detail?.mode
+  if (mode === 'speed') return r.detail?.threads ? `${t('nspd.speed')} · ${t('nspd.threadsN', { n: r.detail.threads })}` : t('nspd.speed')
+  if (mode === 'latency') return t('nspd.latency')
+  return speedKindLabel(r.kind)
+}
+
+const historyColumns = computed<DataTableColumns<SpeedtestResult>>(() => [
+  { key: 'at', title: t('spd.at'), width: 120, render: (r) => h(TimeText, { value: r.at }) },
+  { key: 'kind', title: t('spd.kind'), width: 130, render: (r) => historyModeLabel(r) },
+  {
+    key: 'server_id',
+    title: t('nspd.source'),
+    minWidth: 130,
+    render: (r) => (r.server_id ? h(RefLink, { resource: 'servers', id: r.server_id }) : h('span', t('nspd.panelSource'))),
+  },
+  { key: 'ok', title: t('spd.ok'), width: 84, render: (r) => h(StatusTag, { value: r.ok ? 'succeeded' : 'failed' }) },
+  {
+    key: 'down_bps',
+    title: t('nspd.speed'),
+    width: 110,
+    render: (r) => h('span', { class: 'num' }, r.ok && r.down_bps > 0 ? formatLimitRate(r.down_bps, '—') : '—'),
+  },
+  {
+    key: 'latency_ms',
+    title: t('spd.latency'),
+    width: 90,
+    render: (r) => h('span', { class: 'num' }, r.ok && r.latency_ms > 0 ? formatLatency(r.latency_ms) : '—'),
+  },
+  { key: 'egress_ip', title: t('spd.egress'), width: 130, render: (r) => h('span', { class: 'mono text-[12px]' }, r.egress_ip || '—') },
+  {
+    key: 'error',
+    title: t('spd.error'),
+    minWidth: 150,
+    render: (r) => (r.error ? h('span', { class: 'block max-w-[240px] truncate text-bad', title: r.error }, r.error) : h('span', { class: 'text-ink-3' }, '—')),
+  },
+])
 
 const serverName = computed(() => new Map(servers.value.map((s) => [s.id, s.name])))
 
@@ -109,10 +181,14 @@ function valueCell(m: Measure | undefined, value: (r: SpeedtestResult) => string
   if (m?.state === 'running') return h(NSpin, { size: 14 })
   const r = m?.result
   if (m?.state === 'error' || (r && !r.ok)) {
-    return h(NTooltip, { style: { maxWidth: '360px' } }, {
-      trigger: () => h('span', { class: 'cursor-help text-[12.5px] text-bad underline decoration-dotted' }, t('nspd.failed')),
-      default: () => errorText(m!),
-    })
+    return h(
+      NTooltip,
+      { style: { maxWidth: '360px' } },
+      {
+        trigger: () => h('span', { class: 'cursor-help text-[12.5px] text-bad underline decoration-dotted' }, t('nspd.failed')),
+        default: () => errorText(m!),
+      },
+    )
   }
   if (!r) return h('span', { class: 'text-ink-3' }, '—')
   const extra = r.detail?.threads ? ` · ${t('nspd.threadsN', { n: r.detail.threads })}` : ''
@@ -193,17 +269,20 @@ const columns = computed<DataTableColumns<Node>>(() => [
     key: 'history',
     title: '',
     width: 44,
-    render: (n) => actionButton(History, t('nspd.history'), false, () => emit('history', n.id), 'text-ink-2'),
+    render: (n) => actionButton(History, t('nspd.history'), false, () => openNodeHistory(n), 'text-ink-2'),
   },
 ])
 
 const running = computed(() => anyRunning())
-const runningCount = computed(() => Object.keys(workbench.nodes).filter((id) => {
-  const m = workbench.nodes[id]!
-  return m.latency.state === 'running' || m.speed.state === 'running'
-}).length)
+const runningCount = computed(() =>
+  Object.keys(workbench.nodes).filter((id) => {
+    const m = workbench.nodes[id]!
+    return m.latency.state === 'running' || m.speed.state === 'running'
+  }).length,
+)
 
 function collapse() {
+  if (historyShow.value) return
   workbench.show = false
   workbench.collapsed = true
 }
@@ -222,6 +301,7 @@ function reopen() {
   <NModal
     :show="workbench.show"
     preset="card"
+    class="bg-surface"
     :title="t('nspd.title')"
     style="width: min(1080px, calc(100vw - 32px))"
     :bordered="false"
@@ -232,23 +312,24 @@ function reopen() {
     @update:show="close"
   >
     <div class="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-      <label class="flex items-center gap-2 text-[13px]">
+      <div class="flex items-center gap-2 text-[13px]">
         <span class="text-ink-2">{{ t('nspd.source') }}</span>
         <NSelect
           v-model:value="workbench.source"
           :options="sourceOptions"
+          :aria-label="t('nspd.source')"
           size="small"
           style="width: 200px"
           :consistent-menu-width="false"
         />
-      </label>
-      <label class="flex items-center gap-2 text-[13px]">
+      </div>
+      <div class="flex items-center gap-2 text-[13px]" role="group" :aria-label="t('nspd.threads')">
         <span class="text-ink-2">{{ t('nspd.threads') }}</span>
-        <NRadioGroup v-model:value="workbench.threads" size="small">
+        <NRadioGroup v-model:value="workbench.threads" size="small" name="nspd-threads">
           <NRadioButton :value="1" :label="t('nspd.single')" />
           <NRadioButton :value="8" :label="t('nspd.multi')" />
         </NRadioGroup>
-      </label>
+      </div>
       <NInput v-model:value="search" size="small" clearable :placeholder="t('common.search')" style="width: 180px" class="ml-auto">
         <template #prefix><Search :size="14" class="text-ink-3" /></template>
       </NInput>
@@ -263,9 +344,9 @@ function reopen() {
       :row-key="(n: Node) => n.id"
       :loading="loading && !nodes.length"
       size="small"
-      :max-height="'min(56vh, 560px)'"
+      :max-height="520"
       :scroll-x="680"
-      virtual-scroll
+      :pagination="rows.length > 100 ? { pageSize: 100, simple: isMobile } : false"
     />
     <div class="mt-3 flex flex-wrap items-center gap-2">
       <span class="ml-auto" />
@@ -280,6 +361,35 @@ function reopen() {
       </NButton>
     </div>
   </NModal>
+
+  <AppDialog
+    v-model:show="historyShow"
+    :title="historyNode ? `${t('nspd.history')} · ${historyNode.name}` : t('nspd.history')"
+    :width="900"
+  >
+    <AsyncState
+      :loading="historyLoading && !historyRows.length"
+      :error="historyError"
+      :empty="!historyLoading && !historyError && !historyRows.length"
+      :empty-title="t('nspd.noHistory')"
+      empty-hint=""
+      path="/api/v1/admin/speedtest-results"
+      compact
+      @retry="loadNodeHistory"
+    >
+      <NDataTable
+        size="small"
+        :bordered="false"
+        :columns="isMobile ? stackColumns(historyColumns) : historyColumns"
+        :data="historyRows"
+        :row-key="(r: SpeedtestResult) => r.id"
+        :scroll-x="isMobile ? undefined : 880"
+        table-layout="fixed"
+        :max-height="460"
+      />
+    </AsyncState>
+  </AppDialog>
+
   <button
     v-if="workbench.collapsed && !workbench.show"
     type="button"

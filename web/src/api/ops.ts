@@ -156,9 +156,9 @@ export const serverApi = {
     adminApi.get<ServerInterface[] | null>(`/servers/${enc(id)}/interfaces`, undefined, { signal }).then((v) => v ?? []),
   bundlePreview: (id: string, signal?: AbortSignal) =>
     adminApi.get<BundlePreview>(`/servers/${enc(id)}/bundle-preview`, undefined, { signal }),
-  /** Agent log ring buffer — exists in internal/server, not listed in API.md. */
-  agentLogs: (id: string, signal?: AbortSignal) =>
-    adminApi.get<{ lines: string[] | null }>(`/servers/${enc(id)}/logs`, undefined, { signal }),
+  /** Agent or Xray error log ring buffer (`?source=agent|xray`). */
+  agentLogs: (id: string, source: 'agent' | 'xray' = 'agent', signal?: AbortSignal) =>
+    adminApi.get<{ lines: string[] | null }>(`/servers/${enc(id)}/logs`, { source }, { signal }),
   xray: (id: string, signal?: AbortSignal) => adminApi.get<XraySettings>(`/servers/${enc(id)}/xray`, undefined, { signal }),
   saveXray: (id: string, input: XrayInput) => adminApi.put<XraySettings>(`/servers/${enc(id)}/xray`, input),
   createTask: (id: string, input: TaskCreateInput) => adminApi.post<AgentTask>(`/servers/${enc(id)}/tasks`, input),
@@ -189,11 +189,8 @@ export const SPEEDTEST_KINDS = [
   'tcp_ping',
   'http',
   'https',
-  'icmp',
-  'proxy',
   'download',
-  'upload',
-  'udp',
+  'proxy',
   'egress',
   'traceroute',
   'mtr',

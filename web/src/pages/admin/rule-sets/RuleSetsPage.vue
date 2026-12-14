@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, h, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NInput } from 'naive-ui'
+import { NInput, NSelect } from 'naive-ui'
 import { Copy, History, RefreshCw } from '@lucide/vue'
 import type { ResourceRow, RuleSet } from '@/api/types'
 import { configApi } from '@/api/config'
@@ -19,8 +19,9 @@ const { t } = useI18n()
 const auth = useAuthStore()
 
 const KINDS = ['domain', 'ip', 'mixed', 'geoip', 'geosite', 'asn']
-const SOURCES = ['inline', 'remote', 'builtin']
-const FORMATS = ['text', 'yaml', 'json', 'srs', 'mrs']
+const SOURCES = ['inline', 'remote']
+const INLINE_FORMATS = ['text', 'yaml']
+const REMOTE_FORMATS = ['text', 'yaml', 'srs', 'mrs']
 const opts = (list: string[]) => list.map((v) => ({ label: enumLabel(v), value: v }))
 
 const page = ref<InstanceType<typeof ResourcePage> | null>(null)
@@ -46,8 +47,31 @@ const overrides = computed<ResourceOverrides>(() => ({
   },
   form: {
     kind: { options: opts(KINDS) },
-    source: { options: opts(SOURCES) },
-    format: { options: opts(FORMATS) },
+    source: {
+      half: true,
+      render: ({ model, mode, field }) =>
+        h(NSelect, {
+          value: String(model.source || 'inline'),
+          options: opts(SOURCES),
+          disabled: mode === 'edit' && !!field.immutable,
+          'onUpdate:value': (v: string) => {
+            model.source = v
+            if (v === 'inline' && !INLINE_FORMATS.includes(String(model.format ?? ''))) {
+              model.format = 'text'
+            }
+          },
+        }),
+    },
+    format: {
+      half: true,
+      render: ({ model, mode, field }) =>
+        h(NSelect, {
+          value: String(model.format || 'text'),
+          options: opts(model.source === 'inline' ? INLINE_FORMATS : REMOTE_FORMATS),
+          disabled: mode === 'edit' && !!field.immutable,
+          'onUpdate:value': (v: string) => (model.format = v),
+        }),
+    },
     url: { hidden: ({ model }) => model.source !== 'remote', help: t('rset.urlHint') },
     interval_hours: { hidden: ({ model }) => model.source !== 'remote' },
     expected_sha256: { hidden: ({ model }) => model.source !== 'remote', help: t('rset.sha256Hint') },

@@ -21,7 +21,11 @@ ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
-ReadWritePaths=/var/lib/mahiru /var/log/mahiru
+StateDirectory=mahiru
+StateDirectoryMode=0700
+LogsDirectory=mahiru
+LogsDirectoryMode=0750
+ReadWritePaths=/var/lib/mahiru -/var/log/mahiru
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 

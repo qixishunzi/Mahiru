@@ -330,6 +330,8 @@ export default {
     conns: 'Connections',
     swap: 'Swap',
     noLiveMetrics: 'The agent has not reported resource metrics yet',
+    missingPublicIpWarn:
+      'This online server has no public IPv4 / IPv6 or connect address configured, so client connection addresses will be empty; fill it in server settings or on the node.',
     capNftables: 'nftables',
     capTc: 'tc rate limiting',
     capWireguard: 'WireGuard',
@@ -508,6 +510,8 @@ export default {
     error: 'Error',
     summaryOk: '{ok} of {total} succeeded',
     avgLatency: 'Average latency {v}',
+    allFailed: 'All failed',
+    partialFailed: '{n} failed',
     needTarget: 'Add at least one target',
     kinds: {
       tcp_ping: 'TCP connect latency',
@@ -532,6 +536,9 @@ export default {
   },
   logs: {
     tabAgent: 'Agent log',
+    sourceAgent: 'Agent log',
+    sourceXray: 'Xray error log',
+    changed: 'Updated',
     pickServer: 'Choose a server',
     lastN: 'Last {n}',
     levels: {

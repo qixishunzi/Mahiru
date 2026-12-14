@@ -73,8 +73,11 @@ func Local(t time.Time) time.Time { return t.In(Loc()) }
 func DayKey(t time.Time) string { return t.In(Loc()).Format("2006-01-02") }
 
 // HourStart is the start of t's hour in the panel's time zone (for zones
-// with half-hour offsets this is not the UTC hour).
+// with half-hour offsets this is not the UTC hour; preserving t's zone offset
+// keeps both hours of an autumn DST fall-back distinct and monotonic).
 func HourStart(t time.Time) time.Time {
-	l := t.In(Loc())
-	return time.Date(l.Year(), l.Month(), l.Day(), l.Hour(), 0, 0, 0, Loc())
+	loc := Loc()
+	l := t.In(loc)
+	name, off := l.Zone()
+	return time.Date(l.Year(), l.Month(), l.Day(), l.Hour(), 0, 0, 0, time.FixedZone(name, off)).In(loc)
 }

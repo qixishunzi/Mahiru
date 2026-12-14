@@ -28,6 +28,8 @@ export default {
     add: 'Add',
     quickAdd: 'Quick add',
     pickNode: 'Choose a node',
+    pickNodeEmpty:
+      'No eligible nodes available. Routing target nodes must be hosted on another server or be external nodes (inbound nodes on this same server cannot be outbound targets of themselves).',
     customRule: 'Custom rule',
     quick: {
       noBt: 'Block BitTorrent',

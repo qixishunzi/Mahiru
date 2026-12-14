@@ -11,6 +11,7 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -133,7 +134,20 @@ var tools = []tool{
 				m.d.DB.Model(&model.Node{}).Where("server_id = ?", sid).Count(&nodes)
 				return map[string]any{"preview": true, "affected_nodes": nodes, "note": "call again with confirm=true to apply"}, nil
 			}
-			return nil, m.d.DB.Model(&model.Server{}).Where("id = ?", sid).Update("maintenance", on).Error
+			res := m.d.DB.Model(&model.Server{}).Where("id = ?", sid).Update("maintenance", on)
+			if res.Error != nil {
+				return nil, res.Error
+			}
+			if res.RowsAffected == 0 {
+				return nil, fmt.Errorf("server not found")
+			}
+			if m.d.Desired != nil {
+				m.d.Desired.InvalidateAll()
+			}
+			if m.d.Bus != nil {
+				m.d.Bus.Publish("resource.servers", map[string]any{"id": sid, "action": "update"})
+			}
+			return nil, nil
 		}},
 	{Name: "mahiru_delete_node", Description: "Delete a node (shows references first).", InputSchema: obj(map[string]any{"node_id": str("node id"), "confirm": map[string]any{"type": "boolean"}}, "node_id"),
 		perm: "nodes:write", write: true, risky: true,
@@ -155,7 +169,14 @@ var tools = []tool{
 				_, err := cascade.DeleteNode(tx, &n)
 				return err
 			})
-			m.d.Desired.InvalidateAll()
+			if err == nil {
+				if m.d.Desired != nil {
+					m.d.Desired.InvalidateAll()
+				}
+				if m.d.Bus != nil {
+					m.d.Bus.Publish("resource.nodes", map[string]any{"id": nid, "action": "delete"})
+				}
+			}
 			return map[string]any{"deleted": err == nil}, err
 		}},
 }
@@ -181,6 +202,7 @@ func (m *module) serve(c *gin.Context) {
 		c.JSON(403, gin.H{"error": gin.H{"code": "forbidden", "message": "an API token with MCP access is required"}})
 		return
 	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
 	var req rpcReq
 	if err := json.NewDecoder(c.Request.Body).Decode(&req); err != nil {
 		rpcErr(c, nil, -32700, "parse error")

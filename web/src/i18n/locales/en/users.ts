@@ -58,7 +58,7 @@ export default {
       tabSettings: 'Settings',
     },
     subtitle: 'Manage user accounts, entitlements, proxy credentials and traffic. Expired, exhausted or banned users lose access on the proxy servers.',
-    groupsSubtitle: 'User groups can be used in routing rules, dedicated exits and announcement audiences.',
+    groupsSubtitle: 'Users and plans can be targeted in routing rules, dedicated exits and announcement audiences.',
     columns: {
       plans: 'Plans',
       quota: 'Quota',
@@ -253,7 +253,7 @@ export default {
     live: {
       tab: 'Live',
       history: 'History',
-      noneOn: 'No server has traffic monitoring on yet; switch it on above',
+      noneOn: 'No server has traffic monitoring on yet; click "Monitored servers" above to select servers to monitor',
       waiting: 'Waiting for data',
       offline: 'Server offline',
       none: 'No open connections',

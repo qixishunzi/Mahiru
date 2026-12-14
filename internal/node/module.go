@@ -129,7 +129,9 @@ func Register(d *deps.Deps) {
 		References: func(db *gorm.DB, gid string) ([]httpx.Reference, error) {
 			var out []httpx.Reference
 			var plans []model.Plan
-			db.Where("node_group_ids LIKE ?", "%\""+gid+"\"%").Limit(20).Find(&plans)
+			if err := db.Where("CAST(node_group_ids AS TEXT) LIKE ?", "%\""+gid+"\"%").Limit(20).Find(&plans).Error; err != nil {
+				return nil, err
+			}
 			for _, p := range plans {
 				out = append(out, httpx.Reference{Type: "plans", ID: p.ID, Name: p.Name})
 			}
@@ -235,7 +237,7 @@ func checkUserRouting(db *gorm.DB, ib *model.Inbound) error {
 func References(db *gorm.DB, nid string) ([]httpx.Reference, error) {
 	// plans, groups, per-node limits and routing through the node are
 	// unlinked when it is deleted; only what is built on it blocks
-	return cascade.NodeBlockers(db, nid, nil), nil
+	return cascade.NodeBlockersErr(db, nid, nil)
 }
 
 // beforeDelete deletes what exists only for the node (its inbound, its relay
@@ -461,10 +463,10 @@ func (m *module) relations(c *gin.Context) error {
 	m.d.DB.Select("id", "name", "type").Where("parent_node_id = ? OR target_node_id = ?", n.ID, n.ID).Find(&children)
 	out["children"] = children
 	var plans []model.Plan
-	m.d.DB.Select("id", "name").Where("node_ids LIKE ?", "%\""+n.ID+"\"%").Find(&plans)
+	m.d.DB.Select("id", "name").Where("CAST(node_ids AS TEXT) LIKE ?", "%\""+n.ID+"\"%").Find(&plans)
 	out["plans"] = plans
 	var groups []model.NodeGroup
-	m.d.DB.Select("id", "name").Where("members LIKE ?", "%\""+n.ID+"\"%").Find(&groups)
+	m.d.DB.Select("id", "name").Where("CAST(members AS TEXT) LIKE ?", "%\""+n.ID+"\"%").Find(&groups)
 	out["groups"] = groups
 	var users int64
 	m.d.DB.Model(&model.UserCredential{}).Where("node_id = ?", n.ID).Count(&users)

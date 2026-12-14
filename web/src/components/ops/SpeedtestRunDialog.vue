@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import FieldLabel from '@/components/common/FieldLabel.vue'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NForm, NFormItem, NInput, NModal, NSelect } from 'naive-ui'
+import { NButton, NForm, NFormItem, NInput, NSelect } from 'naive-ui'
 import { Plus, X } from '@lucide/vue'
 import type { SpeedTarget, SpeedtestTask } from '@/api/types'
 import { SPEEDTEST_KINDS, speedtestApi } from '@/api/ops'
 import { feedback, reportError } from '@/services/feedback'
+import AppDialog from '@/components/common/AppDialog.vue'
+import FieldLabel from '@/components/common/FieldLabel.vue'
 import RefSelect from '@/components/resource/RefSelect.vue'
-import { speedKindLabel, speedTargetKindLabel, speedTargetResource } from './labels'
+import { speedKindLabel, speedTargetKindLabel } from './labels'
 
 const props = defineProps<{ show: boolean }>()
 const emit = defineEmits<{ 'update:show': [boolean]; created: [SpeedtestTask] }>()
@@ -16,12 +17,16 @@ const { t } = useI18n()
 
 interface TargetRow {
   key: number
-  kind: string
+  kind: 'node' | 'address'
   id: string | null
   addr: string
 }
 
-const TARGET_KINDS = ['node', 'outbound', 'address', 'chain', 'external_node']
+const URL_KINDS = new Set(['http', 'https', 'download'])
+const HTTPS_PLACEHOLDER = 'https://example.com'
+const HOST_PORT_PLACEHOLDER = '1.1.1.1:443'
+const HOST_PLACEHOLDER = '1.1.1.1'
+
 let seq = 0
 const kind = ref<string>('tcp_ping')
 const targets = ref<TargetRow[]>([])
@@ -29,8 +34,23 @@ const serverIds = ref<string[]>([])
 const submitting = ref(false)
 const formError = ref('')
 
-function newTarget(): TargetRow {
-  return { key: ++seq, kind: 'node', id: null, addr: '' }
+const allowedTargetKinds = computed<('node' | 'address')[]>(() => {
+  if (kind.value === 'proxy') return ['node']
+  if (URL_KINDS.has(kind.value)) return ['address']
+  return ['node', 'address']
+})
+
+const needsTargets = computed(() => kind.value !== 'egress')
+
+const addrPlaceholder = computed(() => {
+  if (URL_KINDS.has(kind.value)) return HTTPS_PLACEHOLDER
+  if (kind.value === 'tcp_ping') return HOST_PORT_PLACEHOLDER
+  return HOST_PLACEHOLDER
+})
+
+function newTarget(defaultKind?: 'node' | 'address'): TargetRow {
+  const k = defaultKind ?? allowedTargetKinds.value[0] ?? 'node'
+  return { key: ++seq, kind: k, id: null, addr: '' }
 }
 
 watch(
@@ -38,33 +58,43 @@ watch(
   (s) => {
     if (!s) return
     kind.value = 'tcp_ping'
-    targets.value = [newTarget()]
+    targets.value = [newTarget('node')]
     serverIds.value = []
     formError.value = ''
   },
   { immediate: true },
 )
 
+watch(kind, () => {
+  formError.value = ''
+  const allowed = allowedTargetKinds.value
+  targets.value = targets.value.map((r) => (allowed.includes(r.kind) ? r : { ...r, kind: allowed[0]!, id: null, addr: '' }))
+})
+
 function update(i: number, patch: Partial<TargetRow>) {
   targets.value = targets.value.map((x, j) => (j === i ? { ...x, ...patch } : x))
 }
 
 const kindOptions = computed(() => SPEEDTEST_KINDS.map((k) => ({ label: speedKindLabel(k), value: k })))
-const targetKindOptions = computed(() => TARGET_KINDS.map((k) => ({ label: speedTargetKindLabel(k), value: k })))
+const targetKindOptions = computed(() => allowedTargetKinds.value.map((k) => ({ label: speedTargetKindLabel(k), value: k })))
 
 function built(): SpeedTarget[] {
+  if (!needsTargets.value) {
+    return [{ kind: 'address', addr: 'egress' }]
+  }
   const out: SpeedTarget[] = []
   for (const r of targets.value) {
     if (r.kind === 'address') {
       if (r.addr.trim()) out.push({ kind: 'address', addr: r.addr.trim() })
     } else if (r.id) {
-      out.push({ kind: r.kind, id: r.id })
+      out.push({ kind: 'node', id: r.id })
     }
   }
   return out
 }
 
 async function submit() {
+  if (submitting.value) return
   const list = built()
   if (!list.length) {
     formError.value = t('spd.needTarget')
@@ -90,39 +120,39 @@ async function submit() {
 </script>
 
 <template>
-  <NModal
-    :show="show"
-    preset="card"
-    :title="t('spd.runTitle')"
-    style="width: min(640px, calc(100vw - 32px))"
-    :bordered="false"
-    @update:show="emit('update:show', $event)"
-  >
+  <AppDialog :show="show" :title="t('spd.runTitle')" :width="640" :mask-closable="!submitting" @update:show="emit('update:show', $event)">
     <NForm label-placement="top" @submit.prevent="submit">
       <NFormItem :label="t('spd.kind')" required>
         <NSelect v-model:value="kind" :options="kindOptions" />
       </NFormItem>
-      <NFormItem :label="t('spd.targets')" required :validation-status="formError ? 'error' : undefined" :feedback="formError || undefined">
+      <NFormItem
+        v-if="needsTargets"
+        :label="t('spd.targets')"
+        required
+        :validation-status="formError && !serverIds.length && built().length ? undefined : formError ? 'error' : undefined"
+        :feedback="formError || undefined"
+      >
         <div class="flex w-full flex-col gap-2">
           <div v-for="(r, i) in targets" :key="r.key" class="flex flex-wrap items-center gap-2 sm:flex-nowrap">
             <NSelect
+              v-if="targetKindOptions.length > 1"
               :value="r.kind"
               :options="targetKindOptions"
               style="width: 140px"
               :consistent-menu-width="false"
-              @update:value="(v: string) => update(i, { kind: v, id: null, addr: '' })"
+              @update:value="(v: 'node' | 'address') => update(i, { kind: v, id: null, addr: '' })"
             />
             <div class="min-w-0 flex-1">
               <NInput
                 v-if="r.kind === 'address'"
                 :value="r.addr"
                 class="mono"
-                :placeholder="t('spd.address')"
+                :placeholder="addrPlaceholder"
                 @update:value="(v: string) => update(i, { addr: v })"
               />
               <RefSelect
                 v-else
-                :resource="speedTargetResource(r.kind) ?? 'nodes'"
+                resource="nodes"
                 :model-value="r.id"
                 @update:model-value="(v) => update(i, { id: (v as string | null) ?? null })"
               />
@@ -143,7 +173,11 @@ async function submit() {
           </NButton>
         </div>
       </NFormItem>
-      <NFormItem required>
+      <NFormItem
+        required
+        :validation-status="!needsTargets && formError ? 'error' : undefined"
+        :feedback="!needsTargets && formError ? formError : undefined"
+      >
         <template #label><FieldLabel :text="t('spd.probeServers')" :help="t('spd.probeServersHint')" /></template>
         <RefSelect
           resource="servers"
@@ -152,10 +186,13 @@ async function submit() {
           @update:model-value="(v) => (serverIds = Array.isArray(v) ? v : [])"
         />
       </NFormItem>
-      <div class="mt-2 flex justify-end gap-2">
-        <NButton @click="emit('update:show', false)">{{ t('common.cancel') }}</NButton>
-        <NButton type="primary" attr-type="submit" :loading="submitting">{{ t('spd.submit') }}</NButton>
-      </div>
+      <button type="submit" hidden />
     </NForm>
-  </NModal>
+    <template #footer>
+      <div class="flex justify-end gap-2">
+        <NButton :disabled="submitting" @click="emit('update:show', false)">{{ t('common.cancel') }}</NButton>
+        <NButton type="primary" :loading="submitting" @click="submit">{{ t('spd.submit') }}</NButton>
+      </div>
+    </template>
+  </AppDialog>
 </template>

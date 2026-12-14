@@ -369,7 +369,19 @@ export function removeNode(graph: ChainGraph, id: string): ChainGraph {
 // Local validation (instant feedback; the backend `validate` is authoritative)
 // ---------------------------------------------------------------------------
 
-export function validateGraphLocally(graph: ChainGraph): ChainIssue[] {
+export interface LocalValidateServerInfo {
+  name?: string
+  public_ipv4?: string
+  public_ipv6?: string
+  comm_address?: string
+}
+
+export interface LocalValidateOptions {
+  servers?: ReadonlyMap<string, LocalValidateServerInfo>
+  entryDomain?: string
+}
+
+export function validateGraphLocally(graph: ChainGraph, opts?: LocalValidateOptions): ChainIssue[] {
   const issues: ChainIssue[] = []
   const ids = new Set<string>()
   for (const n of graph.nodes) {
@@ -391,6 +403,16 @@ export function validateGraphLocally(graph: ChainGraph): ChainIssue[] {
   for (const n of graph.nodes) {
     if (n.kind !== 'exit' && !(n.members && n.members.length)) {
       issues.push({ level: 'error', code: 'no_members', message: n.label || n.id, node_id: n.id })
+    } else if (n.kind !== 'exit' && opts?.servers?.size) {
+      for (const m of n.members ?? []) {
+        if (m.server_group_id || !m.server_id) continue
+        if (m.address?.trim()) continue
+        if (n.kind === 'entry' && opts.entryDomain?.trim()) continue
+        const srv = opts.servers.get(m.server_id)
+        if (srv && !srv.comm_address?.trim() && !srv.public_ipv4?.trim() && !srv.public_ipv6?.trim()) {
+          issues.push({ level: 'error', code: 'no_address', message: srv.name || m.server_id, node_id: n.id })
+        }
+      }
     }
     if (n.kind === 'exit') {
       const x = n.exit

@@ -117,7 +117,7 @@ export function describeReset(r: ResetPolicy | null | undefined, t: Translate): 
     case 'weekly':
       return t('plan.resetDesc.weekly', { day: t(`plan.weekday.${clamp(p.weekday ?? 1, 0, 6)}`) })
     case 'monthly':
-      return t('plan.resetDesc.monthly', { day: clamp(p.day ?? 1, 1, 31) })
+      return t('plan.resetDesc.monthly', { day: clamp(p.day ?? 1, 1, 28) })
     case 'anniversary':
       return t('plan.resetDesc.anniversary')
     case 'custom':
@@ -141,7 +141,8 @@ export function gcd(a: number, b: number): number {
 
 /** Converts a decimal multiplier (e.g. 1.5) into a reduced integer ratio (3/2). */
 export function decimalToRatio(v: number, maxDen = 1000): { num: number; den: number } {
-  if (!Number.isFinite(v) || v <= 0) return { num: 1, den: 1 }
+  if (!Number.isFinite(v) || v < 0) return { num: 1, den: 1 }
+  if (v === 0) return { num: 0, den: 1 }
   let den = 1
   while (den < maxDen && Math.abs(Math.round(v * den) - v * den) > 1e-9) den *= 10
   const num = Math.round(v * den)

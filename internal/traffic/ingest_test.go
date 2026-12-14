@@ -219,3 +219,39 @@ func TestLedgerHourly(t *testing.T) {
 		t.Fatalf("entitlement used %d/%d", e.UsedUp, e.UsedDown)
 	}
 }
+
+func TestDynamicProtocolFilteredNodeGroupBilled(t *testing.T) {
+	f := setup(t, 1, 1, 10*GB) // f.node terminates on inbound with Protocol: "vless"
+	ctx := context.Background()
+
+	grp := model.NodeGroup{
+		Name:   "vless-only",
+		Kind:   "dynamic",
+		Filter: model.J(model.GroupFilter{Protocols: []string{"vless"}}),
+	}
+	if err := f.db.Create(&grp).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Entitlement covers the node ONLY via the protocol-filtered dynamic NodeGroup (no static NodeIDs).
+	if err := f.db.Model(&model.UserEntitlement{}).Where("id = ?", f.ent1.ID).
+		Update("snapshot", model.J(model.PlanSnapshot{
+			Name:         "vless-plan",
+			TrafficBytes: 10 * GB,
+			NodeGroupIDs: []string{grp.ID},
+			RatioNum:     1,
+			RatioDen:     1,
+		})).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.svc.Ingest(ctx, "srv_a", batch("srv_a", 1, ident(f, 1024, 2048))); err != nil {
+		t.Fatal(err)
+	}
+	var e model.UserEntitlement
+	if err := f.db.Where("id = ?", f.ent1.ID).Take(&e).Error; err != nil {
+		t.Fatal(err)
+	}
+	if e.UsedUp != 1024 || e.UsedDown != 2048 || e.Used() != 3072 {
+		t.Fatalf("traffic on protocol-filtered dynamic NodeGroup was not billed: used=%d/%d", e.UsedUp, e.UsedDown)
+	}
+}

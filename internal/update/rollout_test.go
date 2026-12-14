@@ -91,4 +91,30 @@ func TestRolloutSteps(t *testing.T) {
 	if got := step(now.Add(rolloutVerifyTimeout + time.Second)); got.State != RolloutFailed {
 		t.Fatalf("timed out: %+v", got)
 	}
+
+	// RolloutRest with empty RestTasks marks failed instead of done
+	r4 := r2
+	r4.ID, r4.State, r4.Rest, r4.RestTasks, r4.Started = "rol_4", RolloutRest, []string{other.ID}, nil, now
+	m.saveRollout(&r4)
+	if got := step(now.Add(time.Minute)); got.State != RolloutFailed {
+		t.Fatalf("empty RestTasks should fail, got %+v", got)
+	}
+
+	// RolloutRest whose tasks were deleted from DB marks failed instead of wedging forever
+	r5 := r2
+	r5.ID, r5.State, r5.Rest, r5.RestTasks, r5.Started = "rol_5", RolloutRest, []string{other.ID}, []string{"tsk_deleted_from_db"}, now
+	m.saveRollout(&r5)
+	if got := step(now.Add(time.Minute)); got.State != RolloutFailed {
+		t.Fatalf("missing RestTasks in DB should fail, got %+v", got)
+	}
+
+	// Stuck rollout exceeding rolloutMaxTimeout auto-aborts
+	task6 := model.AgentTask{ServerID: first.ID, Kind: agentUpgradeKind, Status: model.TaskRunning}
+	db.Create(&task6)
+	r6 := r2
+	r6.ID, r6.FirstTask, r6.State, r6.Started = "rol_6", task6.ID, RolloutFirst, now
+	m.saveRollout(&r6)
+	if got := step(now.Add(rolloutMaxTimeout + time.Second)); got.State != RolloutFailed {
+		t.Fatalf("rollout exceeding max timeout should fail, got %+v", got)
+	}
 }

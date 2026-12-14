@@ -143,3 +143,18 @@ func TestDeleteServer(t *testing.T) {
 		t.Fatal("another server's node was deleted")
 	}
 }
+
+func TestBlockersPropagateDBError(t *testing.T) {
+	db := testDB(t)
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = sqlDB.Close()
+	if _, err := cascade.NodeBlockersErr(db, "nod_1", nil); err == nil {
+		t.Fatal("expected NodeBlockersErr to return error on closed DB")
+	}
+	if _, err := cascade.ServerBlockersErr(db, "srv_1"); err == nil {
+		t.Fatal("expected ServerBlockersErr to return error on closed DB")
+	}
+}

@@ -254,14 +254,14 @@ func TestHuaweiCloud(t *testing.T) {
 		t.Fatalf("ListRecords(all) = %+v, %v", all, err)
 	}
 	for _, r := range all {
-		if r.Type == "CNAME" && (r.ID != "rs-c" || r.Content != "target.example.net") {
+		if r.Type == "CNAME" && (r.ID != "rs-c#"+hwValueKey("target.example.net") || r.Content != "target.example.net") {
 			t.Errorf("CNAME record = %+v", r)
 		}
 	}
 
-	// Create a TXT in a new set: POST with quoted value.
+	// Create a TXT in a new set: POST with quoted value and composite value-scoped ID.
 	txt, err := p.CreateRecord(ctx, z, Record{Name: "_acme-challenge.example.com", Type: "TXT", Content: `tok "1"`})
-	if err != nil || txt.ID != "rs001" || txt.TTL != 300 {
+	if err != nil || txt.ID != "rs001#"+hwValueKey(`tok "1"`) || txt.TTL != 300 {
 		t.Fatalf("CreateRecord(TXT) = %+v, %v", txt, err)
 	}
 	if got := f.sets["rs001"]; got.Name != "_acme-challenge.example.com." || got.Records[0] != `"tok \"1\""` {
@@ -275,6 +275,16 @@ func TestHuaweiCloud(t *testing.T) {
 	if got := f.sets["rs001"].Records; len(got) != 2 || got[1] != `"tok2"` {
 		t.Fatalf("set after append = %v", got)
 	}
+	// Updating the FIRST record via its returned ID after a second value was appended
+	// replaces ONLY the first value, preserving tok2!
+	txtUpdated, err := p.UpdateRecord(ctx, z, Record{ID: txt.ID, Name: "_acme-challenge.example.com", Type: "TXT", Content: `tok "1-new"`})
+	if err != nil || txtUpdated.ID != "rs001#"+hwValueKey(`tok "1-new"`) {
+		t.Fatalf("UpdateRecord(TXT 1 after append) = %+v, %v", txtUpdated, err)
+	}
+	if got := f.sets["rs001"].Records; len(got) != 2 || got[0] != `"tok \"1-new\""` || got[1] != `"tok2"` {
+		t.Fatalf("set after updating 1st value = %v", got)
+	}
+	txt = txtUpdated
 	// Idempotent create.
 	again, err := p.CreateRecord(ctx, z, Record{Name: "_acme-challenge.example.com", Type: "TXT", Content: "tok2"})
 	if err != nil || again.ID != txt2.ID || len(f.sets["rs001"].Records) != 2 {
@@ -289,9 +299,9 @@ func TestHuaweiCloud(t *testing.T) {
 	if got := f.sets["rs-a"]; fmt.Sprint(got.Records) != "[192.0.2.1 198.51.100.5]" || got.TTL != 600 {
 		t.Fatalf("set after update = %+v", got)
 	}
-	// Plain ID replaces the whole set.
+	// Plain ID replaces the whole set and returns composite ID.
 	upd, err = p.UpdateRecord(ctx, z, Record{ID: "rs-c", Name: "alias.example.com", Type: "CNAME", Content: "other.example.org"})
-	if err != nil || upd.ID != "rs-c" || f.sets["rs-c"].Records[0] != "other.example.org." {
+	if err != nil || upd.ID != "rs-c#"+hwValueKey("other.example.org") || f.sets["rs-c"].Records[0] != "other.example.org." {
 		t.Fatalf("UpdateRecord(plain) = %+v, %v; set %+v", upd, err, f.sets["rs-c"])
 	}
 	if _, err := p.UpdateRecord(ctx, z, Record{ID: "rs-c", Name: "alias2.example.com", Type: "CNAME", Content: "x.example.org"}); !errors.Is(err, ErrInvalidRecord) {
@@ -301,15 +311,15 @@ func TestHuaweiCloud(t *testing.T) {
 		t.Errorf("unknown value key err = %v", err)
 	}
 
-	// Delete one value of a multi-value set: PUT with the rest.
-	if err := p.DeleteRecord(ctx, z, txt2.ID); err != nil {
-		t.Fatalf("DeleteRecord(composite): %v", err)
+	// Delete the FIRST value of a multi-value set via its returned ID: PUT with remaining tok2.
+	if err := p.DeleteRecord(ctx, z, txt.ID); err != nil {
+		t.Fatalf("DeleteRecord(1st composite): %v", err)
 	}
-	if got := f.sets["rs001"].Records; len(got) != 1 || got[0] != `"tok \"1\""` {
-		t.Fatalf("set after value delete = %v", got)
+	if got := f.sets["rs001"].Records; len(got) != 1 || got[0] != `"tok2"` {
+		t.Fatalf("set after 1st value delete = %v", got)
 	}
 	// Deleting the last value via composite ID removes the set.
-	if err := p.DeleteRecord(ctx, z, "rs001#"+hwValueKey(`tok "1"`)); err != nil {
+	if err := p.DeleteRecord(ctx, z, txt2.ID); err != nil {
 		t.Fatalf("DeleteRecord(last value): %v", err)
 	}
 	if _, ok := f.sets["rs001"]; ok {

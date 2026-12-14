@@ -22,7 +22,7 @@ function onValue(v: number | null) {
 </script>
 
 <template>
-  <NInputNumber :value="value" :min="0.001" :step="0.1" :disabled="disabled" class="w-full" style="max-width: 200px" @update:value="onValue">
+  <NInputNumber :value="value" :min="0" :step="0.1" :disabled="disabled" class="w-full" style="max-width: 200px" @update:value="onValue">
     <template #suffix><span class="text-ink-3">×</span></template>
   </NInputNumber>
 </template>

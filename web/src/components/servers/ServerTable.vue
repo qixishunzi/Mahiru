@@ -18,6 +18,12 @@ const route = useRoute()
 const page = ref<InstanceType<typeof ResourcePage> | null>(null)
 const asServer = (row: ResourceRow) => row as unknown as Server
 const drawerLink = (id: string) => ({ name: 'servers', query: { ...route.query, server: id } })
+const fixedQuery = computed(() => {
+  const out: Record<string, string> = {}
+  if (typeof route.query.status === 'string' && route.query.status && route.query.status !== 'all') out.status = route.query.status
+  if (typeof route.query.maintenance === 'string' && route.query.maintenance) out.maintenance = route.query.maintenance
+  return out
+})
 
 function expiryCell(s: Server) {
   if (!s.expire_at) return h('span', { class: 'text-ink-3' }, '—')
@@ -127,5 +133,5 @@ defineExpose({ reload: () => page.value?.reload() })
 </script>
 
 <template>
-  <ResourcePage ref="page" resource="servers" embedded :overrides="overrides" />
+  <ResourcePage ref="page" resource="servers" embedded :fixed-query="fixedQuery" :overrides="overrides" />
 </template>

@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { isApiError, publicApi, session, userApi } from '@/api'
 import type { UserSelf as User, UserLoginInput, UserMe, UserSelfPermissions } from '@/api/types'
+import { teardownSharedCaches } from '@/services/sessionTeardown'
 
 /** End-user session for the user center (cookie `mahiru_user`). */
 export const useUserAuthStore = defineStore('userAuth', () => {
@@ -65,12 +66,10 @@ export const useUserAuthStore = defineStore('userAuth', () => {
     try {
       await userApi.post('/auth/logout', {}, { silent401: true })
     } catch {
-      // fall back to the public route used by the login endpoints
-      await publicApi
-        .post('/user/auth/logout', {}, { silent401: true, headers: { 'X-CSRF-Token': session.userCsrf } })
-        .catch(() => null)
+      // session may already be expired; proceed with local teardown
     } finally {
       clear()
+      teardownSharedCaches()
     }
   }
 

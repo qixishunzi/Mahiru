@@ -72,7 +72,11 @@ const overrides = computed<ResourceOverrides>(() => ({
       perm: 'notifications:write',
       show: (row: ResourceRow) => row.enabled !== false,
       handler: async (row: ResourceRow) => {
-        await configApi.testChannel(row.id)
+        const r = await configApi.testChannel(row.id)
+        if (r && r.ok === false) {
+          feedback.error(typeof r.error === 'string' && r.error ? r.error : t('common.failed'))
+          return
+        }
         feedback.success(t('notif.testSent'))
       },
     },

@@ -143,6 +143,8 @@ export const configApi = {
   syncDomain: (id: string) => adminApi.post<ActionResult>(`/domains/${enc(id)}/sync`, {}),
 
   importCertificate: (input: CertificateImportInput) => adminApi.post<Certificate>('/certificates/import', input),
+  createSelfSignedCertificate: (body: { name?: string; domains: string[]; days?: number }) =>
+    adminApi.post<Certificate>('/certificates/self-signed', body),
   issueCertificate: (id: string) => adminApi.post<ActionResult>(`/certificates/${enc(id)}/issue`, {}),
   /** POST /certificates/acme: creates the record and starts issuing it. */
   requestAcmeCertificate: (body: {

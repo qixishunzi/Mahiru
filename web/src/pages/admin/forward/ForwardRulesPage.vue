@@ -56,21 +56,21 @@ const overrides = computed<ResourceOverrides>(() => ({
   drawerWidth: 660,
   defaults: () => ({ protocol: 'tcp', engine: 'userspace', strategy: 'round_robin', port_count: 1, targets: [], enabled: true }),
   columns: {
-    protocol: { width: 100, render: (row) => h('span', { class: 'text-ink-2' }, enumLabel(String(row.protocol ?? 'tcp'))) },
+    protocol: { width: 92, render: (row) => h('span', { class: 'text-ink-2' }, enumLabel(String(row.protocol ?? 'tcp'))) },
     listen_port: {
       title: t('fwd.listen'),
-      width: 170,
+      width: 150,
       render: (row) => {
         const r = asRule(row)
         const end = r.port_count > 1 ? `-${r.listen_port + r.port_count - 1}` : ''
         return h('span', { class: 'mono' }, `${r.listen_addr || '*'}:${r.listen_port || t('common.auto')}${end}`)
       },
     },
-    strategy: { render: (row) => h('span', { class: 'text-ink-2' }, enumLabel(String(row.strategy ?? ''))) },
-    engine: { width: 120, render: (row) => h('span', { class: 'text-ink-2' }, enumLabel(String(row.engine ?? ''))) },
+    strategy: { width: 110, render: (row) => h('span', { class: 'text-ink-2' }, enumLabel(String(row.strategy ?? ''))) },
+    engine: { width: 110, render: (row) => h('span', { class: 'text-ink-2' }, enumLabel(String(row.engine ?? ''))) },
     used_bytes: {
       title: t('fwd.usage'),
-      width: 190,
+      width: 165,
       render: (row) => {
         const r = asRule(row)
         const pct = usagePercent(r.used_bytes, r.quota_bytes)
@@ -81,15 +81,16 @@ const overrides = computed<ResourceOverrides>(() => ({
         ])
       },
     },
-    managed: { width: 100, render: (row) => h('span', { class: 'text-ink-2' }, enumLabel(String(row.managed ?? 'manual'))) },
+    enabled: { width: 76 },
+    managed: { width: 96, render: (row) => h('span', { class: 'text-ink-2' }, enumLabel(String(row.managed ?? 'manual'))) },
   },
   extraColumns: [
-    { key: 'targets_summary', title: t('fwd.targets'), after: 'listen_port', width: 220, render: (row) => targetsCell(asRule(row)) },
+    { key: 'targets_summary', title: t('fwd.targets'), after: 'listen_port', width: 195, render: (row) => targetsCell(asRule(row)) },
     {
       key: 'limits',
       title: t('fwd.limits'),
       after: 'engine',
-      width: 130,
+      width: 120,
       render: (row) => {
         const r = asRule(row)
         const parts = []

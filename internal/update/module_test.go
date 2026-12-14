@@ -206,6 +206,14 @@ func TestPanelStatusEndpoint(t *testing.T) {
 	if _, out := a.do(t, "GET", "/updates/panel", ""); out["data"].(map[string]any)["available"] != false {
 		t.Fatalf("dev build: %v", out)
 	}
+	version.Version = "docker" // docker tag builds never claim an update is permanently available
+	if _, out := a.do(t, "GET", "/updates/panel", ""); out["data"].(map[string]any)["available"] != false {
+		t.Fatalf("docker build: %v", out)
+	}
+	version.Version = "v2.0.0" // newer running release than latest does not report available=true
+	if _, out := a.do(t, "GET", "/updates/panel", ""); out["data"].(map[string]any)["available"] != false {
+		t.Fatalf("ahead release: %v", out)
+	}
 	if f.count() != 1 {
 		t.Fatalf("answers come from the cache: %d requests", f.count())
 	}
@@ -228,6 +236,8 @@ func TestPanelUpdateEndpoint(t *testing.T) {
 	a.writeState(t, ".enabled", "")
 	a.writeState(t, "status", "failed\n") // a failed earlier run does not block a new one
 	a.writeState(t, "log", "old log\n")
+	// Even if <DataDir>/update/ directory does not exist yet, panelUpdate must MkdirAll it!
+	_ = os.RemoveAll(filepath.Join(a.d.Cfg.DataDir, "update"))
 	code, out = a.do(t, "POST", "/updates/panel", `{"version":" v1.2.3 "}`)
 	data, _ := out["data"].(map[string]any)
 	if code != http.StatusAccepted || data["pending"] != true || data["status"] != "queued" || data["log"] != "" {
@@ -347,13 +357,19 @@ func TestUpgradeAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Empty server_ids (after binaries + public URL exist) must be rejected with 400!
+	if code, out := a.do(t, "POST", "/updates/agents", `{"server_ids":[]}`); code != 400 || errCode(out) != "validation_failed" {
+		t.Fatalf("empty server_ids: %d %v", code, out)
+	}
+
 	servers := []*model.Server{{Name: "a", Arch: "amd64"}, {Name: "b", Arch: "arm64"}, {Name: "c"}, {Name: "d", Arch: "riscv64"}}
 	for _, s := range servers {
 		if err := db.Create(s).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	body, _ := json.Marshal(map[string]any{"server_ids": []string{servers[0].ID, servers[1].ID, servers[2].ID}, "parallel": 2})
+	// Duplicate server_ids are deduplicated cleanly
+	body, _ := json.Marshal(map[string]any{"server_ids": []string{servers[0].ID, servers[0].ID, servers[1].ID, servers[2].ID}, "parallel": 2})
 	code, out := a.do(t, "POST", "/updates/agents", string(body))
 	if code != 201 {
 		t.Fatalf("%d %v", code, out)
@@ -416,7 +432,13 @@ func TestUpgradeAgents(t *testing.T) {
 	if code, _ := a.do(t, "POST", "/updates/agents", string(body)); code != 409 {
 		t.Fatalf("second rollout: %d", code)
 	}
-	a.d.Settings.Set(rolloutKey, nil)
+	// DELETE /updates/agents/rollout cancels the active rollout and unblocks future upgrades
+	if code, out := a.do(t, "DELETE", "/updates/agents/rollout", ""); code != 200 || out["data"].(map[string]any)["state"] != RolloutFailed {
+		t.Fatalf("cancel rollout: %d %v", code, out)
+	}
+	if code, _ := a.do(t, "DELETE", "/updates/agents/rollout", ""); code != 404 {
+		t.Fatalf("cancel inactive rollout: %d", code)
+	}
 
 	// unknown server, architecture without a binary
 	before := countTasks(t, a)

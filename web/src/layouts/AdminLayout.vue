@@ -95,8 +95,11 @@ const userOptions = computed<DropdownOption[]>(() => [
 
 async function onUser(key: string) {
   if (key === 'logout') {
-    await auth.logout().catch(() => null)
-    await router.push({ name: 'admin-login' })
+    try {
+      await auth.logout()
+    } finally {
+      await router.push({ name: 'user-login' })
+    }
   } else if (key === 'profile') {
     await router.push({ name: 'profile' })
   } else if (key === 'totp') {

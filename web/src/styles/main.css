@@ -204,6 +204,37 @@
   line-height: 1.45;
 }
 
+/* inline-theme-disabled: modal cards, dialogs and sticky table columns must stay opaque */
+.n-modal.n-card,
+.n-card.n-modal,
+.n-modal.n-dialog,
+.n-dialog.n-modal {
+  background-color: var(--m-surface) !important;
+  color: var(--m-text);
+}
+.n-data-table .n-data-table-th--fixed-right,
+.n-data-table .n-data-table-th--fixed-left {
+  background-color: var(--m-surface-2) !important;
+}
+.n-data-table .n-data-table-td--fixed-right,
+.n-data-table .n-data-table-td--fixed-left {
+  background-color: var(--m-surface) !important;
+}
+.n-data-table .n-data-table-tr:hover .n-data-table-td--fixed-right,
+.n-data-table .n-data-table-tr:hover .n-data-table-td--fixed-left {
+  background-color: var(--m-brand-softer) !important;
+}
+
+/* narrow screens: tab strips scroll horizontally instead of clipping */
+.n-tabs .n-tabs-nav-scroll-wrapper {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.n-tabs .n-tabs-nav-scroll-wrapper::-webkit-scrollbar {
+  display: none;
+}
+
 /* phones: dialogs use the width for fields, not padding */
 @media (max-width: 640px) {
   .n-modal.n-card > .n-card-header,

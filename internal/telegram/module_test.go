@@ -423,12 +423,17 @@ func TestBindUserFromPanelAndUnbind(t *testing.T) {
 	}
 	env.quiet(t, 2001, "private", "/me") // unbound: silence
 
-	// the panel unbinds too
+	// the panel unbinds too — and MUST NOT clear an Admin sharing the same telegram_id!
+	role := mkRole(t, db, "ops", "users:write")
+	sharedAdmin := mkAdmin(t, db, "shared-admin", role, ptr(2002))
 	db.Model(u).Update("telegram_id", 2002)
 	w = httptest.NewRecorder()
 	env.e.ServeHTTP(w, httptest.NewRequest("DELETE", "/api/v1/admin/users/"+u.ID+"/telegram", nil))
 	if w.Code != 204 || telegramID(t, db, &model.User{}, u.ID) != nil {
 		t.Fatalf("panel unbind: %d", w.Code)
+	}
+	if aid := telegramID(t, db, &model.Admin{}, sharedAdmin.ID); aid == nil || *aid != 2002 {
+		t.Fatalf("admin telegram_id was wiped when unbinding user: %v", aid)
 	}
 	env.principal = &auth.Principal{Kind: auth.KindAdmin, ID: "adm_y", Perms: auth.NewPermSet([]string{"users:read"})}
 	w = httptest.NewRecorder()
@@ -795,5 +800,77 @@ func TestSettingsEndpoints(t *testing.T) {
 	}
 	if len(env.loops) != 2 {
 		t.Fatalf("Register starts the bot loop and the daily report, got %d", len(env.loops))
+	}
+}
+
+func TestPollingLoopResetsOffsetOnBotTokenChange(t *testing.T) {
+	env := newBotEnv(t)
+	const secondToken = "999999:NEW-token"
+	up := func(id int64, from int64, text string) map[string]any {
+		return map[string]any{"update_id": id, "message": map[string]any{"message_id": id,
+			"from": map[string]any{"id": from, "is_bot": false}, "chat": map[string]any{"id": from, "type": "private"}, "text": text}}
+	}
+
+	var pollOffsets []float64
+	var pollTokens []string
+	var switched bool
+	env.tg.mu.Lock()
+	env.tg.answer = func(method string) (int, string) {
+		switch method {
+		case "getMe":
+			return 200, `{"ok":true,"result":{"username":"mahiru_bot"}}`
+		case "setMyCommands", "setChatMenuButton":
+			return 200, `{"ok":true,"result":true}`
+		case "getUpdates":
+			env.tg.mu.Lock()
+			last := env.tg.calls[len(env.tg.calls)-1]
+			off, _ := last.Body["offset"].(float64)
+			pollOffsets = append(pollOffsets, off)
+			pollTokens = append(pollTokens, last.Token)
+			n := len(pollOffsets)
+			env.tg.mu.Unlock()
+			if n == 1 {
+				// First bot returns high update_id 500
+				b, _ := json.Marshal(map[string]any{"ok": true, "result": []map[string]any{up(500, 9999, "/nope")}})
+				return 200, string(b)
+			}
+			if n == 2 && !switched {
+				switched = true
+				// Switch to a brand new bot token before the 3rd poll
+				_ = env.d.Settings.Set("telegram", settings.Telegram{Enabled: true, BotToken: secondToken, BotName: "new_bot"})
+				return 200, `{"ok":true,"result":[]}`
+			}
+			return 200, `{"ok":true,"result":[]}`
+		default:
+			return 200, `{"ok":true,"result":{}}`
+		}
+	}
+	env.tg.mu.Unlock()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { env.m.loop(ctx); close(done) }()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		env.tg.mu.Lock()
+		n := len(pollOffsets)
+		env.tg.mu.Unlock()
+		if n >= 3 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+
+	if len(pollOffsets) < 3 {
+		t.Fatalf("expected >= 3 polls, got %d", len(pollOffsets))
+	}
+	// Poll 1: offset 0 on botToken -> saw update 500
+	// Poll 2: offset 501 on botToken -> switched token
+	// Poll 3: offset MUST reset to 0 on secondToken!
+	if pollOffsets[0] != 0 || pollOffsets[1] != 501 || pollOffsets[2] != 0 || pollTokens[2] != secondToken {
+		t.Fatalf("offsets=%v tokens=%v", pollOffsets, pollTokens)
 	}
 }

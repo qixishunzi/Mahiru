@@ -7,7 +7,7 @@ import { useCapabilityStore } from '@/stores/capabilities'
 import { enumLabel } from '@/utils/labels'
 import RefSelect from '@/components/resource/RefSelect.vue'
 import TagsInput from '@/components/resource/TagsInput.vue'
-import { NODE_TYPES } from './groups'
+import { NODE_TYPES, isValidFilterRegex } from './groups'
 
 // Dynamic node selection for a proxy group (model.GroupFilter).
 const props = withDefaults(defineProps<{ modelValue: GroupFilter | null | undefined; disabled?: boolean }>(), { disabled: false })
@@ -47,16 +47,7 @@ const triOptions = computed(() => [
 const tri = (v: boolean | null | undefined) => (v === true ? 'yes' : v === false ? 'no' : 'any')
 const fromTri = (v: string) => (v === 'yes' ? true : v === 'no' ? false : undefined)
 
-const regexError = computed(() => {
-  const r = f.value.name_regex
-  if (!r) return false
-  try {
-    new RegExp(r)
-    return false
-  } catch {
-    return true
-  }
-})
+const regexError = computed(() => !isValidFilterRegex(f.value.name_regex))
 </script>
 
 <template>

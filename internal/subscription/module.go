@@ -560,17 +560,23 @@ func (s *Service) ProfileName(sub *model.Subscription) string {
 	return s.d.Settings.Site().Name
 }
 
-// Render builds the document of sub for client (cached).
+// Render builds the document of sub for client (cached when t != nil).
+// Tokenless renders (t == nil, such as admin previews) always render fresh
+// and never read or write s.cache so they cannot poison cached documents
+// (e.g. Surge #!MANAGED-CONFIG headers) or flush other users' cached entries.
 func (s *Service) Render(sub *model.Subscription, client string, t *model.SubscriptionToken) (*format.Output, error) {
-	key := sub.ID + "|" + client
+	var key string
 	gen := s.gen.Load()
 	ttl := s.d.Cfg.Subscription.CacheTTL
-	s.mu.Lock()
-	if c, ok := s.cache[key]; ok && c.gen == gen && time.Since(c.at) < ttl {
+	if t != nil {
+		key = sub.ID + "|" + client + "|" + t.ID
+		s.mu.Lock()
+		if c, ok := s.cache[key]; ok && c.gen == gen && time.Since(c.at) < ttl {
+			s.mu.Unlock()
+			return c.out, nil
+		}
 		s.mu.Unlock()
-		return c.out, nil
 	}
-	s.mu.Unlock()
 	nodes, info, tplPlan, err := s.collect(sub)
 	if err != nil {
 		return nil, err
@@ -589,12 +595,14 @@ func (s *Service) Render(sub *model.Subscription, client string, t *model.Subscr
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	if len(s.cache) > 5000 {
-		s.cache = map[string]cached{}
+	if t != nil {
+		s.mu.Lock()
+		if len(s.cache) > 5000 {
+			s.cache = map[string]cached{}
+		}
+		s.cache[key] = cached{out: out, gen: gen, at: time.Now()}
+		s.mu.Unlock()
 	}
-	s.cache[key] = cached{out: out, gen: gen, at: time.Now()}
-	s.mu.Unlock()
 	return out, nil
 }
 
@@ -748,22 +756,27 @@ func (s *Service) collect(sub *model.Subscription) ([]format.Node, *format.Useri
 		return &ib
 	}
 	var out []format.Node
-	names := map[string]string{} // node id -> rendered name
+	names := map[string]string{}     // node id -> rendered direct name
+	chainHops := map[string]string{} // "prevName|nodeID" -> rendered chained hop name
+	usedNames := map[string]bool{}   // tracks emitted names to keep multi-hop relay names unique
 	build := func(n *model.Node) (*format.Node, error) {
+		en := n.Enabled
 		if n.Type == model.NodeExternal {
-			var en model.ExternalNode
-			if err := db.Where("id = ?", model.Deref(n.ExternalNodeID)).Take(&en).Error; err != nil || !en.Enabled {
+			var ext model.ExternalNode
+			if err := db.Where("id = ?", model.Deref(n.ExternalNodeID)).Take(&ext).Error; err != nil || !ext.Enabled {
 				return nil, fmt.Errorf("external node unavailable")
 			}
-			cc := firstNon(n.CountryCode, en.CountryCode)
-			return &format.Node{ID: n.ID, Name: withFlag(n.Name, cc), Spec: en.Spec.V, Region: n.Region, CountryCode: cc, Tags: n.Tags.V}, nil
+			cc := firstNon(n.CountryCode, ext.CountryCode)
+			return &format.Node{ID: n.ID, Name: withFlag(n.Name, cc), Spec: ext.Spec.V, Region: n.Region, CountryCode: cc,
+				Tags: n.Tags.V, ServerID: model.Deref(n.ServerID), Type: n.Type, Enabled: &en, Health: n.Health}, nil
 		}
 		ibID := snap.ResolveInbound(n)
 		ib := loadInbound(ibID)
 		if ib == nil || !ib.Enabled {
 			return nil, fmt.Errorf("inbound unavailable")
 		}
-		srv := loadServer(firstNon(model.Deref(n.ServerID), ib.ServerID))
+		srvID := firstNon(model.Deref(n.ServerID), ib.ServerID)
+		srv := loadServer(srvID)
 		c, err := cred(n)
 		if err != nil {
 			return nil, err
@@ -776,7 +789,8 @@ func (s *Service) collect(sub *model.Subscription) ([]format.Node, *format.Useri
 		if cc == "" && srv != nil {
 			cc = srv.CountryCode
 		}
-		return &format.Node{ID: n.ID, Name: withFlag(n.Name, cc), Spec: spec, Region: n.Region, CountryCode: cc, Tags: n.Tags.V}, nil
+		return &format.Node{ID: n.ID, Name: withFlag(n.Name, cc), Spec: spec, Region: n.Region, CountryCode: cc,
+			Tags: n.Tags.V, ServerID: srvID, Type: n.Type, Enabled: &en, Health: n.Health}, nil
 	}
 	// an administrator's link has hidden nodes too (their account may use them)
 	hidden := func(n *model.Node) bool { return !n.Visible && sub.OwnerKind != "admin" }
@@ -792,43 +806,122 @@ func (s *Service) collect(sub *model.Subscription) ([]format.Node, *format.Useri
 			continue
 		}
 		names[n.ID] = fn.Name
+		usedNames[fn.Name] = true
 		out = append(out, *fn)
 	}
-	// client side chains: the landing node is dialed through the front proxies
+	// client side chains: the landing node is dialed through ALL front proxies in order
 	for _, n := range selected {
-		if n.Type != model.NodeClientChain || hidden(n) || !n.Enabled {
+		if n.Type != model.NodeClientChain || hidden(n) || n.Maintenance || !n.Enabled {
+			continue
+		}
+		if len(n.ClientChain.V) == 0 {
 			continue
 		}
 		target := snap.Nodes[model.Deref(n.TargetNodeID)]
-		if target == nil {
+		if target == nil || target.Maintenance || !target.Enabled {
 			continue
 		}
 		landing := *target
 		landing.Name = n.Name
+		if n.Region != "" {
+			landing.Region = n.Region
+		}
+		if n.CountryCode != "" {
+			landing.CountryCode = n.CountryCode
+		}
 		fn, err := build(&landing)
 		if err != nil {
 			continue
 		}
-		var fronts []string
-		for _, fid := range n.ClientChain.V {
-			if name, ok := names[fid]; ok {
-				fronts = append(fronts, name)
+		var staged []format.Node
+		stagedDirect := map[string]string{}
+		stagedHops := map[string]string{}
+		stagedUsed := map[string]bool{}
+		prevName := ""
+		chainOK := true
+		for i, fid := range n.ClientChain.V {
+			fnode := snap.Nodes[fid]
+			if fnode == nil || fnode.Maintenance || !fnode.Enabled {
+				chainOK = false
+				break
+			}
+			if i == 0 {
+				if name, ok := names[fid]; ok {
+					prevName = name
+					continue
+				}
+				if name, ok := stagedDirect[fid]; ok {
+					prevName = name
+					continue
+				}
+				f, err := build(fnode)
+				if err != nil {
+					chainOK = false
+					break
+				}
+				baseName := "↪ " + f.Name
+				hopName := baseName
+				for seq := 2; usedNames[hopName] || stagedUsed[hopName]; seq++ {
+					hopName = fmt.Sprintf("%s #%d", baseName, seq)
+				}
+				f.Name = hopName
+				staged = append(staged, *f)
+				stagedDirect[fid] = hopName
+				stagedUsed[hopName] = true
+				prevName = hopName
 				continue
 			}
-			if fnode := snap.Nodes[fid]; fnode != nil {
-				if f, err := build(fnode); err == nil {
-					f.Name = "↪ " + f.Name
-					out = append(out, *f)
-					names[fid] = f.Name
-					fronts = append(fronts, f.Name)
-				}
+			hopKey := prevName + "|" + fid
+			if name, ok := chainHops[hopKey]; ok {
+				prevName = name
+				continue
 			}
+			if name, ok := stagedHops[hopKey]; ok {
+				prevName = name
+				continue
+			}
+			f, err := build(fnode)
+			if err != nil {
+				chainOK = false
+				break
+			}
+			baseName := "↪ " + f.Name
+			hopName := baseName
+			for seq := 2; usedNames[hopName] || stagedUsed[hopName]; seq++ {
+				hopName = fmt.Sprintf("%s #%d", baseName, seq)
+			}
+			f.Name = hopName
+			f.Dialer = prevName
+			staged = append(staged, *f)
+			stagedHops[hopKey] = hopName
+			stagedUsed[hopName] = true
+			prevName = hopName
 		}
-		if len(fronts) == 0 {
+		if !chainOK || prevName == "" {
 			continue
 		}
-		fn.Dialer = fronts[0]
+		for k, v := range stagedDirect {
+			names[k] = v
+		}
+		for k, v := range stagedHops {
+			chainHops[k] = v
+		}
+		for k := range stagedUsed {
+			usedNames[k] = true
+		}
+		out = append(out, staged...)
+		fn.Dialer = prevName
 		fn.ID = n.ID
+		fn.Type = n.Type
+		if len(n.Tags.V) > 0 {
+			fn.Tags = n.Tags.V
+		}
+		en := n.Enabled
+		fn.Enabled = &en
+		if n.Health != "" {
+			fn.Health = n.Health
+		}
+		usedNames[fn.Name] = true
 		out = append(out, *fn)
 	}
 	if sub.OwnerKind == "admin" {
@@ -855,8 +948,9 @@ func adminExternals(db *gorm.DB, selected []*model.Node) []format.Node {
 		if wrapped[en.ID] {
 			continue
 		}
+		enabled := en.Enabled
 		out = append(out, format.Node{ID: en.ID, Name: withFlag(en.Name, en.CountryCode), Spec: en.Spec.V,
-			Region: en.Region, CountryCode: en.CountryCode, Tags: en.Tags.V})
+			Region: en.Region, CountryCode: en.CountryCode, Tags: en.Tags.V, Type: model.NodeExternal, Enabled: &enabled})
 	}
 	return out
 }
@@ -1069,13 +1163,18 @@ func (s *Service) generate(client string, nodes []format.Node, opt format.Option
 }
 
 func filterEmpty(f model.GroupFilter) bool {
-	return f.NameRegex == "" && len(f.Regions) == 0 && len(f.Protocols) == 0 && len(f.Tags) == 0 && len(f.ServerIDs) == 0 && len(f.Types) == 0
+	return f.NameRegex == "" && len(f.Regions) == 0 && len(f.Protocols) == 0 && len(f.Tags) == 0 &&
+		len(f.ServerIDs) == 0 && len(f.Types) == 0 && f.Enabled == nil && f.Healthy == nil
 }
 
 func matchNodes(f model.GroupFilter, nodes []format.Node) []string {
 	var re *regexp.Regexp
 	if f.NameRegex != "" {
-		re, _ = regexp.Compile(f.NameRegex)
+		var err error
+		re, err = regexp.Compile(f.NameRegex)
+		if err != nil {
+			return nil
+		}
 	}
 	var out []string
 	for _, n := range nodes {
@@ -1093,9 +1192,28 @@ func matchNodes(f model.GroupFilter, nodes []format.Node) []string {
 			for _, t := range n.Tags {
 				if containsFold(f.Tags, t) {
 					hit = true
+					break
 				}
 			}
 			if !hit {
+				continue
+			}
+		}
+		if len(f.ServerIDs) > 0 && !containsFold(f.ServerIDs, n.ServerID) {
+			continue
+		}
+		if len(f.Types) > 0 && !containsFold(f.Types, n.Spec.Protocol) && (n.Type == "" || !containsFold(f.Types, n.Type)) {
+			continue
+		}
+		if f.Enabled != nil {
+			enabled := n.Enabled == nil || *n.Enabled
+			if enabled != *f.Enabled {
+				continue
+			}
+		}
+		if f.Healthy != nil {
+			healthy := strings.EqualFold(n.Health, "healthy")
+			if healthy != *f.Healthy {
 				continue
 			}
 		}
@@ -1271,7 +1389,6 @@ func (s *Service) preview(c *gin.Context) error {
 	if _, ok := format.LookupClient(client); !ok {
 		return httpx.InvalidField("format", "unknown client")
 	}
-	s.gen.Add(1) // previews always render fresh
 	out, err := s.Render(&sub, client, nil)
 	if err != nil {
 		return httpx.BadRequest(err.Error())

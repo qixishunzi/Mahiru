@@ -4,6 +4,7 @@
 package safehttp
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,8 +12,14 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
+	"os"
+	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+	"golang.org/x/net/http/httpproxy"
 )
 
 // ErrBlockedAddress is returned when a destination resolves to a forbidden address.
@@ -23,12 +30,77 @@ var ErrTooLarge = errors.New("safehttp: response body too large")
 
 // Options configures a client.
 type Options struct {
-	Timeout      time.Duration // whole request, default 15s
-	MaxBodyBytes int64         // default 10 MiB
-	MaxRedirects int           // default 3
-	AllowPrivate bool          // allow private/loopback destinations (admin opt-in only)
-	UserAgent    string
+	Timeout         time.Duration // whole request, default 15s
+	MaxBodyBytes    int64         // default 10 MiB
+	MaxRedirects    int           // default 3
+	AllowPrivate    bool          // allow private/loopback destinations (admin opt-in only)
+	DisableEnvProxy bool          // ignore HTTP_PROXY / HTTPS_PROXY environment variables
+	UserAgent       string
 }
+
+type proxyTargetKey struct{}
+type proxyURLKey struct{}
+
+type safeRoundTripper struct {
+	tr           *http.Transport
+	proxyFunc    func(*url.URL) (*url.URL, error)
+	allowPrivate bool
+	userAgent    string
+}
+
+func (s *safeRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+		return nil, errors.New("safehttp: only http and https are allowed")
+	}
+	if s.userAgent != "" && req.Header.Get("User-Agent") == "" {
+		req = req.Clone(req.Context())
+		req.Header.Set("User-Agent", s.userAgent)
+	}
+	if s.proxyFunc != nil {
+		pu, err := s.proxyFunc(req.URL)
+		if err != nil {
+			return nil, err
+		}
+		if pu != nil {
+			if !s.allowPrivate {
+				if err := verifyTargetPublic(req.Context(), req.URL.Hostname()); err != nil {
+					return nil, err
+				}
+			}
+			proxyHost := pu.Host
+			if pu.Port() == "" {
+				defPort := "80"
+				if strings.EqualFold(pu.Scheme, "https") {
+					defPort = "443"
+				} else if strings.HasPrefix(strings.ToLower(pu.Scheme), "socks") {
+					defPort = "1080"
+				}
+				proxyHost = net.JoinHostPort(pu.Hostname(), defPort)
+			}
+			ctx := context.WithValue(req.Context(), proxyURLKey{}, pu)
+			ctx = context.WithValue(ctx, proxyTargetKey{}, proxyHost)
+			req = req.WithContext(ctx)
+		}
+	}
+	return s.tr.RoundTrip(req)
+}
+
+var (
+	fakeIPPrefix = netip.MustParsePrefix("198.18.0.0/15")
+
+	// FallbackDNSServers are public DNS resolvers queried directly when the host's
+	// system DNS returns a Fake-IP (198.18.0.0/15, e.g. Clash/Mihomo/Sing-box TUN).
+	FallbackDNSServers = []string{"1.1.1.1:53", "223.5.5.5:53", "8.8.8.8:53"}
+
+	// FallbackDoHURLs are RFC 8484 DNS-over-HTTPS endpoints (literal public IPs)
+	// used when port 53 itself is hijacked by a local Fake-IP TUN gateway.
+	FallbackDoHURLs = []string{"https://1.1.1.1/dns-query", "https://223.5.5.5/dns-query"}
+
+	// systemLookupIP resolves hostnames via the system resolver (overridden in tests).
+	systemLookupIP = func(ctx context.Context, host string) ([]netip.Addr, error) {
+		return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	}
+)
 
 // Client wraps http.Client with limits.
 type Client struct {
@@ -50,18 +122,39 @@ func New(o Options) *Client {
 	if o.UserAgent == "" {
 		o.UserAgent = "Mahiru"
 	}
-	dialer := NewDialer(10*time.Second, o.AllowPrivate)
+	rawDialer := NewDialer(10*time.Second, o.AllowPrivate)
+	proxyDialer := NewDialer(10*time.Second, true)
+	var proxyFunc func(*url.URL) (*url.URL, error)
+	if !o.DisableEnvProxy {
+		proxyFunc = httpproxy.FromEnvironment().ProxyFunc()
+	}
 	tr := &http.Transport{
-		Proxy:                 nil, // never use environment proxies for outbound fetches
-		DialContext:           dialer.DialContext,
+		Proxy: func(req *http.Request) (*url.URL, error) {
+			if pu, _ := req.Context().Value(proxyURLKey{}).(*url.URL); pu != nil {
+				return pu, nil
+			}
+			return nil, nil
+		},
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			if authorizedProxy, _ := ctx.Value(proxyTargetKey{}).(string); authorizedProxy != "" && strings.EqualFold(address, authorizedProxy) {
+				return proxyDialer.DialContext(ctx, network, address)
+			}
+			return safeDialContext(ctx, rawDialer, o.AllowPrivate, network, address)
+		},
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          16,
 		IdleConnTimeout:       60 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: o.Timeout,
 	}
+	rt := &safeRoundTripper{
+		tr:           tr,
+		proxyFunc:    proxyFunc,
+		allowPrivate: o.AllowPrivate,
+		userAgent:    o.UserAgent,
+	}
 	hc := &http.Client{
-		Transport: tr,
+		Transport: rt,
 		Timeout:   o.Timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= o.MaxRedirects {
@@ -181,4 +274,316 @@ func IsPublic(ip netip.Addr) bool {
 		}
 	}
 	return true
+}
+
+func isFakeIP(ip netip.Addr) bool {
+	ip = ip.Unmap().WithZone("")
+	return ip.IsValid() && fakeIPPrefix.Contains(ip)
+}
+
+func allowFakeIPEnv() bool {
+	v := strings.TrimSpace(os.Getenv("MAHIRU_ALLOW_FAKEIP"))
+	return v == "1" || strings.EqualFold(v, "true")
+}
+
+// verifyTargetPublic ensures a target hostname or IP literal does not resolve
+// to a private/loopback/metadata address before routing through an env proxy.
+func verifyTargetPublic(ctx context.Context, host string) error {
+	if host == "" {
+		return ErrBlockedAddress
+	}
+	if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".localhost") {
+		return fmt.Errorf("%w: %s", ErrBlockedAddress, host)
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if !IsPublic(ip) {
+			return fmt.Errorf("%w: %s", ErrBlockedAddress, ip)
+		}
+		return nil
+	}
+	addrs, err := resolveDomainAddrs(ctx, host)
+	if err != nil {
+		if errors.Is(err, ErrBlockedAddress) {
+			return err
+		}
+		// When an explicit HTTP(S)_PROXY is configured and local DNS cannot resolve
+		// external domains (common behind restricted firewalls), let the proxy resolve
+		// the non-literal external hostname remotely.
+		return nil
+	}
+	for _, ip := range addrs {
+		if !IsPublic(ip) && !(isFakeIP(ip) && allowFakeIPEnv()) {
+			return fmt.Errorf("%w: %s", ErrBlockedAddress, ip)
+		}
+	}
+	return nil
+}
+
+func safeDialContext(ctx context.Context, d *net.Dialer, allowPrivate bool, network, address string) (net.Conn, error) {
+	if allowPrivate {
+		return d.DialContext(ctx, network, address)
+	}
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	// Literal IP addresses never trigger Fake-IP DNS fallback: http://198.18.0.1/ stays blocked.
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if !IsPublic(ip) {
+			return nil, fmt.Errorf("%w: %s", ErrBlockedAddress, ip)
+		}
+		return d.DialContext(ctx, network, address)
+	}
+	addrs, err := resolveDomainAddrs(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	var lastErr error
+	for _, ip := range addrs {
+		dialer := d
+		if isFakeIP(ip) && allowFakeIPEnv() {
+			dialer = NewDialer(d.Timeout, true)
+		} else if !IsPublic(ip) {
+			lastErr = fmt.Errorf("%w: %s", ErrBlockedAddress, ip)
+			continue
+		}
+		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+	}
+	if lastErr != nil {
+		return nil, lastErr
+	}
+	return nil, ErrBlockedAddress
+}
+
+// resolveDomainAddrs resolves a domain hostname and transparently recovers real
+// public IPs via fallback DNS / DoH when system DNS is poisoned with Fake-IP (198.18.0.0/15).
+func resolveDomainAddrs(ctx context.Context, host string) ([]netip.Addr, error) {
+	addrs, err := systemLookupIP(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	hasFake := false
+	var pub []netip.Addr
+	var blocked netip.Addr
+	for _, ip := range addrs {
+		ip = ip.Unmap().WithZone("")
+		if IsPublic(ip) {
+			pub = append(pub, ip)
+		} else if isFakeIP(ip) {
+			hasFake = true
+		} else if !blocked.IsValid() {
+			blocked = ip
+		}
+	}
+	// Any non-FakeIP private/loopback/link-local/metadata record blocks immediately.
+	if blocked.IsValid() {
+		return nil, fmt.Errorf("%w: %s", ErrBlockedAddress, blocked)
+	}
+	if len(pub) > 0 {
+		return pub, nil
+	}
+	if !hasFake {
+		return nil, ErrBlockedAddress
+	}
+
+	// System DNS returned Fake-IP (198.18.0.0/15) for this domain: query real public DNS!
+	realAddrs, ferr := fallbackLookupPublicDNS(ctx, host)
+	if ferr == nil && len(realAddrs) > 0 {
+		var realPub []netip.Addr
+		for _, ip := range realAddrs {
+			ip = ip.Unmap().WithZone("")
+			if !IsPublic(ip) {
+				return nil, fmt.Errorf("%w: %s", ErrBlockedAddress, ip)
+			}
+			realPub = append(realPub, ip)
+		}
+		return realPub, nil
+	}
+	if errors.Is(ferr, ErrBlockedAddress) {
+		return nil, ferr
+	}
+	if allowFakeIPEnv() {
+		return addrs, nil
+	}
+	return nil, fmt.Errorf("%w: fake-ip %v (fallback DNS failed: %v)", ErrBlockedAddress, addrs[0], ferr)
+}
+
+func fallbackLookupPublicDNS(ctx context.Context, host string) ([]netip.Addr, error) {
+	qName, err := dnsmessage.NewName(strings.TrimSuffix(host, ".") + ".")
+	if err != nil {
+		return nil, err
+	}
+	qTypes := []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA}
+	var lastErr error
+
+	// 1. Try direct UDP/TCP queries to FallbackDNSServers
+	for _, srv := range FallbackDNSServers {
+		var found []netip.Addr
+		hijackedFake := false
+		for _, qt := range qTypes {
+			ips, err := queryDNSServer(ctx, srv, qName, qt)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			for _, ip := range ips {
+				if isFakeIP(ip) {
+					hijackedFake = true
+					continue
+				}
+				if !IsPublic(ip) {
+					return nil, fmt.Errorf("%w: %s", ErrBlockedAddress, ip)
+				}
+				found = append(found, ip)
+			}
+		}
+		if len(found) > 0 && !hijackedFake {
+			return found, nil
+		}
+	}
+
+	// 2. If port 53 is also intercepted by TUN dns-hijack, query DoH on port 443
+	for _, dohURL := range FallbackDoHURLs {
+		var found []netip.Addr
+		for _, qt := range qTypes {
+			ips, err := queryDoHServer(ctx, dohURL, qName, qt)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			for _, ip := range ips {
+				if !IsPublic(ip) {
+					return nil, fmt.Errorf("%w: %s", ErrBlockedAddress, ip)
+				}
+				found = append(found, ip)
+			}
+		}
+		if len(found) > 0 {
+			return found, nil
+		}
+	}
+	if lastErr == nil {
+		lastErr = errors.New("no public A/AAAA records")
+	}
+	return nil, lastErr
+}
+
+func buildDNSQuery(name dnsmessage.Name, qtype dnsmessage.Type) ([]byte, error) {
+	msg := dnsmessage.Message{
+		Header: dnsmessage.Header{ID: 0x4d68, RecursionDesired: true},
+		Questions: []dnsmessage.Question{{
+			Name:  name,
+			Type:  qtype,
+			Class: dnsmessage.ClassINET,
+		}},
+	}
+	return msg.Pack()
+}
+
+func parseDNSAnswers(pkt []byte) ([]netip.Addr, error) {
+	var p dnsmessage.Parser
+	hdr, err := p.Start(pkt)
+	if err != nil {
+		return nil, err
+	}
+	if hdr.RCode != dnsmessage.RCodeSuccess && hdr.RCode != dnsmessage.RCodeNameError {
+		return nil, fmt.Errorf("dns rcode %v", hdr.RCode)
+	}
+	if err := p.SkipAllQuestions(); err != nil {
+		return nil, err
+	}
+	var out []netip.Addr
+	for {
+		ah, err := p.AnswerHeader()
+		if errors.Is(err, dnsmessage.ErrSectionDone) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		switch ah.Type {
+		case dnsmessage.TypeA:
+			r, err := p.AResource()
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, netip.AddrFrom4(r.A))
+		case dnsmessage.TypeAAAA:
+			r, err := p.AAAAResource()
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, netip.AddrFrom16(r.AAAA))
+		default:
+			if err := p.SkipAnswer(); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return out, nil
+}
+
+func queryDNSServer(ctx context.Context, server string, name dnsmessage.Name, qtype dnsmessage.Type) ([]netip.Addr, error) {
+	pkt, err := buildDNSQuery(name, qtype)
+	if err != nil {
+		return nil, err
+	}
+	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var d net.Dialer
+	conn, err := d.DialContext(qctx, "udp", server)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	if dl, ok := qctx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
+	if _, err := conn.Write(pkt); err != nil {
+		return nil, err
+	}
+	buf := make([]byte, 4096)
+	n, err := conn.Read(buf)
+	if err != nil {
+		return nil, err
+	}
+	return parseDNSAnswers(buf[:n])
+}
+
+func queryDoHServer(ctx context.Context, dohURL string, name dnsmessage.Name, qtype dnsmessage.Type) ([]netip.Addr, error) {
+	pkt, err := buildDNSQuery(name, qtype)
+	if err != nil {
+		return nil, err
+	}
+	qctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(qctx, http.MethodPost, dohURL, bytes.NewReader(pkt))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/dns-message")
+	req.Header.Set("Accept", "application/dns-message")
+	tr := &http.Transport{
+		Proxy:             nil,
+		DialContext:       NewDialer(3*time.Second, false).DialContext,
+		ForceAttemptHTTP2: true,
+	}
+	defer tr.CloseIdleConnections()
+	resp, err := (&http.Client{Transport: tr, Timeout: 3 * time.Second}).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("doh http %d", resp.StatusCode)
+	}
+	raw, err := ReadLimited(resp.Body, 64<<10)
+	if err != nil {
+		return nil, err
+	}
+	return parseDNSAnswers(raw)
 }

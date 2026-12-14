@@ -81,7 +81,9 @@ func Register(d *deps.Deps) {
 		},
 		References: func(db *gorm.DB, id string) ([]httpx.Reference, error) {
 			var nodes []model.Node
-			db.Where("routing_policy_id = ?", id).Limit(20).Find(&nodes)
+			if err := db.Where("routing_policy_id = ?", id).Limit(20).Find(&nodes).Error; err != nil {
+				return nil, err
+			}
 			var out []httpx.Reference
 			for _, n := range nodes {
 				out = append(out, httpx.Reference{Type: "nodes", ID: n.ID, Name: n.Name})
@@ -175,7 +177,9 @@ func Register(d *deps.Deps) {
 		References: func(db *gorm.DB, id string) ([]httpx.Reference, error) {
 			var out []httpx.Reference
 			var chains []model.ForwardChain
-			db.Select("id", "name", "graph").Find(&chains)
+			if err := db.Select("id", "name", "graph").Find(&chains).Error; err != nil {
+				return nil, err
+			}
 			for _, ch := range chains {
 				for _, e := range ch.Graph.V.Edges {
 					if e.LBPolicyID == id {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { NButton, NInput } from 'naive-ui'
@@ -54,8 +54,35 @@ usePolling(() => void fleet.load(), 60000)
 
 const q = ref('')
 const status = ref<StatusFilter>('all')
+const exactStatus = computed(() => {
+  const s = typeof route.query.status === 'string' ? route.query.status : ''
+  return s === 'error' || s === 'pending' ? s : ''
+})
+const maintenanceOnly = computed(() => route.query.maintenance === 'true')
+
+watch(
+  () => route.query.status,
+  (s) => {
+    if (s === 'online' || s === 'offline' || s === 'other') status.value = s
+    else if (s === 'error') status.value = 'offline'
+    else if (s === 'pending') status.value = 'other'
+    else if (!s) status.value = 'all'
+  },
+  { immediate: true },
+)
+
+function pickStatus(next: StatusFilter) {
+  status.value = next
+  setQuery({ status: next === 'all' ? null : next, maintenance: null })
+}
+
 const counts = computed(() => countByStatus(fleet.cards.value))
-const shown = computed(() => filterCards(fleet.cards.value, q.value, status.value))
+const shown = computed(() => {
+  let list = filterCards(fleet.cards.value, q.value, status.value)
+  if (exactStatus.value) list = list.filter((c) => c.status === exactStatus.value)
+  if (maintenanceOnly.value) list = list.filter((c) => c.maintenance)
+  return list
+})
 
 // agents older than the version the panel ships (the red dot on the button and on those cards)
 const outdated = computed(() => fleet.cards.value.filter((c) => c.agent_upgrade))
@@ -145,7 +172,7 @@ function onChanged() {
             class="h-7 rounded px-2.5 text-[12.5px]"
             :class="status === f.key ? 'bg-brand-soft font-medium text-ink' : 'text-ink-2 hover:text-ink'"
             :aria-pressed="status === f.key"
-            @click="status = f.key"
+            @click="pickStatus(f.key)"
           >
             {{ f.label }}
           </button>

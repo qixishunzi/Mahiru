@@ -150,6 +150,24 @@ type engine[T any] struct {
 	deps   *Deps
 	fields map[string]*fieldInfo // by json name
 	sch    *schema.Schema
+	idKind reflect.Kind
+}
+
+func isIntKind(k reflect.Kind) bool {
+	switch k {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return true
+	}
+	return false
+}
+
+func isUintKind(k reflect.Kind) bool {
+	switch k {
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return true
+	}
+	return false
 }
 
 // Register mounts CRUD routes for r on g and records its metadata.
@@ -158,7 +176,13 @@ func Register[T any](g *gin.RouterGroup, deps *Deps, r *Resource[T]) {
 	if err != nil {
 		panic(fmt.Sprintf("crud: parse %s: %v", r.Name, err))
 	}
-	e := &engine[T]{r: r, deps: deps, fields: map[string]*fieldInfo{}, sch: sch}
+	var idKind reflect.Kind
+	if idField := sch.LookUpField("ID"); idField != nil {
+		idKind = idField.FieldType.Kind()
+	} else if sch.PrioritizedPrimaryField != nil {
+		idKind = sch.PrioritizedPrimaryField.FieldType.Kind()
+	}
+	e := &engine[T]{r: r, deps: deps, fields: map[string]*fieldInfo{}, sch: sch, idKind: idKind}
 	byJSON := map[string]*schema.Field{}
 	for _, sf := range sch.Fields {
 		name := strings.Split(sf.StructField.Tag.Get("json"), ",")[0]
@@ -251,9 +275,15 @@ func (e *engine[T]) list(c *gin.Context) error {
 				args = append(args, pat)
 			}
 		}
-		if strings.Contains(s, "_") { // looks like a prefixed id
+		switch {
+		case e.idKind == reflect.String && strings.Contains(s, "_"): // looks like a prefixed string id
 			conds = append(conds, "id = ?")
 			args = append(args, s)
+		case isIntKind(e.idKind):
+			if n, err := strconv.ParseInt(s, 10, 64); err == nil && (!isUintKind(e.idKind) || n >= 0) {
+				conds = append(conds, "id = ?")
+				args = append(args, n)
+			}
 		}
 		if len(conds) > 0 {
 			q = q.Where("("+strings.Join(conds, " OR ")+")", args...)
@@ -332,7 +362,15 @@ func quote(col string) string { return `"` + strings.ReplaceAll(col, `"`, ``) + 
 
 func (e *engine[T]) load(cx *Ctx, id string) (*T, error) {
 	obj := new(T)
-	if err := e.scoped(cx).Where("id = ?", id).Take(obj).Error; err != nil {
+	var idArg any = id
+	if isIntKind(e.idKind) {
+		n, err := strconv.ParseInt(id, 10, 64)
+		if err != nil || (isUintKind(e.idKind) && n < 0) {
+			return nil, gorm.ErrRecordNotFound
+		}
+		idArg = n
+	}
+	if err := e.scoped(cx).Where("id = ?", idArg).Take(obj).Error; err != nil {
 		return nil, err
 	}
 	return obj, nil
@@ -571,8 +609,15 @@ func (e *engine[T]) publish(op, id string, before, after *T) {
 
 func getID(obj any) string {
 	rv := reflect.ValueOf(obj).Elem()
-	if f := rv.FieldByName("ID"); f.IsValid() && f.Kind() == reflect.String {
-		return f.String()
+	if f := rv.FieldByName("ID"); f.IsValid() {
+		switch f.Kind() {
+		case reflect.String:
+			return f.String()
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+			return strconv.FormatInt(f.Int(), 10)
+		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			return strconv.FormatUint(f.Uint(), 10)
+		}
 	}
 	return ""
 }

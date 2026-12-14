@@ -612,3 +612,55 @@ func TestWriteTools(t *testing.T) {
 		t.Fatalf("%d delete audits", audits)
 	}
 }
+
+func TestMCPBodyCapAndBusInvalidationAndMissingServer(t *testing.T) {
+	env := newMCPEnv(t)
+	root := env.admin(t, "root", "*")
+	tok := env.token(t, root, true, append(readScopes, "servers:write", "nodes:write", "mcp:write")...)
+
+	var gotEvents []string
+	env.d.Bus.Handle("resource.", func(ev events.Event) {
+		gotEvents = append(gotEvents, ev.Topic)
+	})
+
+	// 1. mahiru_set_maintenance on unknown server must return tool error
+	if text, isErr := env.call(t, tok, "mahiru_set_maintenance", map[string]any{"server_id": "srv_nonexistent", "on": true, "confirm": true}); !isErr || !strings.Contains(text, "server not found") {
+		t.Fatalf("expected server not found error, got isErr=%v text=%q", isErr, text)
+	}
+
+	// 2. mahiru_set_maintenance on real server publishes resource.servers
+	srv := model.Server{Name: "s-bus"}
+	env.db.Create(&srv)
+	if text, isErr := env.call(t, tok, "mahiru_set_maintenance", map[string]any{"server_id": srv.ID, "on": true, "confirm": true}); isErr || text != "null" {
+		t.Fatalf("set maintenance failed: %v %s", isErr, text)
+	}
+
+	// 3. mahiru_delete_node publishes resource.nodes
+	nd := model.Node{Name: "n-bus", Type: "vless", Enabled: true}
+	env.db.Create(&nd)
+	var res map[string]any
+	env.callJSON(t, tok, "mahiru_delete_node", map[string]any{"node_id": nd.ID, "confirm": true}, &res)
+	if res["deleted"] != true {
+		t.Fatalf("delete node failed: %v", res)
+	}
+
+	if len(gotEvents) != 2 || gotEvents[0] != "resource.servers" || gotEvents[1] != "resource.nodes" {
+		t.Fatalf("expected [resource.servers resource.nodes], got %v", gotEvents)
+	}
+
+	// 4. Request body > 1 MiB is rejected cleanly by MaxBytesReader
+	huge := `{"jsonrpc":"2.0","id":1,"method":"ping","pad":"` + strings.Repeat("a", (1<<20)+1024) + `"}`
+	req, _ := http.NewRequest(http.MethodPost, env.srv.URL+"/mcp", strings.NewReader(huge))
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	var rr rpcResp
+	if err := json.Unmarshal(body, &rr); err != nil || rr.Error == nil || rr.Error.Code != -32700 {
+		t.Fatalf("expected parse error (-32700) on oversized MCP payload, got %s", string(body))
+	}
+}

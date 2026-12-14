@@ -39,6 +39,7 @@ func Register(d *deps.Deps) {
 	a := d.Admin
 	a.GET("/updates", auth.Perm("updates:read"), httpx.Handler(m.status))
 	a.POST("/updates/agents", auth.Perm("updates:write"), httpx.Handler(m.upgradeAgents))
+	a.DELETE("/updates/agents/rollout", auth.Perm("updates:write"), httpx.Handler(m.cancelRollout))
 	a.GET("/updates/panel", auth.Perm("updates:read"), httpx.Handler(m.panelStatus))
 	a.POST("/updates/panel", auth.Perm("updates:write"), httpx.Handler(m.panelUpdate))
 	if d.Background != nil { // tests build the module without the panel's loops
@@ -129,6 +130,10 @@ func (m *module) upgradeAgents(c *gin.Context) error {
 	if base == "" {
 		return httpx.BadRequest("configure the panel public URL first")
 	}
+	in.ServerIDs = dedupServerIDs(in.ServerIDs)
+	if len(in.ServerIDs) == 0 {
+		return httpx.InvalidField("server_ids", "at least one server is required")
+	}
 	mk := func(sid string) (string, map[string]any, error) {
 		var s model.Server
 		if err := m.d.DB.Select("id", "arch").Where("id = ?", sid).Take(&s).Error; err != nil {
@@ -156,7 +161,10 @@ func (m *module) upgradeAgents(c *gin.Context) error {
 		params[sid] = p
 	}
 	if r := m.loadRollout(); r.Active() {
-		return httpx.Conflict(errRolloutActive.Error())
+		m.step(c.Request.Context(), r, time.Now().UTC())
+		if r = m.loadRollout(); r.Active() {
+			return httpx.Conflict(errRolloutActive.Error())
+		}
 	}
 	if len(in.ServerIDs) > 1 && in.Parallel == 0 {
 		return m.startRollout(c, in.ServerIDs, params, bins)
@@ -201,6 +209,43 @@ func (m *module) startRollout(c *gin.Context, ids []string, params map[string]ma
 	}
 	m.saveRollout(r)
 	httpx.Created(c, gin.H{"tasks": []*model.AgentTask{t}, "rollout": r})
+	return nil
+}
+
+func dedupServerIDs(ids []string) []string {
+	seen := make(map[string]bool, len(ids))
+	var out []string
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
+}
+
+func (m *module) cancelRollout(c *gin.Context) error {
+	r := m.loadRollout()
+	if !r.Active() {
+		return httpx.NotFound("active rollout")
+	}
+	now := time.Now().UTC()
+	var taskIDs []string
+	if r.FirstTask != "" {
+		taskIDs = append(taskIDs, r.FirstTask)
+	}
+	taskIDs = append(taskIDs, r.RestTasks...)
+	if len(taskIDs) > 0 {
+		m.d.DB.Model(&model.AgentTask{}).
+			Where("id IN ? AND status IN ?", taskIDs, []string{model.TaskQueued, model.TaskDispatched, model.TaskRunning}).
+			Updates(map[string]any{"status": model.TaskCancelled, "error": "cancelled by administrator", "finished_at": now})
+	}
+	r.State, r.Error, r.Finished = RolloutFailed, "cancelled by administrator", &now
+	m.saveRollout(r)
+	audit.Record(c.Request.Context(), m.d.DB, audit.Entry{Action: "updates.agents.cancel", ResourceType: "servers", ResourceID: r.ID, Summary: "取消 Agent 滚动升级"})
+	httpx.OK(c, r)
 	return nil
 }
 

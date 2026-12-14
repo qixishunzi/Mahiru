@@ -204,3 +204,15 @@ export function pickUnit<T extends { factor: number }>(value: number, units: rea
   }
   return best
 }
+
+/** Picks the largest unit whose factor (> 1) divides `value` evenly, falling back to `pickUnit`. */
+export function bestScale<T extends { factor: number }>(value: number, units: readonly T[]): T {
+  if (value > 0) {
+    let exact: T | null = null
+    for (const u of units) {
+      if (u.factor > 1 && value >= u.factor && value % u.factor === 0) exact = u
+    }
+    if (exact) return exact
+  }
+  return pickUnit(value, units)
+}

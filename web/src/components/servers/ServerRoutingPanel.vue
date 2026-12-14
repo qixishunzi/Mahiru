@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NDropdown, NSelect, NTabPane, NTabs } from 'naive-ui'
-import { ChevronDown, Pencil, Plus, ScanSearch, Zap } from '@lucide/vue'
+import { NAlert, NButton, NDropdown, NSelect, NTabPane, NTabs } from 'naive-ui'
+import { ChevronDown, Pencil, Play, Plus, ScanSearch, Zap } from '@lucide/vue'
 import type { Node, RouteAction, RouteMatch, RoutingIssue, RoutingPolicy, RoutingRule, Server } from '@/api/types'
 import { resourceApi } from '@/api/resources'
 import AppDialog from '@/components/common/AppDialog.vue'
@@ -16,6 +16,7 @@ import DnsPoliciesPage from '@/pages/admin/dns/DnsPoliciesPage.vue'
 import PolicyFormDrawer from '@/components/routing/PolicyFormDrawer.vue'
 import RuleFormDrawer from '@/components/routing/RuleFormDrawer.vue'
 import RulesTable from '@/components/routing/RulesTable.vue'
+import SimulateModal from '@/components/routing/SimulateModal.vue'
 import WarpCard from './WarpCard.vue'
 import XrayConfigPanel from './XrayConfigPanel.vue'
 import XrayDnsMode from './XrayDnsMode.vue'
@@ -31,6 +32,14 @@ const auth = useAuthStore()
 const canWrite = computed(() => auth.can('routing:write'))
 
 const sub = ref<'config' | 'rules' | 'outbounds' | 'dns' | 'lb'>(auth.can('servers:read') ? 'config' : 'rules')
+const simShow = ref(false)
+
+const applyError = computed(() => {
+  const s = props.server as Server & { apply_status?: string }
+  if (s.last_apply_error) return s.last_apply_error
+  if (s.apply_status === 'failed') return t('srv.card.sync.failed')
+  return ''
+})
 
 // --- the server's policy and its rules -----------------------------------------
 const policy = shallowRef<RoutingPolicy | null>(null)
@@ -316,6 +325,9 @@ async function editDefault() {
       <XrayConfigPanel :server-id="server.id" :server-name="server.name" />
     </NTabPane>
     <NTabPane name="rules" :tab="t('srv.route.rules')" display-directive="if">
+      <NAlert v-if="applyError" type="error" :title="t('srv.card.sync.failed')" class="mt-3 text-[12.5px]">
+        {{ applyError }}
+      </NAlert>
       <div class="m-panel mt-3 overflow-hidden">
         <div class="flex flex-wrap items-center gap-2 px-4 py-2.5">
           <span class="text-[12.5px] text-ink-3">{{ t('route.ruleCount', { n: rules.length }) }}</span>
@@ -323,6 +335,10 @@ async function editDefault() {
             {{ t('route.analysisCount', { n: analysis.length }) }}
           </span>
           <span class="ml-auto flex flex-wrap gap-1.5">
+            <NButton size="small" secondary @click="simShow = true">
+              <template #icon><Play :size="13" /></template>
+              {{ t('route.simulate') }}
+            </NButton>
             <NButton v-if="policy" size="small" secondary @click="analyse(true)">
               <template #icon><ScanSearch :size="14" /></template>
               {{ t('route.analysisRun') }}
@@ -407,7 +423,11 @@ async function editDefault() {
     @saved="onRuleSaved"
   />
   <AppDialog v-model:show="pickShow" :title="t('route.pickNode')" :width="440">
+    <NAlert v-if="!pickLoading && !pickOptions.length" type="info" class="text-[12.5px]">
+      {{ t('route.pickNodeEmpty') }}
+    </NAlert>
     <NSelect
+      v-else
       v-model:value="pickNode"
       :options="pickOptions"
       :loading="pickLoading"
@@ -418,10 +438,22 @@ async function editDefault() {
     <template #footer>
       <div class="flex justify-end gap-2">
         <NButton @click="pickShow = false">{{ t('common.cancel') }}</NButton>
-        <NButton type="primary" :disabled="!pickNode" :loading="pickSaving" @click="savePick">{{ t('common.confirm') }}</NButton>
+        <NButton type="primary" :disabled="!pickNode || !pickOptions.length" :loading="pickSaving" @click="savePick">
+          {{ t('common.confirm') }}
+        </NButton>
       </div>
     </template>
   </AppDialog>
+  <SimulateModal
+    v-model:show="simShow"
+    :default-server-id="server.id"
+    @focus="
+      (_pid: string, rid: string) => {
+        simShow = false
+        highlight = rid
+      }
+    "
+  />
   <PolicyFormDrawer v-model:show="policyShow" :policy="policy" :server="{ id: server.id, name: server.name }" @saved="load" />
 </template>
 

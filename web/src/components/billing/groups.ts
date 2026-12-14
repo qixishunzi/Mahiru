@@ -20,6 +20,20 @@ export const NODE_TYPES = [
   'leased_line',
 ] as const
 
+/**
+ * Checks whether a Go RE2 `name_regex` is syntactically valid.
+ * Go inline flag groups like `(?i)` or `(?i:...)` are normalised for JS RegExp.
+ */
+export function isValidFilterRegex(pattern: string | null | undefined): boolean {
+  if (!pattern) return true
+  try {
+    const normalized = pattern.replace(/\(\?[imsU-]+:/g, '(?:').replace(/\(\?[imsU-]+\)/g, '')
+    new RegExp(normalized)
+    return true
+  } catch {
+    return false
+  }
+}
 /** Group types that probe proxies and therefore use url / interval. */
 export function usesHealthCheck(type: string): boolean {
   return type === 'url-test' || type === 'fallback' || type === 'load-balance'
@@ -99,12 +113,8 @@ export function validateGroups(groups: readonly ProxyGroupSpec[]): GroupIssue[] 
     if (!g.include_all && !(g.proxies ?? []).length && !filterIsSet(g.filter)) {
       issues.push({ index: i, code: 'no_members', level: 'warning' })
     }
-    if (g.filter?.name_regex) {
-      try {
-        new RegExp(g.filter.name_regex)
-      } catch {
-        issues.push({ index: i, code: 'invalid_regex', level: 'error' })
-      }
+    if (g.filter?.name_regex && !isValidFilterRegex(g.filter.name_regex)) {
+      issues.push({ index: i, code: 'invalid_regex', level: 'error' })
     }
   })
   const cycle = findGroupCycle(groups)

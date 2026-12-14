@@ -1,18 +1,19 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NFormItem, NInput, NInputNumber, NModal, NSelect } from 'naive-ui'
+import { NButton, NFormItem, NInput, NInputNumber, NSelect } from 'naive-ui'
 import { CircleCheck, CircleMinus } from '@lucide/vue'
 import type { RouteAction } from '@/api/types'
 import { routingApi, type SimulateRequest, type SimulateResponse } from '@/api/routing'
 import { reportError } from '@/services/feedback'
 import { enumLabel } from '@/utils/labels'
+import AppDialog from '@/components/common/AppDialog.vue'
 import RefSelect from '@/components/resource/RefSelect.vue'
 import RefLink from '@/components/common/RefLink.vue'
 import RouteActionSummary from './RouteActionSummary.vue'
 import { SNIFF_PROTOCOLS } from './routingModel'
 
-defineProps<{ show: boolean }>()
+const props = defineProps<{ show: boolean; defaultServerId?: string }>()
 const emit = defineEmits<{ 'update:show': [boolean]; focus: [policyId: string, ruleId: string] }>()
 const { t, te } = useI18n()
 const kindLabel = (k: string) => (te(`route.issueKind.${k}`) ? t(`route.issueKind.${k}`) : k)
@@ -21,6 +22,18 @@ const input = ref<SimulateRequest>({})
 const running = ref(false)
 const result = shallowRef<SimulateResponse | null>(null)
 const error = ref('')
+
+watch(
+  () => [props.show, props.defaultServerId] as const,
+  ([s, sid]) => {
+    if (s && sid && input.value.server_id !== sid) {
+      input.value = { ...input.value, server_id: sid }
+      result.value = null
+      error.value = ''
+    }
+  },
+  { immediate: true },
+)
 
 const networkOptions = computed(() => [
   { label: t('route.any'), value: '' },
@@ -66,11 +79,10 @@ const actionText = computed(() => {
 </script>
 
 <template>
-  <NModal
+  <AppDialog
     :show="show"
-    preset="card"
     :title="t('route.simulate')"
-    style="width: min(860px, calc(100vw - 32px))"
+    :width="860"
     @update:show="emit('update:show', $event)"
   >
     <div class="grid grid-cols-1 gap-x-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -214,5 +226,5 @@ const actionText = computed(() => {
         </li>
       </ol>
     </div>
-  </NModal>
+  </AppDialog>
 </template>

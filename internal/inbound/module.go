@@ -120,9 +120,7 @@ func Register(d *deps.Deps) {
 func (m *module) setEnabled(c *crud.Ctx, ids []string, on bool) (any, error) {
 	res := c.DB.Model(&model.Inbound{}).Where("id IN ?", ids).Update("enabled", on)
 	audit.Record(c.Context(), c.DB, audit.Entry{Action: "inbounds.batch_enable", ResourceType: "inbounds", Summary: fmt.Sprintf("%s %d 个入站", map[bool]string{true: "启用", false: "停用"}[on], len(ids))})
-	var srv []string
-	c.DB.Model(&model.Inbound{}).Where("id IN ?", ids).Distinct().Pluck("server_id", &srv)
-	m.d.Desired.Invalidate(srv...)
+	m.d.Desired.InvalidateAll()
 	return gin.H{"updated": res.RowsAffected}, res.Error
 }
 
@@ -280,17 +278,25 @@ func References(db *gorm.DB, id string) ([]httpx.Reference, error) {
 	// the inbound's nodes go with it; what is built on them, or a landing
 	// outbound using the inbound, blocks
 	var nodes []model.Node
-	db.Where("inbound_id = ?", id).Find(&nodes)
+	if err := db.Where("inbound_id = ?", id).Find(&nodes).Error; err != nil {
+		return nil, err
+	}
 	skip := map[string]bool{}
 	for _, n := range nodes {
 		skip[n.ID] = true
 	}
 	var out []httpx.Reference
 	for _, n := range nodes {
-		out = append(out, cascade.NodeBlockers(db, n.ID, skip)...)
+		refs, err := cascade.NodeBlockersErr(db, n.ID, skip)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, refs...)
 	}
 	var outs []model.Outbound
-	db.Where("landing_inbound_id = ?", id).Limit(20).Find(&outs)
+	if err := db.Where("landing_inbound_id = ?", id).Limit(20).Find(&outs).Error; err != nil {
+		return nil, err
+	}
 	for _, o := range outs {
 		out = append(out, httpx.Reference{Type: "outbounds", ID: o.ID, Name: o.Name})
 	}
@@ -299,7 +305,9 @@ func References(db *gorm.DB, id string) ([]httpx.Reference, error) {
 
 func (m *module) beforeDelete(c *crud.Ctx, tx *gorm.DB, ib *model.Inbound) error {
 	var nodes []model.Node
-	tx.Where("inbound_id = ?", ib.ID).Find(&nodes)
+	if err := tx.Where("inbound_id = ?", ib.ID).Find(&nodes).Error; err != nil {
+		return err
+	}
 	for i := range nodes {
 		servers, err := cascade.DeleteNode(tx, &nodes[i])
 		if err != nil {

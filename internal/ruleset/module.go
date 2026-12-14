@@ -16,26 +16,33 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
 
 	"mahiru/internal/audit"
 	"mahiru/internal/auth"
 	"mahiru/internal/crud"
 	"mahiru/internal/deps"
+	"mahiru/internal/events"
 	"mahiru/internal/httpx"
 	"mahiru/internal/model"
 	"mahiru/pkg/safehttp"
 )
 
 type module struct {
-	d    *deps.Deps
-	http *safehttp.Client
-	geo  *geoLists // nil without the panel's geo store (tests)
+	d       *deps.Deps
+	http    *safehttp.Client
+	geo     *geoLists // nil without the panel's geo store (tests)
+	trigger chan string
 }
 
 // Register mounts rule set endpoints.
 func Register(d *deps.Deps) {
-	m := &module{d: d, http: safehttp.New(safehttp.Options{MaxBodyBytes: 20 << 20, Timeout: 60 * time.Second, UserAgent: "Mahiru-RuleSet"})}
+	m := &module{
+		d:       d,
+		http:    safehttp.New(safehttp.Options{MaxBodyBytes: 20 << 20, Timeout: 60 * time.Second, UserAgent: "Mahiru-RuleSet"}),
+		trigger: make(chan string, 64),
+	}
 	if d.Geo != nil {
 		m.geo = newGeoLists(d.Geo, geoDir(d.Cfg.DataDir))
 	}
@@ -47,7 +54,7 @@ func Register(d *deps.Deps) {
 			{Name: "source", Type: crud.TEnum, Enum: []string{"inline", "remote"}, Required: true, List: true, Filter: true},
 			{Name: "url", Type: crud.TString},
 			{Name: "format", Type: crud.TEnum, Enum: []string{"text", "yaml", "srs", "mrs"}, List: true},
-			{Name: "content", Type: crud.TCode, Hidden: true},
+			{Name: "content", Type: crud.TCode},
 			{Name: "interval_hours", Type: crud.TInt, Min: crud.I64(1), Max: crud.I64(720)},
 			{Name: "expected_sha256", Type: crud.TString},
 			{Name: "sha256", Type: crud.TString, ReadOnly: true},
@@ -73,8 +80,8 @@ func Register(d *deps.Deps) {
 			if r.Kind == "asn" && !strings.HasPrefix(strings.ToUpper(r.Name), "AS") {
 				return httpx.InvalidField("name", "ASN rule sets are named AS<number>")
 			}
-			if r.Source == "inline" && r.Format == "text" {
-				n, err := Validate(r.Kind, r.Content)
+			if r.Source == "inline" && (r.Format == "text" || r.Format == "" || r.Format == "yaml") {
+				n, err := ValidateFormat(r.Kind, r.Format, r.Content)
 				if err != nil {
 					return httpx.InvalidField("content", err.Error())
 				}
@@ -89,6 +96,14 @@ func Register(d *deps.Deps) {
 			}
 			return nil
 		},
+		Present: func(c *crud.Ctx, r *model.RuleSet) any {
+			if c != nil && c.Gin != nil && c.Gin.Request.Method == "GET" && c.Gin.Param("id") == "" {
+				cp := *r
+				cp.Content = ""
+				return &cp
+			}
+			return r
+		},
 		AfterSave: func(c *crud.Ctx, tx *gorm.DB, r *model.RuleSet, old *model.RuleSet) error {
 			if old == nil || old.Version != r.Version {
 				return snapshot(tx, r)
@@ -97,7 +112,9 @@ func Register(d *deps.Deps) {
 		},
 		References: func(db *gorm.DB, id string) ([]httpx.Reference, error) {
 			var rules []model.RoutingRule
-			db.Where("match LIKE ?", "%\""+id+"\"%").Limit(20).Find(&rules)
+			if err := db.Where("CAST(match AS TEXT) LIKE ?", "%\""+id+"\"%").Limit(20).Find(&rules).Error; err != nil {
+				return nil, err
+			}
 			var out []httpx.Reference
 			for _, r := range rules {
 				out = append(out, httpx.Reference{Type: "routing-rules", ID: r.ID, Name: r.Name})
@@ -105,6 +122,30 @@ func Register(d *deps.Deps) {
 			return out, nil
 		},
 	})
+	if d.Bus != nil {
+		d.Bus.Handle("resource.rule-sets", func(ev events.Event) {
+			rc, ok := ev.Data.(events.ResourceChange)
+			if !ok || (rc.Op != "create" && rc.Op != "update") {
+				return
+			}
+			after, ok := rc.After.(*model.RuleSet)
+			if !ok || after == nil || after.Source != "remote" || !after.Enabled {
+				return
+			}
+			needFetch := after.LastUpdatedAt == nil
+			if before, ok := rc.Before.(*model.RuleSet); ok && before != nil {
+				if before.URL != after.URL || before.Format != after.Format || (!before.Enabled && after.Enabled && after.LastUpdatedAt == nil) {
+					needFetch = true
+				}
+			}
+			if needFetch {
+				select {
+				case m.trigger <- after.ID:
+				default:
+				}
+			}
+		})
+	}
 	a := d.Admin
 	a.POST("/rule-sets/:id/update", auth.Perm("rule_sets:write"), httpx.Handler(m.update))
 	a.GET("/rule-sets/:id/versions", auth.Perm("rule_sets:read"), httpx.Handler(m.versions))
@@ -122,8 +163,25 @@ func snapshot(tx *gorm.DB, r *model.RuleSet) error {
 
 // Validate checks text rule content and returns the number of entries.
 func Validate(kind, content string) (int, error) {
+	return ValidateFormat(kind, "text", content)
+}
+
+// ValidateFormat checks text or Clash YAML payload rule content and returns the number of entries.
+func ValidateFormat(kind, format, content string) (int, error) {
+	var rawLines []string
+	if format == "yaml" {
+		var doc struct {
+			Payload []string `yaml:"payload"`
+		}
+		if err := yaml.Unmarshal([]byte(content), &doc); err != nil {
+			return 0, fmt.Errorf("invalid yaml: %w", err)
+		}
+		rawLines = doc.Payload
+	} else {
+		rawLines = strings.Split(content, "\n")
+	}
 	n := 0
-	for i, line := range strings.Split(content, "\n") {
+	for i, line := range rawLines {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "//") {
 			continue
@@ -140,11 +198,12 @@ func Validate(kind, content string) (int, error) {
 		}
 		val = strings.TrimSpace(strings.Split(val, ",")[0])
 		switch strings.ToUpper(strings.TrimSpace(typ)) {
-		case "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "FULL", "KEYWORD":
+		case "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN_SUFFIX", "DOMAIN-KEYWORD", "FULL", "KEYWORD":
 			if kind == "ip" || kind == "asn" {
 				return 0, fmt.Errorf("line %d: domain entries are not allowed in an %s rule set", i+1, kind)
 			}
-			if val == "" || strings.ContainsAny(val, " \t") {
+			clean := strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(val, "+."), "*."), ".")
+			if clean == "" || strings.ContainsAny(clean, " \t") {
 				return 0, fmt.Errorf("line %d: invalid domain", i+1)
 			}
 		case "DOMAIN-REGEX", "REGEXP":
@@ -195,8 +254,8 @@ func (m *module) fetch(ctx context.Context, r *model.RuleSet) error {
 	}
 	entries := 0
 	content := ""
-	if r.Format == "text" || r.Format == "" {
-		n, err := Validate(r.Kind, string(body))
+	if r.Format == "text" || r.Format == "" || r.Format == "yaml" {
+		n, err := ValidateFormat(r.Kind, r.Format, string(body))
 		if err != nil {
 			return fail(err)
 		}
@@ -214,7 +273,9 @@ func (m *module) fetch(ctx context.Context, r *model.RuleSet) error {
 	}); err != nil {
 		return err
 	}
-	m.d.Desired.InvalidateAll()
+	if m.d.Desired != nil {
+		m.d.Desired.InvalidateAll()
+	}
 	return nil
 }
 
@@ -255,7 +316,7 @@ func (m *module) restore(c *gin.Context) error {
 		return err
 	}
 	content, _ := rv.Data.V["content"].(string)
-	n, _ := Validate(r.Kind, content)
+	n, _ := ValidateFormat(r.Kind, r.Format, content)
 	sum := sha256.Sum256([]byte(content))
 	r.Version++
 	err := m.d.DB.Transaction(func(tx *gorm.DB) error {
@@ -269,7 +330,9 @@ func (m *module) restore(c *gin.Context) error {
 	if err != nil {
 		return err
 	}
-	m.d.Desired.InvalidateAll()
+	if m.d.Desired != nil {
+		m.d.Desired.InvalidateAll()
+	}
 	httpx.OK(c, r)
 	return nil
 }
@@ -305,31 +368,51 @@ func (m *module) public(c *gin.Context) {
 	c.Data(200, "text/plain; charset=utf-8", []byte(r.Content))
 }
 
+func (m *module) syncDue(ctx context.Context) {
+	var due []model.RuleSet
+	m.d.DB.Where("source = ? AND enabled = ?", "remote", true).Find(&due)
+	now := time.Now().UTC()
+	for i := range due {
+		if ctx.Err() != nil {
+			return
+		}
+		r := &due[i]
+		iv := time.Duration(r.IntervalHours) * time.Hour
+		if iv <= 0 {
+			iv = 24 * time.Hour
+		}
+		if r.LastUpdatedAt != nil && now.Sub(*r.LastUpdatedAt) < iv {
+			continue
+		}
+		if err := m.fetch(ctx, r); err != nil {
+			slog.Warn("rule set update failed; keeping previous version", "rule_set", r.Name, "err", err)
+			if m.d.Bus != nil {
+				m.d.Bus.Publish("alert.ruleset_failed", map[string]any{"rule_set_id": r.ID, "name": r.Name, "error": err.Error()})
+			}
+		}
+	}
+}
+
 func (m *module) loop(ctx context.Context) {
+	m.syncDue(ctx)
 	t := time.NewTicker(10 * time.Minute)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case id := <-m.trigger:
+			var r model.RuleSet
+			if err := m.d.DB.Where("id = ? AND source = ? AND enabled = ?", id, "remote", true).Take(&r).Error; err == nil {
+				if err := m.fetch(ctx, &r); err != nil {
+					slog.Warn("rule set initial fetch failed", "rule_set", r.Name, "err", err)
+					if m.d.Bus != nil {
+						m.d.Bus.Publish("alert.ruleset_failed", map[string]any{"rule_set_id": r.ID, "name": r.Name, "error": err.Error()})
+					}
+				}
+			}
 		case <-t.C:
-		}
-		var due []model.RuleSet
-		m.d.DB.Where("source = ? AND enabled = ?", "remote", true).Find(&due)
-		now := time.Now().UTC()
-		for i := range due {
-			r := &due[i]
-			iv := time.Duration(r.IntervalHours) * time.Hour
-			if iv <= 0 {
-				iv = 24 * time.Hour
-			}
-			if r.LastUpdatedAt != nil && now.Sub(*r.LastUpdatedAt) < iv {
-				continue
-			}
-			if err := m.fetch(ctx, r); err != nil {
-				slog.Warn("rule set update failed; keeping previous version", "rule_set", r.Name, "err", err)
-				m.d.Bus.Publish("alert.ruleset_failed", map[string]any{"rule_set_id": r.ID, "name": r.Name, "error": err.Error()})
-			}
+			m.syncDue(ctx)
 		}
 	}
 }

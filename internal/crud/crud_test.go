@@ -127,3 +127,41 @@ func TestCRUDSemantics(t *testing.T) {
 		t.Fatalf("delete: %d", code)
 	}
 }
+
+func TestIntegerPrimaryKeySearchAndLoadSafety(t *testing.T) {
+	r, db := setup(t)
+	g := r.Group("/", func(c *gin.Context) {
+		auth.SetPrincipal(c, &auth.Principal{Kind: auth.KindAdmin, ID: "adm_test", Name: "t", Perms: auth.NewPermSet([]string{"*"})})
+	})
+	Register(g, &Deps{DB: db}, &Resource[model.SpeedtestResult]{
+		Name:        "speedtest-results",
+		Perm:        "speedtests",
+		DefaultSort: "at desc",
+		ReadOnly:    true,
+		Fields: []Field{
+			{Name: "kind", Type: TString, List: true, Search: true},
+			{Name: "target_id", Type: TString, List: true, Search: true},
+		},
+	})
+	res := model.SpeedtestResult{Kind: "tcp_ping", TargetID: "nod_1", OK: true}
+	if err := db.Create(&res).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Searching ?q=tcp_ping (contains underscore!) must NOT bind string "tcp_ping" to integer `id = ?`.
+	code, out := do(t, r, "GET", "/speedtest-results?q=tcp_ping", nil)
+	if code != 200 || out["meta"].(map[string]any)["total"].(float64) != 1 {
+		t.Fatalf("search string with underscore on uint64 PK: %d %v", code, out)
+	}
+	// Numeric ?q=<id> matches integer PK cleanly.
+	code, out = do(t, r, "GET", "/speedtest-results?q=1", nil)
+	if code != 200 || out["meta"].(map[string]any)["total"].(float64) != 1 {
+		t.Fatalf("search numeric ID on uint64 PK: %d %v", code, out)
+	}
+	// Non-numeric /:id returns 404 without sending invalid bigint syntax to SQL.
+	if code, _ := do(t, r, "GET", "/speedtest-results/tcp_ping", nil); code != 404 {
+		t.Fatalf("GET non-numeric id on uint64 PK: got %d, want 404", code)
+	}
+	if code, _ := do(t, r, "GET", "/speedtest-results/1", nil); code != 200 {
+		t.Fatalf("GET numeric id on uint64 PK: got %d, want 200", code)
+	}
+}

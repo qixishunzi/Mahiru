@@ -31,8 +31,9 @@ import (
 )
 
 type module struct {
-	d  *deps.Deps
-	mu sync.Mutex // one deployment at a time per panel
+	d       *deps.Deps
+	mu      sync.Mutex // one deployment at a time per panel
+	stateMu sync.Mutex // serializes Deployment.Stages & status updates across concurrent agent reports
 }
 
 // Register mounts forward rule and chain endpoints.
@@ -78,7 +79,9 @@ func Register(d *deps.Deps) {
 		},
 		References: func(db *gorm.DB, id string) ([]httpx.Reference, error) {
 			var nodes []model.Node
-			db.Where("forward_rule_id = ?", id).Limit(20).Find(&nodes)
+			if err := db.Where("forward_rule_id = ?", id).Limit(20).Find(&nodes).Error; err != nil {
+				return nil, err
+			}
 			var out []httpx.Reference
 			for _, n := range nodes {
 				out = append(out, httpx.Reference{Type: "nodes", ID: n.ID, Name: n.Name})
@@ -140,14 +143,27 @@ func Register(d *deps.Deps) {
 			if ch.Status == model.ChainDeploying || ch.Status == model.ChainRollingBack {
 				return httpx.Conflict("chain is being deployed")
 			}
-			RestoreRelated(tx, ch)
 			var nodes []model.Node
-			tx.Where("chain_id = ?", ch.ID).Find(&nodes)
+			if err := tx.Where("chain_id = ?", ch.ID).Find(&nodes).Error; err != nil {
+				return err
+			}
 			for _, n := range nodes {
 				var refs int64
-				tx.Model(&model.Node{}).Where("target_node_id = ?", n.ID).Count(&refs)
-				tx.Where("node_id = ?", n.ID).Delete(&model.UserCredential{})
-				tx.Delete(&n)
+				if err := tx.Model(&model.Node{}).Where("target_node_id = ?", n.ID).Count(&refs).Error; err != nil {
+					return err
+				}
+				if refs > 0 {
+					return httpx.Conflict(fmt.Sprintf("chain node %q is still referenced by %d other node(s)", n.Name, refs))
+				}
+			}
+			RestoreRelated(tx, ch)
+			for _, n := range nodes {
+				if err := tx.Where("node_id = ?", n.ID).Delete(&model.UserCredential{}).Error; err != nil {
+					return err
+				}
+				if err := tx.Delete(&n).Error; err != nil {
+					return err
+				}
 			}
 			var servers []string
 			tx.Model(&model.ForwardRule{}).Where("chain_id = ?", ch.ID).Distinct().Pluck("server_id", &servers)
@@ -155,7 +171,9 @@ func Register(d *deps.Deps) {
 				return err
 			}
 			tx.Where("resource_type = ? AND resource_id = ?", "forward-chains", ch.ID).Delete(&model.ResourceVersion{})
-			m.d.Desired.Invalidate(servers...)
+			if m.d.Desired != nil {
+				m.d.Desired.Invalidate(servers...)
+			}
 			return nil
 		},
 	})
@@ -310,14 +328,20 @@ func (m *module) env(ctx context.Context, ch *model.ForwardChain, p *auth.Princi
 		e.Tunnels[[2]string{l.ServerAID, l.ServerBID}] = l.AddressB
 		e.Tunnels[[2]string{l.ServerBID, l.ServerAID}] = l.AddressA
 	}
-	// usage excluding this chain's own rules
+	// Active ports of this chain remain occupied during redeploy so auto-allocated
+	// ports never collide with currently active ListenPorts (make-before-break).
+	// Only disabled rules, failed rules of the exact target version, or rules whose
+	// graph node explicitly pins that exact ListenPort are exempted from Usage.
 	var own []model.ForwardRule
 	db.Where("chain_id = ?", ch.ID).Find(&own)
-	ownKeys := map[string]bool{}
+	ownByID := map[string]model.ForwardRule{}
 	for _, r := range own {
-		ownKeys[r.ID] = true
-		if r.Managed == "chain" && r.ChainVersion == ch.DeployedVersion {
-			e.PrevPorts[r.EdgeKey] = r.ListenPort
+		ownByID[r.ID] = r
+	}
+	pinned := map[string]int{}
+	for _, gn := range ch.Graph.V.Nodes {
+		if gn.ListenPort > 0 {
+			pinned[gn.ID] = gn.ListenPort
 		}
 	}
 	for _, s := range servers {
@@ -326,16 +350,17 @@ func (m *module) env(ctx context.Context, ch *model.ForwardChain, p *auth.Princi
 			return nil, err
 		}
 		for k, o := range u {
-			if o.Kind == "forward_rule" && ownKeys[o.ID] {
-				// previous entry ports stay reusable; relay ports of the old version are kept busy (make-before-break)
-				keep := false
-				for _, r := range own {
-					if r.ID == o.ID && e.PrevPorts[r.EdgeKey] == r.ListenPort {
-						keep = true
+			if o.Kind == "forward_rule" {
+				if r, ok := ownByID[o.ID]; ok {
+					exempt := !r.Enabled || r.ChainVersion == ch.Version
+					if !exempt {
+						if pPort := pinned[graphNodeOf(r.EdgeKey)]; pPort > 0 && pPort == r.ListenPort {
+							exempt = true
+						}
 					}
-				}
-				if keep {
-					delete(u, k)
+					if exempt {
+						delete(u, k)
+					}
 				}
 			}
 		}
@@ -521,6 +546,14 @@ func (m *module) deployChain(ctx context.Context, ch *model.ForwardChain, p *aut
 		tx.Where("chain_id = ? AND chain_version = ?", ch.ID, version).Delete(&model.ForwardRule{})
 		for _, rp := range plan.Rules {
 			affected[rp.ServerID] = true
+			// If the graph explicitly pinned the same ListenPort as an active older rule of
+			// this chain on the same server, disable the older rule in-place to avoid port collision.
+			if err := tx.Model(&model.ForwardRule{}).
+				Where("chain_id = ? AND chain_version <> ? AND server_id = ? AND listen_port = ? AND enabled = ?",
+					ch.ID, version, rp.ServerID, rp.ListenPort, true).
+				Update("enabled", false).Error; err != nil {
+				return err
+			}
 			r := model.ForwardRule{ServerID: rp.ServerID, Name: "转发链 " + ch.Name + " · " + rp.Name, GroupName: "转发链 " + ch.Name, Protocol: rp.Protocol,
 				ListenPort: rp.ListenPort, PortCount: 1, Targets: model.J(rp.Targets), Strategy: rp.Strategy, Engine: rp.Engine,
 				SpeedLimitBps: rp.SpeedLimitBps, QuotaBytes: rp.QuotaBytes, ConnLimit: rp.ConnLimit, IdleTimeoutSec: max(rp.IdleTimeout, 300),
@@ -580,95 +613,165 @@ func countErr(is []topology.Issue) int {
 
 // onStateReport advances deployments when agents report.
 func (m *module) onStateReport(ev events.Event) {
+	if ev.Topic == "deploy.chain" {
+		return
+	}
 	data, ok := ev.Data.(map[string]any)
 	if !ok {
 		return
 	}
 	sid, _ := data["server_id"].(string)
+	if sid == "" {
+		return
+	}
 	rev, _ := data["revision"].(int64)
 	status, _ := data["status"].(string)
 	errMsg, _ := data["error"].(string)
-	var deps []model.Deployment
-	m.d.DB.Where("status IN ?", []string{model.ChainDeploying, model.ChainRollingBack}).Find(&deps)
-	for _, dep := range deps {
-		changed := false
-		for i := range dep.Stages.V {
-			st := &dep.Stages.V[i]
-			if st.ServerID != sid || st.ToRevision == 0 || rev < st.ToRevision {
-				continue
-			}
-			switch status {
-			case agentproto.StatusApplied:
-				if st.Status != "applied" {
-					st.Status, changed = "applied", true
+
+	m.stateMu.Lock()
+	var evalIDs []string
+	_ = m.d.DB.Transaction(func(tx *gorm.DB) error {
+		var deps []model.Deployment
+		if err := tx.Where("status IN ?", []string{model.ChainDeploying, model.ChainRollingBack}).Find(&deps).Error; err != nil {
+			return err
+		}
+		for _, dep := range deps {
+			changed := false
+			for i := range dep.Stages.V {
+				st := &dep.Stages.V[i]
+				if st.ServerID != sid || st.ToRevision == 0 || rev < st.ToRevision {
+					continue
 				}
-			default:
-				st.Status, st.Error, changed = "failed", errMsg, true
+				switch status {
+				case agentproto.StatusApplied:
+					if st.Status != "applied" {
+						st.Status, changed = "applied", true
+					}
+				default:
+					st.Status, st.Error, changed = "failed", errMsg, true
+				}
+			}
+			if changed {
+				if err := tx.Model(&dep).Update("stages", dep.Stages).Error; err != nil {
+					return err
+				}
+				evalIDs = append(evalIDs, dep.ID)
 			}
 		}
-		if changed {
-			m.d.DB.Model(&dep).Update("stages", dep.Stages)
-			go m.evaluate(dep.ID)
-		}
+		return nil
+	})
+	m.stateMu.Unlock()
+
+	for _, id := range evalIDs {
+		m.evaluate(id)
 	}
 }
 
 // evaluate moves a deployment forward.
 func (m *module) evaluate(depID string) {
+	m.stateMu.Lock()
 	var dep model.Deployment
-	if err := m.d.DB.Where("id = ?", depID).Take(&dep).Error; err != nil {
-		return
-	}
 	var ch model.ForwardChain
-	if err := m.d.DB.Where("id = ?", dep.RefID).Take(&ch).Error; err != nil {
-		return
-	}
-	pending, failed := 0, 0
+	var rolledBack bool
+	var activated bool
 	var firstErr string
-	for _, st := range dep.Stages.V {
-		switch st.Status {
-		case "pending":
-			pending++
-		case "failed":
-			failed++
-			if firstErr == "" {
-				firstErr = st.ServerID + ": " + st.Error
+	var rollbackServers []string
+
+	err := m.d.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("id = ?", depID).Take(&dep).Error; err != nil {
+			return err
+		}
+		if dep.Status != model.ChainDeploying {
+			return nil
+		}
+		if err := tx.Where("id = ?", dep.RefID).Take(&ch).Error; err != nil {
+			return err
+		}
+		pending, failed := 0, 0
+		for _, st := range dep.Stages.V {
+			switch st.Status {
+			case "pending":
+				pending++
+			case "failed":
+				failed++
+				if firstErr == "" {
+					firstErr = st.ServerID + ": " + st.Error
+				}
 			}
 		}
-	}
-	now := time.Now().UTC()
-	switch dep.Status {
-	case model.ChainDeploying:
 		if failed > 0 {
-			// compensation: drop the new version and rebuild everything it touched
-			m.d.DB.Where("chain_id = ? AND chain_version = ?", ch.ID, dep.Version).Delete(&model.ForwardRule{})
+			// compensation: drop the new version, re-enable any in-place replaced active rules, and rebuild
+			if err := tx.Where("chain_id = ? AND chain_version = ?", ch.ID, dep.Version).Delete(&model.ForwardRule{}).Error; err != nil {
+				return err
+			}
+			if ch.DeployedVersion > 0 {
+				if err := tx.Model(&model.ForwardRule{}).
+					Where("chain_id = ? AND chain_version = ?", ch.ID, ch.DeployedVersion).
+					Update("enabled", true).Error; err != nil {
+					return err
+				}
+			}
 			for i := range dep.Stages.V {
 				if dep.Stages.V[i].Status == "applied" {
 					dep.Stages.V[i].Status = "rolling_back"
 				}
+				rollbackServers = append(rollbackServers, dep.Stages.V[i].ServerID)
 			}
-			m.d.DB.Model(&dep).Updates(map[string]any{"status": model.ChainRollingBack, "phase": "compensate", "stages": dep.Stages, "error": firstErr})
-			m.d.DB.Model(&ch).Updates(map[string]any{"status": model.ChainRollingBack, "last_error": firstErr})
-			for _, st := range dep.Stages.V {
-				m.d.Desired.Invalidate(st.ServerID)
+			if err := tx.Model(&dep).Updates(map[string]any{"status": model.ChainRollingBack, "phase": "compensate", "stages": dep.Stages, "error": firstErr}).Error; err != nil {
+				return err
 			}
-			m.d.Bus.Publish("deploy.chain", map[string]any{"chain_id": ch.ID, "deployment_id": dep.ID, "status": model.ChainRollingBack, "error": firstErr})
-			go func() {
-				time.Sleep(3 * time.Second)
-				m.d.DB.Model(&model.Deployment{}).Where("id = ?", dep.ID).Updates(map[string]any{"status": model.ChainError, "finished_at": time.Now().UTC()})
-				m.d.DB.Model(&model.ForwardChain{}).Where("id = ?", ch.ID).Update("status", model.ChainPartialFail)
-				m.d.Bus.Publish("deploy.chain", map[string]any{"chain_id": ch.ID, "deployment_id": dep.ID, "status": model.ChainPartialFail})
-			}()
-			return
+			if err := tx.Model(&ch).Updates(map[string]any{"status": model.ChainRollingBack, "last_error": firstErr}).Error; err != nil {
+				return err
+			}
+			rolledBack = true
+			return nil
 		}
 		if pending > 0 {
-			return
+			return nil
 		}
+		now := time.Now().UTC()
+		if err := tx.Model(&dep).Updates(map[string]any{"status": model.ChainActive, "phase": "cleanup", "finished_at": now}).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&ch).Updates(map[string]any{"status": model.ChainActive, "deployed_version": dep.Version, "last_error": ""}).Error; err != nil {
+			return err
+		}
+		activated = true
+		return nil
+	})
+	m.stateMu.Unlock()
+	if err != nil {
+		return
+	}
+
+	if rolledBack {
+		if m.d.Desired != nil {
+			for _, sid := range rollbackServers {
+				m.d.Desired.Invalidate(sid)
+			}
+		}
+		if m.d.Bus != nil {
+			m.d.Bus.Publish("deploy.chain", map[string]any{"chain_id": ch.ID, "deployment_id": dep.ID, "status": model.ChainRollingBack, "error": firstErr})
+		}
+		go func() {
+			time.Sleep(3 * time.Second)
+			m.stateMu.Lock()
+			m.d.DB.Model(&model.Deployment{}).Where("id = ?", dep.ID).Updates(map[string]any{"status": model.ChainError, "finished_at": time.Now().UTC()})
+			m.d.DB.Model(&model.ForwardChain{}).Where("id = ?", ch.ID).Update("status", model.ChainPartialFail)
+			m.stateMu.Unlock()
+			if m.d.Bus != nil {
+				m.d.Bus.Publish("deploy.chain", map[string]any{"chain_id": ch.ID, "deployment_id": dep.ID, "status": model.ChainPartialFail})
+			}
+		}()
+		return
+	}
+
+	if activated {
 		// switch phase: entry nodes now point at the new entry endpoints
 		m.switchNodes(&ch, dep.Version)
-		m.d.DB.Model(&dep).Updates(map[string]any{"status": model.ChainActive, "phase": "cleanup", "finished_at": now})
-		m.d.DB.Model(&ch).Updates(map[string]any{"status": model.ChainActive, "deployed_version": dep.Version, "last_error": ""})
-		m.d.Bus.Publish("deploy.chain", map[string]any{"chain_id": ch.ID, "deployment_id": dep.ID, "status": model.ChainActive})
+		if m.d.Bus != nil {
+			m.d.Bus.Publish("deploy.chain", map[string]any{"chain_id": ch.ID, "deployment_id": dep.ID, "status": model.ChainActive})
+		}
 		drain := time.Duration(ch.Graph.V.Options.DrainSec) * time.Second
 		if drain <= 0 {
 			drain = 60 * time.Second
@@ -678,7 +781,9 @@ func (m *module) evaluate(depID string) {
 			var servers []string
 			m.d.DB.Model(&model.ForwardRule{}).Where("chain_id = ? AND chain_version < ?", ch.ID, dep.Version).Distinct().Pluck("server_id", &servers)
 			m.d.DB.Where("chain_id = ? AND chain_version < ?", ch.ID, dep.Version).Delete(&model.ForwardRule{})
-			m.d.Desired.Invalidate(servers...)
+			if m.d.Desired != nil {
+				m.d.Desired.Invalidate(servers...)
+			}
 			slog.Info("old chain path cleaned up", "chain", ch.Name, "version", dep.Version)
 		}()
 	}
@@ -767,7 +872,9 @@ func (m *module) switchNodes(ch *model.ForwardChain, version int) {
 			m.d.DB.Delete(&n)
 		}
 	}
-	m.d.Desired.InvalidateAll()
+	if m.d.Desired != nil {
+		m.d.Desired.InvalidateAll()
+	}
 }
 
 func graphNodeOf(edgeKey string) string {
@@ -811,19 +918,32 @@ func (m *module) reconcileDeployments(ctx context.Context) {
 			return
 		case <-t.C:
 		}
-		var deps []model.Deployment
-		m.d.DB.Where("status = ? AND created_at < ?", model.ChainDeploying, time.Now().UTC().Add(-3*time.Minute)).Find(&deps)
-		for _, dep := range deps {
-			changed := false
-			for i := range dep.Stages.V {
-				if dep.Stages.V[i].Status == "pending" {
-					dep.Stages.V[i].Status, dep.Stages.V[i].Error, changed = "failed", "agent did not apply the configuration within 3 minutes (offline?)", true
+		var evalIDs []string
+		m.stateMu.Lock()
+		_ = m.d.DB.Transaction(func(tx *gorm.DB) error {
+			var deps []model.Deployment
+			if err := tx.Where("status = ? AND created_at < ?", model.ChainDeploying, time.Now().UTC().Add(-3*time.Minute)).Find(&deps).Error; err != nil {
+				return err
+			}
+			for _, dep := range deps {
+				changed := false
+				for i := range dep.Stages.V {
+					if dep.Stages.V[i].Status == "pending" {
+						dep.Stages.V[i].Status, dep.Stages.V[i].Error, changed = "failed", "agent did not apply the configuration within 3 minutes (offline?)", true
+					}
+				}
+				if changed {
+					if err := tx.Model(&dep).Update("stages", dep.Stages).Error; err != nil {
+						return err
+					}
+					evalIDs = append(evalIDs, dep.ID)
 				}
 			}
-			if changed {
-				m.d.DB.Model(&dep).Update("stages", dep.Stages)
-				m.evaluate(dep.ID)
-			}
+			return nil
+		})
+		m.stateMu.Unlock()
+		for _, id := range evalIDs {
+			m.evaluate(id)
 		}
 	}
 }

@@ -34,11 +34,12 @@ import (
 //
 // Record mapping. Huawei stores record sets: one (name, type) with a TTL and a
 // list of values. This adapter exposes one Record per value:
-//   - A set holding a single value has Record.ID = <recordset id>.
-//   - A set holding several values exposes each value with
-//     Record.ID = <recordset id>#<first 16 hex chars of sha256(value)>.
+//   - Every exposed Record uses composite ID <recordset id>#<first 16 hex chars of sha256(value)>
+//     (even when the set currently has 1 value) so that appending a second value
+//     later never causes a subsequent UpdateRecord/DeleteRecord on the first
+//     record to overwrite or delete the entire multi-value record set.
 //   - UpdateRecord/DeleteRecord with a composite ID change/remove only that
-//     value (the set is deleted when its last value goes). With a plain set ID
+//     value (the set is deleted only when its last value goes). With a plain set ID
 //     they act on the whole set: Update replaces all values with r.Content,
 //     Delete removes the set.
 //   - CreateRecord appends to an existing (name, type) set instead of failing,
@@ -346,10 +347,7 @@ func hwValueKey(content string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-func hwRecordID(setID string, values []string, content string) string {
-	if len(values) <= 1 {
-		return setID
-	}
+func hwRecordID(setID string, _ []string, content string) string {
 	return setID + "#" + hwValueKey(content)
 }
 
@@ -502,7 +500,7 @@ func (h *huaweiCloud) CreateRecord(ctx context.Context, z Zone, r Record) (Recor
 	if created.ID == "" {
 		return Record{}, fmt.Errorf("%w: huaweicloud: create returned no record set id", ErrUnexpectedResponse)
 	}
-	r.ID, r.TTL = created.ID, ttl
+	r.ID, r.TTL = hwRecordID(created.ID, []string{r.Content}, r.Content), ttl
 	return r, nil
 }
 

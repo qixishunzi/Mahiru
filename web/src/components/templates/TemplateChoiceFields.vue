@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { NSelect } from 'naive-ui'
 import { Braces, FileCog, FileText, FileCode } from '@lucide/vue'
 import type { FileFormatInfo } from '@/api/templates'
+import { buildTemplateFamilies } from './templateFamily'
 
 // A subscription's templates. Usually one choice: templates of the same name
 // ("分地区（Surge）", "分地区（Loon）", …) form one family, and picking it
@@ -21,22 +22,7 @@ const { t } = useI18n()
 const FORMAT_ICON: Record<string, Component> = { clash: FileCode, singbox: Braces }
 const SHORT: Record<string, string> = { clash: 'Clash', singbox: 'sing-box', surge: 'Surge', loon: 'Loon', quanx: 'QX' }
 
-/** "分地区（Surge）" → "分地区" */
-const familyOf = (name: string) => name.split(/[（(]/)[0]!.trim() || name
-
-// family → its templates per format (the first one per format is used:
-// names sort fake-ip before redir-host)
-const families = computed(() => {
-  const m = new Map<string, Map<string, ChoiceOption>>()
-  const sorted = [...props.templates].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
-  for (const x of sorted) {
-    const fam = (x.mine ? '★ ' : '') + familyOf(x.name)
-    const byFormat = m.get(fam) ?? new Map<string, ChoiceOption>()
-    if (!byFormat.has(x.format)) byFormat.set(x.format, x)
-    m.set(fam, byFormat)
-  }
-  return m
-})
+const families = computed(() => buildTemplateFamilies(props.templates))
 function pick(fam: string): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [f, x] of families.value.get(fam) ?? []) out[f] = x.id
@@ -51,10 +37,10 @@ const sameChoice = (a: Record<string, string>, b: Record<string, string>) => {
 const current = computed<string | null>(() => {
   const ids = Object.values(choice.value).filter(Boolean)
   if (!ids.length) return ''
-  const first = props.templates.find((x) => x.id === ids[0])
-  if (!first) return null
-  const fam = (first.mine ? '★ ' : '') + familyOf(first.name)
-  return sameChoice(pick(fam), choice.value) ? fam : null
+  for (const fam of families.value.keys()) {
+    if (sameChoice(pick(fam), choice.value)) return fam
+  }
+  return null
 })
 
 const familyOptions = computed(() => [
@@ -88,10 +74,19 @@ const options = computed(() =>
   ),
 )
 function backToOne() {
-  // keep the family of the first choice
+  // keep the family containing the first chosen template
   const ids = Object.values(choice.value).filter(Boolean)
-  const first = props.templates.find((x) => x.id === ids[0])
-  choice.value = first ? pick((first.mine ? '★ ' : '') + familyOf(first.name)) : {}
+  const firstId = ids[0]
+  let matchedFam: string | null = null
+  if (firstId) {
+    for (const [fam, byFormat] of families.value) {
+      if ([...byFormat.values()].some((x) => x.id === firstId)) {
+        matchedFam = fam
+        break
+      }
+    }
+  }
+  choice.value = matchedFam ? pick(matchedFam) : {}
   perClient.value = false
 }
 </script>

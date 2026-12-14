@@ -3,11 +3,12 @@ import FieldLabel from '@/components/common/FieldLabel.vue'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NButton, NForm, NFormItem, NInput, NSwitch, NTimePicker } from 'naive-ui'
-import type { TelegramNotify, TelegramSettings } from '@/api/types'
+import type { SiteSettings, TelegramNotify, TelegramSettings } from '@/api/types'
 import { MASKED, secretForSave, systemApi } from '@/api/system'
 import { isApiError } from '@/api/client'
 import { useAsync } from '@/composables/useAsync'
 import { useAuthStore } from '@/stores/auth'
+import { useSystemStore } from '@/stores/system'
 import { feedback, reportError } from '@/services/feedback'
 import AsyncState from '@/components/common/AsyncState.vue'
 
@@ -18,15 +19,18 @@ import AsyncState from '@/components/common/AsyncState.vue'
 
 const { t } = useI18n()
 const auth = useAuthStore()
+const system = useSystemStore()
 const canWrite = computed(() => auth.can('settings:write'))
 
 interface FormState {
   enabled: boolean
   bot_token: string
+  telegram_mini_app: boolean
   notify: TelegramNotify
 }
 
 const state = useAsync((signal) => systemApi.telegram(signal))
+const siteState = useAsync((signal) => systemApi.site(signal))
 const form = ref<FormState | null>(null)
 const errors = ref<Record<string, string>>({})
 const saving = ref(false)
@@ -34,12 +38,13 @@ const saving = ref(false)
 const NOTIFY_KEYS = ['alerts', 'server_status', 'login', 'subscription', 'daily'] as const
 
 watch(
-  () => state.data.value,
-  (v) => {
+  () => [state.data.value, siteState.data.value] as const,
+  ([v, site]) => {
     if (!v) return
     form.value = {
       enabled: !!v.enabled,
       bot_token: v.bot_token === MASKED ? '' : (v.bot_token ?? ''),
+      telegram_mini_app: site ? !!site.telegram_mini_app : (form.value?.telegram_mini_app ?? false),
       notify: {
         alerts: v.notify?.alerts ?? true,
         server_status: v.notify?.server_status ?? true,
@@ -72,6 +77,11 @@ async function save() {
   saving.value = true
   try {
     await systemApi.saveTelegram(body)
+    if (siteState.data.value && siteState.data.value.telegram_mini_app !== f.telegram_mini_app) {
+      const updatedSite: SiteSettings = { ...siteState.data.value, telegram_mini_app: f.telegram_mini_app }
+      siteState.data.value = await systemApi.saveSite(updatedSite)
+      await system.load(true).catch(() => null)
+    }
     feedback.success(t('sett.saved'))
     await state.run()
   } catch (err) {
@@ -90,6 +100,10 @@ async function save() {
         <NFormItem>
           <template #label><FieldLabel :text="t('common.enable')" :help="t('sett.telegramEnabledHint')" /></template>
           <NSwitch v-model:value="form.enabled" />
+        </NFormItem>
+        <NFormItem>
+          <template #label><FieldLabel :text="t('fields.telegram_mini_app')" :help="t('sett.miniAppHint')" /></template>
+          <NSwitch v-model:value="form.telegram_mini_app" />
         </NFormItem>
         <div class="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
           <NFormItem :validation-status="errors.bot_token ? 'error' : undefined" :feedback="errors.bot_token">

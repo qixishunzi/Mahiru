@@ -50,6 +50,13 @@ func Register(d *deps.Deps) {
 			d.Hub.Retire(ch.ID)
 		}
 	})
+	d.Bus.Handle("task.done", func(ev events.Event) {
+		if data, ok := ev.Data.(map[string]any); ok {
+			if tid, _ := data["task_id"].(string); tid != "" {
+				d.DB.Model(&model.AgentTask{}).Where("id = ? AND message = ?", tid, "started").Update("message", "")
+			}
+		}
+	})
 	crud.Register(d.Admin, d.CRUD(), &crud.Resource[model.ServerGroup]{
 		Name: "server-groups", Perm: "servers",
 		Fields: []crud.Field{
@@ -59,7 +66,9 @@ func Register(d *deps.Deps) {
 		},
 		References: func(db *gorm.DB, id string) ([]httpx.Reference, error) {
 			var ss []model.Server
-			db.Where("group_id = ?", id).Limit(50).Find(&ss)
+			if err := db.Where("group_id = ?", id).Limit(50).Find(&ss).Error; err != nil {
+				return nil, err
+			}
 			var out []httpx.Reference
 			for _, s := range ss {
 				out = append(out, httpx.Reference{Type: "servers", ID: s.ID, Name: s.Name})
@@ -181,7 +190,7 @@ func Register(d *deps.Deps) {
 		// its nodes, inbounds and standalone forward rules are deleted with it;
 		// only what other servers build on them blocks
 		References: func(db *gorm.DB, id string) ([]httpx.Reference, error) {
-			return cascade.ServerBlockers(db, id), nil
+			return cascade.ServerBlockersErr(db, id)
 		},
 		BeforeDelete: func(c *crud.Ctx, tx *gorm.DB, s *model.Server) error {
 			others, err := cascade.DeleteServerContents(tx, s.ID)
@@ -237,7 +246,9 @@ func Register(d *deps.Deps) {
 		},
 		References: func(db *gorm.DB, id string) ([]httpx.Reference, error) {
 			var ibs []model.Inbound
-			db.Where("core_instance_id = ?", id).Limit(50).Find(&ibs)
+			if err := db.Where("core_instance_id = ?", id).Limit(50).Find(&ibs).Error; err != nil {
+				return nil, err
+			}
 			var out []httpx.Reference
 			for _, x := range ibs {
 				out = append(out, httpx.Reference{Type: "inbounds", ID: x.ID, Name: x.Name})
@@ -261,6 +272,9 @@ func Register(d *deps.Deps) {
 	})
 	crud.Register(d.Admin, d.CRUD(), &crud.Resource[model.AgentTask]{
 		Name: "tasks", Perm: "tasks", ReadOnly: true,
+		Present: func(c *crud.Ctx, t *model.AgentTask) any {
+			return sanitizeTaskMessage(t)
+		},
 		Fields: []crud.Field{
 			{Name: "server_id", Type: crud.TRef, Ref: "servers", List: true, Filter: true},
 			{Name: "kind", Type: crud.TString, List: true, Filter: true, Search: true},
@@ -530,10 +544,35 @@ func (m *module) createTask(c *gin.Context) error {
 	return nil
 }
 
+func isTerminalTaskStatus(status string) bool {
+	switch status {
+	case model.TaskSucceeded, model.TaskFailed, model.TaskCancelled, model.TaskTimeout:
+		return true
+	}
+	return false
+}
+
+func sanitizeTaskMessage(t *model.AgentTask) *model.AgentTask {
+	if t != nil && t.Message == "started" && isTerminalTaskStatus(t.Status) {
+		cp := *t
+		cp.Message = ""
+		return &cp
+	}
+	return t
+}
+
 // CreateTask validates, stores and dispatches a structured task.
 func CreateTask(ctx context.Context, d *deps.Deps, serverID, kind string, params map[string]any, timeout, attempts int, dependsOn []string, by string) (*model.AgentTask, error) {
 	if !agentproto.ValidTaskKind(kind) {
 		return nil, httpx.InvalidField("kind", "task kind is not in the whitelist")
+	}
+	if kind == agentproto.TaskRealityProbe {
+		if d.Hub == nil {
+			return nil, httpx.BadRequest("server is offline")
+		}
+		if on, _ := d.Hub.Online(serverID); !on {
+			return nil, httpx.BadRequest("server is offline")
+		}
 	}
 	if timeout <= 0 {
 		timeout = 600
@@ -546,13 +585,18 @@ func CreateTask(ctx context.Context, d *deps.Deps, serverID, kind string, params
 	if err := d.DB.Create(t).Error; err != nil {
 		return nil, err
 	}
-	audit.Record(ctx, d.DB, audit.Entry{Action: "tasks.create", ResourceType: "tasks", ResourceID: t.ID, Summary: serverNameOf(d.DB, serverID) + " · " + TaskKindName(kind)})
-	if len(dependsOn) == 0 {
+	if len(dependsOn) == 0 && d.Hub != nil {
 		if err := d.Hub.DispatchTask(t); err == nil {
 			t.Status = model.TaskDispatched
+		} else if kind == agentproto.TaskRealityProbe {
+			d.DB.Delete(t)
+			return nil, httpx.BadRequest("server is offline")
 		}
 	}
-	d.Bus.Publish("task.progress", map[string]any{"task_id": t.ID, "server_id": serverID, "status": t.Status, "kind": kind})
+	audit.Record(ctx, d.DB, audit.Entry{Action: "tasks.create", ResourceType: "tasks", ResourceID: t.ID, Summary: serverNameOf(d.DB, serverID) + " · " + TaskKindName(kind)})
+	if d.Bus != nil {
+		d.Bus.Publish("task.progress", map[string]any{"task_id": t.ID, "server_id": serverID, "status": t.Status, "kind": kind})
+	}
 	return t, nil
 }
 
@@ -561,13 +605,18 @@ func (m *module) cancelTask(c *gin.Context) error {
 	if err := m.d.DB.Where("id = ?", c.Param("id")).Take(&t).Error; err != nil {
 		return err
 	}
-	switch t.Status {
-	case model.TaskSucceeded, model.TaskFailed, model.TaskCancelled, model.TaskTimeout:
+	if isTerminalTaskStatus(t.Status) {
 		return httpx.Conflict("task already finished")
 	}
-	_ = m.d.Hub.CancelTask(&t)
+	if m.d.Hub != nil {
+		_ = m.d.Hub.CancelTask(&t)
+	}
 	now := time.Now().UTC()
-	m.d.DB.Model(&t).Updates(map[string]any{"status": model.TaskCancelled, "finished_at": now})
+	upd := map[string]any{"status": model.TaskCancelled, "finished_at": now}
+	if t.Message == "started" {
+		upd["message"] = ""
+	}
+	m.d.DB.Model(&t).Updates(upd)
 	audit.Record(c.Request.Context(), m.d.DB, audit.Entry{Action: "tasks.cancel", ResourceType: "tasks", ResourceID: t.ID})
 	httpx.NoContent(c)
 	return nil
@@ -583,7 +632,7 @@ func (m *module) taskEvents(c *gin.Context) {
 	c.Header("X-Accel-Buffering", "no")
 	var t model.AgentTask
 	if m.d.DB.Where("id = ?", id).Take(&t).Error == nil {
-		b, _ := json.Marshal(t)
+		b, _ := json.Marshal(sanitizeTaskMessage(&t))
 		fmt.Fprintf(c.Writer, "event: snapshot\ndata: %s\n\n", b)
 		c.Writer.Flush()
 	}

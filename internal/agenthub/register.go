@@ -200,7 +200,9 @@ func (h *Hub) CreateRegistrationToken(serverID, createdBy string, ttl time.Durat
 }
 
 // RotateCredential issues a new credential to an online agent. The previous
-// credential stays valid for 10 minutes so the agent can reconnect.
+// verified working credential stays valid until the new one is confirmed
+// (up to 24h, plus 10 minutes grace after confirmation) so repeated rotations
+// or missed messages cannot lock an agent out.
 func (h *Hub) RotateCredential(serverID string) error {
 	if on, _ := h.Online(serverID); !on {
 		return ErrOffline
@@ -209,12 +211,34 @@ func (h *Hub) RotateCredential(serverID string) error {
 	if err := h.DB.Where("server_id = ?", serverID).Take(&ac).Error; err != nil {
 		return err
 	}
+	oldTokenHash := ac.TokenHash
+	oldPrevHash := ac.PrevTokenHash
+	oldRotatedAt := ac.RotatedAt
+
+	nextPrev := ac.PrevTokenHash
+	currentConfirmed := ac.RotatedAt == nil || (ac.LastUsedAt != nil && !ac.LastUsedAt.Before(*ac.RotatedAt))
+	if nextPrev == "" || currentConfirmed {
+		nextPrev = ac.TokenHash
+	}
+
 	cred := auth.RandomToken(32)
 	now := time.Now().UTC()
-	if err := h.DB.Model(&ac).Updates(map[string]any{"prev_token_hash": ac.TokenHash, "token_hash": auth.HashToken(cred), "rotated_at": now}).Error; err != nil {
+	if err := h.DB.Model(&ac).Updates(map[string]any{
+		"prev_token_hash": nextPrev,
+		"token_hash":      auth.HashToken(cred),
+		"rotated_at":      now,
+	}).Error; err != nil {
 		return err
 	}
-	return h.Send(serverID, agentproto.TypeCredRotate, agentproto.CredentialRotate{NewCredential: cred})
+	if err := h.Send(serverID, agentproto.TypeCredRotate, agentproto.CredentialRotate{NewCredential: cred}); err != nil {
+		_ = h.DB.Model(&model.AgentCredential{}).Where("id = ?", ac.ID).Updates(map[string]any{
+			"token_hash":      oldTokenHash,
+			"prev_token_hash": oldPrevHash,
+			"rotated_at":      oldRotatedAt,
+		}).Error
+		return err
+	}
+	return nil
 }
 
 // RevokeCredential revokes the agent credential and drops the session.
@@ -226,6 +250,9 @@ func (h *Hub) RevokeCredential(serverID string) error {
 	}
 	h.mu.Lock()
 	if s, ok := h.sessions[serverID]; ok {
+		s.wmu.Lock()
+		s.closed = true
+		s.wmu.Unlock()
 		s.cancel()
 		delete(h.sessions, serverID)
 	}
@@ -239,7 +266,7 @@ func (h *Hub) RevokeCredential(serverID string) error {
 // agent gets 503 with Retry-After and asks again.
 func (h *Hub) serveGeo(c *gin.Context, g *geodata.Store) {
 	if _, err := h.authenticate(c); err != nil {
-		c.AbortWithStatusJSON(401, gin.H{"error": gin.H{"code": "unauthenticated", "message": err.Error()}})
+		abortAuthError(c, err)
 		return
 	}
 	name := c.Param("file")

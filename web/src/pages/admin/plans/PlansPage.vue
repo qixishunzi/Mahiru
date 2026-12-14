@@ -188,6 +188,7 @@ const overrides = computed<ResourceOverrides>(() => ({
       render: (ctx: FormFieldContext) =>
         h(UnitInput, {
           kind: 'rate',
+          zeroUnlimited: true,
           modelValue: (ctx.model.speed_up_bps as number) ?? 0,
           placeholder: t('common.unlimited'),
           'onUpdate:modelValue': (v: number | null) => apply(ctx.model, { speed_up_bps: v ?? 0 }),
@@ -199,6 +200,7 @@ const overrides = computed<ResourceOverrides>(() => ({
       render: (ctx: FormFieldContext) =>
         h(UnitInput, {
           kind: 'rate',
+          zeroUnlimited: true,
           modelValue: (ctx.model.speed_down_bps as number) ?? 0,
           placeholder: t('common.unlimited'),
           'onUpdate:modelValue': (v: number | null) => apply(ctx.model, { speed_down_bps: v ?? 0 }),

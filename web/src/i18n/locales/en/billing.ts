@@ -54,7 +54,7 @@ export default {
       day: 'Day of month',
       weekday: 'Weekday',
       interval: 'Interval (days)',
-      dayHint: 'Months without that day reset on their last day.',
+      dayHint: 'Days above 28 are clamped to the 28th of each month.',
     },
     resetDesc: {
       daily: 'Resets daily',
@@ -225,6 +225,10 @@ export default {
       empty: 'No rules yet',
       count: '{n} rules',
       issues: '{n} issues',
+      search: 'Search type, payload, target or #line',
+      onlyIssues: 'Issues only',
+      noMatch: 'No matching rules',
+      showing: 'Showing {from}–{to} of {total}',
     },
     ruleIssue: {
       empty: 'Empty rule',

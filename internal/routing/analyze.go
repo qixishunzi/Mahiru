@@ -372,20 +372,14 @@ func covers(a, b model.RouteMatch) bool {
 	if !portsCover(a.Port, b.Port) || !portsCover(a.SourcePort, b.SourcePort) || !cidrsCover(a.SourceIP, b.SourceIP) {
 		return false
 	}
-	// destination (OR) category
-	aDest := hasDest(a)
-	if !aDest {
+	// destination (OR) category: when a specifies any destination filter,
+	// b must also specify a destination filter and EVERY destination element
+	// of b must be contained in a's destination union.
+	if !hasDest(a) {
 		return true
 	}
 	if !hasDest(b) {
 		return false
-	}
-	if len(b.GeoIP)+len(b.GeoSite)+len(b.RuleSets)+len(b.ASN)+len(b.DomainRegex)+len(b.DomainKeyword) > 0 {
-		// only exact containment for opaque conditions
-		if !setCovers(a.GeoIP, b.GeoIP) || !setCovers(a.GeoSite, b.GeoSite) || !setCovers(a.RuleSets, b.RuleSets) ||
-			!setCovers(a.DomainRegex, b.DomainRegex) || !setCovers(a.DomainKeyword, b.DomainKeyword) || len(b.ASN) > 0 {
-			return false
-		}
 	}
 	for _, d := range b.Domain {
 		if !domainCovered(a, d) {
@@ -397,7 +391,40 @@ func covers(a, b model.RouteMatch) bool {
 			return false
 		}
 	}
-	return cidrsCover(a.IPCIDR, b.IPCIDR) || len(b.IPCIDR) == 0
+	for _, k := range b.DomainKeyword {
+		if !keywordCovered(a, k) {
+			return false
+		}
+	}
+	for _, rx := range b.DomainRegex {
+		if !contains(a.DomainRegex, rx) {
+			return false
+		}
+	}
+	for _, gs := range b.GeoSite {
+		if !containsFold(a.GeoSite, gs) {
+			return false
+		}
+	}
+	for _, gi := range b.GeoIP {
+		if !containsFold(a.GeoIP, gi) {
+			return false
+		}
+	}
+	for _, rs := range b.RuleSets {
+		if !contains(a.RuleSets, rs) {
+			return false
+		}
+	}
+	for _, asn := range b.ASN {
+		if !containsInt(a.ASN, asn) {
+			return false
+		}
+	}
+	if len(b.IPCIDR) > 0 && (len(a.IPCIDR) == 0 || !cidrsCover(a.IPCIDR, b.IPCIDR)) {
+		return false
+	}
+	return true
 }
 
 func hasDest(m model.RouteMatch) bool {
@@ -451,6 +478,34 @@ func suffixCovered(a model.RouteMatch, s string) bool {
 	}
 	for _, k := range a.DomainKeyword {
 		if strings.Contains(s, strings.ToLower(k)) {
+			return true
+		}
+	}
+	return false
+}
+
+func keywordCovered(a model.RouteMatch, k string) bool {
+	k = strings.ToLower(k)
+	for _, ak := range a.DomainKeyword {
+		if ak != "" && strings.Contains(k, strings.ToLower(ak)) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsFold(list []string, target string) bool {
+	for _, x := range list {
+		if strings.EqualFold(x, target) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsInt(list []int, target int) bool {
+	for _, x := range list {
+		if x == target {
 			return true
 		}
 	}
@@ -528,6 +583,9 @@ func DetectOutboundLoops(outs map[string]*model.Outbound) []Issue {
 			next := append([]string{}, o.Members.V...)
 			if v := model.Deref(o.ViaOutboundID); v != "" {
 				next = append(next, v)
+			}
+			if f := model.Deref(o.FallbackID); f != "" {
+				next = append(next, f)
 			}
 			for _, n := range next {
 				if visit(n, append(path, id)) {

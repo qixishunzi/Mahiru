@@ -403,7 +403,14 @@ const showPalette = computed(() => mode.value === 'canvas' && !isTablet.value)
             <template #icon><Save :size="14" /></template>
             {{ t('chain.editor.save') }}
           </NButton>
-          <NButton v-if="canWrite" size="small" type="primary" :loading="ed.deploying.value" :disabled="readonly || ed.dirty.value" @click="onDeploy">
+          <NButton
+            v-if="canWrite"
+            size="small"
+            type="primary"
+            :loading="ed.deploying.value"
+            :disabled="readonly || ed.dirty.value || errorCount > 0"
+            @click="onDeploy"
+          >
             <template #icon><Rocket :size="14" /></template>
             {{ t('chain.editor.deploy') }}
           </NButton>

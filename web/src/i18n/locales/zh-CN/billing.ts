@@ -54,7 +54,7 @@ export default {
       day: '每月第几天',
       weekday: '星期',
       interval: '间隔天数',
-      dayHint: '小月没有该日期时在月末重置。',
+      dayHint: '超过 28 日的日期会固定按每月 28 日重置。',
     },
     resetDesc: {
       daily: '每天重置',
@@ -225,6 +225,10 @@ export default {
       empty: '还没有分流规则',
       count: '{n} 条规则',
       issues: '{n} 个问题',
+      search: '搜索类型、内容、目标或 #行号',
+      onlyIssues: '仅看问题',
+      noMatch: '没有匹配的规则',
+      showing: '显示 {from}–{to} / 共 {total} 条',
     },
     ruleIssue: {
       empty: '空规则',

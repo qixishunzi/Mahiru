@@ -9,6 +9,7 @@ import type {
   Paged,
   PermissionCatalog,
   SiteSettings,
+  TelegramBindCode,
   TelegramSettings,
 } from './types'
 
@@ -106,6 +107,10 @@ export const systemApi = {
   },
   saveTelegram(v: TelegramSettings): Promise<TelegramSettings | null> {
     return adminApi.put<TelegramSettings | null>('/settings/telegram', v)
+  },
+  /** Issues a one-time Telegram bind code for the signed-in administrator. */
+  telegramBindCode(): Promise<TelegramBindCode> {
+    return adminApi.post<TelegramBindCode>('/telegram/bind-code', {})
   },
   backupSettings(signal?: AbortSignal): Promise<BackupSettings> {
     return adminApi.get<BackupSettings>('/settings/backup', undefined, { signal })

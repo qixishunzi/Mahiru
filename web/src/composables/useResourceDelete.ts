@@ -5,6 +5,7 @@ import { resourceApi } from '@/api/resources'
 import { isApiError } from '@/api/client'
 import type { Reference } from '@/api/types'
 import { feedback, getDialog, reportError } from '@/services/feedback'
+import { useRefStore } from '@/stores/refs'
 import { resourceLabel } from '@/utils/labels'
 import ReferenceList from '@/components/resource/ReferenceList.vue'
 
@@ -66,6 +67,7 @@ export function confirmResourceDelete(resource: string, id: string, label: strin
         d.loading = true
         try {
           await resourceApi.remove(resource, id)
+          useRefStore().invalidate(resource)
           feedback.success(t('resource.deleted'))
           done(true)
           return true

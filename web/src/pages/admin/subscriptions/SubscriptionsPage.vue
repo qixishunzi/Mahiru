@@ -17,6 +17,7 @@ import SubscriptionConfigDialog from '@/components/subscription/SubscriptionConf
 import SubscriptionGroupsDialog from '@/components/subscription/SubscriptionGroupsDialog.vue'
 import { subConfigApi } from '@/api/subconfig'
 import AdminSubscriptionDialog from '@/components/subscription/AdminSubscriptionDialog.vue'
+import { summarizeChosenTemplates } from '@/components/templates/templateFamily'
 
 // The administrator's own subscriptions; a user's are managed on the user's
 // page (用户 → 订阅).
@@ -32,12 +33,7 @@ resourceApi
   .then((r) => (templates.value = r))
   .catch(() => undefined)
 function templateLine(s: UserSubscriptionView): string {
-  return Object.values(s.template_ids ?? {})
-    .map((id) => templates.value.find((x) => x.id === id)?.name)
-    .filter((n): n is string => !!n)
-    .map((n) => n.split(/[（(]/)[0]!.trim() || n) // "分地区（Surge）" → "分地区": one family
-    .filter((n, i, all) => all.indexOf(n) === i)
-    .join(' · ')
+  return summarizeChosenTemplates(Object.values(s.template_ids ?? {}), templates.value)
 }
 
 const qr = ref<{ text: string; title: string } | null>(null)

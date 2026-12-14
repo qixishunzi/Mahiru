@@ -87,8 +87,38 @@ func Build(in Input) (model.ProxySpec, error) {
 	p := model.ProxySpec{Protocol: ib.Protocol, Server: host, Port: port, UDP: true}
 	sec := ib.Security.V
 	tr := ib.Transport.V
-	p.Transport = model.TransportSpec{Type: tr.TransportType(), Path: tr.Path, Host: tr.Host, ServiceName: tr.ServiceName, Mode: tr.Mode,
-		MaxEarlyData: tr.MaxEarlyData, EarlyDataHeader: tr.EarlyDataHeader}
+	var headers map[string]string
+	if len(tr.Headers) > 0 {
+		headers = make(map[string]string, len(tr.Headers))
+		for k, v := range tr.Headers {
+			headers[k] = v
+		}
+	}
+	var extraHeaders []string
+	if len(tr.ExtraHeaders) > 0 {
+		extraHeaders = append([]string(nil), tr.ExtraHeaders...)
+	}
+	p.Transport = model.TransportSpec{
+		Type:               tr.TransportType(),
+		Path:               tr.Path,
+		Host:               tr.Host,
+		Headers:            headers,
+		ServiceName:        tr.ServiceName,
+		Mode:               tr.Mode,
+		MaxEarlyData:       tr.MaxEarlyData,
+		EarlyDataHeader:    tr.EarlyDataHeader,
+		XPaddingBytes:      tr.XPaddingBytes,
+		ScMaxEachPostBytes: tr.ScMaxEachPostBytes,
+		NoSSEHeader:        tr.NoSSEHeader,
+		NoGRPCHeader:       tr.NoGRPCHeader,
+		ExtraHeaders:       extraHeaders,
+		XmuxMaxConcurrency: tr.XmuxMaxConcurrency,
+		XmuxMaxConnections: tr.XmuxMaxConnections,
+		XmuxMaxRequests:    tr.XmuxMaxRequests,
+		XmuxMaxReuseSecs:   tr.XmuxMaxReuseSecs,
+		DownloadAddress:    tr.DownloadAddress,
+		DownloadPort:       tr.DownloadPort,
+	}
 	if v := str(ov, "host"); v != "" {
 		p.Transport.Host = v
 	}

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NInput } from 'naive-ui'
+import { NInput, NRadioButton, NRadioGroup } from 'naive-ui'
 import { Search } from '@lucide/vue'
 import { serverApi } from '@/api/ops'
 import { useAsync, usePolling } from '@/composables/useAsync'
@@ -10,9 +10,11 @@ import CopyText from '@/components/common/CopyText.vue'
 
 const props = defineProps<{ serverId: string }>()
 const { t } = useI18n()
-const state = useAsync((signal) => serverApi.agentLogs(props.serverId, signal), { keepData: true })
+const source = ref<'agent' | 'xray'>('agent')
+const state = useAsync((signal) => serverApi.agentLogs(props.serverId, source.value, signal), { keepData: true })
 const q = ref('')
-// always follows the log
+
+watch([() => props.serverId, source], () => void state.run())
 usePolling(() => void state.reload(), 10000)
 
 const lines = computed(() => {
@@ -24,8 +26,11 @@ const lines = computed(() => {
 
 <template>
   <section class="m-panel p-5">
-    <div class="mb-3 flex flex-wrap items-start justify-between gap-2">
-      <h3 class="m-0 text-[14px] font-semibold">{{ t('srv.tabLogs') }}</h3>
+    <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <NRadioGroup v-model:value="source" size="small">
+        <NRadioButton value="agent">{{ t('logs.sourceAgent') }}</NRadioButton>
+        <NRadioButton value="xray">{{ t('logs.sourceXray') }}</NRadioButton>
+      </NRadioGroup>
       <div class="flex flex-wrap items-center gap-2">
         <NInput v-model:value="q" size="small" clearable :placeholder="t('logs.search')" style="width: 200px">
           <template #prefix><Search :size="14" class="text-ink-3" /></template>
@@ -38,7 +43,7 @@ const lines = computed(() => {
       :empty="!!state.data.value && !lines.length"
       :empty-title="t('srv.noLogs')"
       empty-hint=""
-      :path="`/api/v1/admin/servers/${serverId}/logs`"
+      :path="`/api/v1/admin/servers/${serverId}/logs?source=${source}`"
       compact
       @retry="state.run"
     >

@@ -318,6 +318,30 @@ func (bc *buildCtx) dnsInput(ci model.CoreInstance) (*core.DNSInput, []string) {
 			}
 		}
 	}
+	if len(d.Rules) > 0 {
+		var sets []model.RuleSet
+		bc.db.Where("enabled = ?", true).Find(&sets)
+		byID := map[string]*model.RuleSet{}
+		for i := range sets {
+			byID[sets[i].ID] = &sets[i]
+		}
+		rules := make([]model.DNSRuleSpec, len(d.Rules))
+		copy(rules, d.Rules)
+		for i := range rules {
+			if len(rules[i].Match.RuleSets) > 0 {
+				var tags []string
+				for _, id := range rules[i].Match.RuleSets {
+					if rs, ok := byID[id]; ok {
+						tags = append(tags, routing.RuleSetTag(rs))
+					} else {
+						tags = append(tags, id)
+					}
+				}
+				rules[i].Match.RuleSets = tags
+			}
+		}
+		d.Rules = rules
+	}
 	return d, detours
 }
 

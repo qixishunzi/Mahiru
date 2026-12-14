@@ -26,7 +26,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X mahiru/internal/version.
  && echo "$AV" > /out/agent/VERSION
 
 FROM alpine:3
-RUN apk add --no-cache ca-certificates tzdata && adduser -D -H -u 10001 mahiru \
+RUN apk add --no-cache ca-certificates tzdata postgresql-client && adduser -D -H -u 10001 mahiru \
  && mkdir -p /var/lib/mahiru /etc/mahiru && chown mahiru /var/lib/mahiru
 COPY --from=build /out/mahiru-panel /usr/local/bin/mahiru-panel
 COPY --from=build /out/agent/ /usr/share/mahiru/agent-binaries/
@@ -34,6 +34,14 @@ ENV MAHIRU_DATA_DIR=/var/lib/mahiru MAHIRU_LISTEN=:1206 MAHIRU_AGENT_BINARY_DIR=
 USER mahiru
 EXPOSE 1206
 VOLUME ["/var/lib/mahiru"]
-HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD wget -qO- http://127.0.0.1:1206/readyz || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD sh -c '\
+  port="${MAHIRU_LISTEN##*:}"; port="${port:-1206}"; \
+  host="${MAHIRU_LISTEN%:*}"; \
+  case "$host" in "[::1]"|"::1") target="[::1]" ;; *) target="127.0.0.1" ;; esac; \
+  if [ -n "${MAHIRU_TLS_CERT:-}" ]; then \
+    wget -qO- --no-check-certificate "https://${target}:${port}/readyz" >/dev/null || exit 1; \
+  else \
+    wget -qO- "http://${target}:${port}/readyz" >/dev/null || exit 1; \
+  fi'
 ENTRYPOINT ["/usr/local/bin/mahiru-panel"]
 CMD ["serve", "--config", "/etc/mahiru/panel.yaml"]

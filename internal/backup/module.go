@@ -52,11 +52,38 @@ type module struct{ d *deps.Deps }
 // Manifest describes a backup.
 type Manifest struct {
 	Version     string           `json:"version"`
+	Kind        string           `json:"kind,omitempty"`
 	Fingerprint string           `json:"schema_fingerprint"`
 	Driver      string           `json:"driver"`
 	CreatedAt   time.Time        `json:"created_at"`
 	Counts      map[string]int64 `json:"counts"`
 }
+
+// configStripTables lists high-volume runtime telemetry and history tables
+// excluded from `kind == "config"` backups (both current GORM table names and
+// legacy aliases).
+var configStripTables = []string{
+	"traffic_ledgers",
+	"traffic_ip_records",
+	"traffic_ips",
+	"traffic_monitor_records",
+	"traffic_monitors",
+	"traffic_batches",
+	"traffic_aggregates",
+	"server_metrics",
+	"server_metrics_hourly",
+	"health_check_results",
+	"speedtest_results",
+	"login_logs",
+	"audit_logs",
+	"alert_events",
+	"agent_tasks",
+}
+
+const (
+	maxMetaEntryBytes    = 64 << 10 // 64 KiB for manifest.json and secret.key
+	maxPayloadEntryBytes = 2 << 30  // 2 GiB cap for database payload extraction
+)
 
 // Register mounts endpoints.
 func Register(d *deps.Deps) {
@@ -389,9 +416,30 @@ func parseEvery(s string) (time.Duration, error) {
 }
 
 func (m *module) create(c *gin.Context) error {
+	kind := "full"
+	if c.Request.Body != nil {
+		raw, err := io.ReadAll(io.LimitReader(c.Request.Body, 4096))
+		if err != nil {
+			return httpx.BadRequest("invalid request body")
+		}
+		if len(bytes.TrimSpace(raw)) > 0 {
+			var in struct {
+				Kind string `json:"kind"`
+			}
+			if err := json.Unmarshal(raw, &in); err != nil {
+				return httpx.BadRequest("invalid JSON body")
+			}
+			if in.Kind != "" {
+				kind = strings.TrimSpace(in.Kind)
+			}
+		}
+	}
+	if kind != "full" && kind != "config" {
+		return httpx.InvalidField("kind", "full or config")
+	}
 	p := auth.FromGin(c)
-	rec, err := m.Run(c.Request.Context(), p.ID)
-	audit.Record(c.Request.Context(), m.d.DB, audit.Entry{Action: "backups.create", ResourceType: "backups", ResourceID: rec.ID, Err: err})
+	rec, err := m.RunKind(c.Request.Context(), p.ID, kind)
+	audit.Record(c.Request.Context(), m.d.DB, audit.Entry{Action: "backups.create", ResourceType: "backups", ResourceID: rec.ID, Summary: kind, Err: err})
 	if err != nil {
 		return httpx.Wrap(500, "backup_failed", err.Error(), err)
 	}
@@ -399,10 +447,55 @@ func (m *module) create(c *gin.Context) error {
 	return nil
 }
 
-// Run performs one backup.
+// Run performs one full backup.
 func (m *module) Run(ctx context.Context, by string) (*model.BackupRecord, error) {
+	return m.RunKind(ctx, by, "full")
+}
+
+func pgDumpArgs(dsn, kind string) []string {
+	args := []string{"--clean", "--if-exists", "--no-owner", "--no-privileges", "--format=plain"}
+	if kind == "config" {
+		for _, tbl := range configStripTables {
+			args = append(args, "--exclude-table-data="+tbl)
+		}
+	}
+	args = append(args, dsn)
+	return args
+}
+
+func stripSQLiteTelemetry(snapshotPath string) error {
+	snapDB, err := database.Open(database.Options{Driver: "sqlite", DSN: snapshotPath})
+	if err != nil {
+		return err
+	}
+	sqlDB, err := snapDB.DB()
+	if err != nil {
+		return err
+	}
+	defer sqlDB.Close()
+	for _, tbl := range configStripTables {
+		var exists int64
+		if err := snapDB.Raw("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", tbl).Scan(&exists).Error; err != nil {
+			return err
+		}
+		if exists > 0 {
+			if err := snapDB.Exec(`DELETE FROM "` + strings.ReplaceAll(tbl, `"`, ``) + `"`).Error; err != nil {
+				return err
+			}
+		}
+	}
+	_ = snapDB.Exec("PRAGMA wal_checkpoint(TRUNCATE)").Error
+	_ = snapDB.Exec("PRAGMA journal_mode=DELETE").Error
+	return snapDB.Exec("VACUUM").Error
+}
+
+// RunKind performs one backup of the given kind ("full" or "config").
+func (m *module) RunKind(ctx context.Context, by, kind string) (*model.BackupRecord, error) {
+	if kind == "" {
+		kind = "full"
+	}
 	cfg := m.cfg()
-	rec := &model.BackupRecord{Kind: "full", Storage: "local", Status: "running", CreatedBy: by, Encrypted: cfg.Encrypt}
+	rec := &model.BackupRecord{Kind: kind, Storage: "local", Status: "running", CreatedBy: by, Encrypted: cfg.Encrypt}
 	m.d.DB.Create(rec)
 	fail := func(err error) (*model.BackupRecord, error) {
 		now := time.Now().UTC()
@@ -414,7 +507,7 @@ func (m *module) Run(ctx context.Context, by string) (*model.BackupRecord, error
 	if err := os.MkdirAll(m.dir(), 0o700); err != nil {
 		return fail(err)
 	}
-	man := Manifest{Version: version.Version, Fingerprint: database.SchemaFingerprint(), Driver: m.d.DB.Dialector.Name(), CreatedAt: time.Now().UTC(), Counts: counts(m.d.DB)}
+	man := Manifest{Version: version.Version, Kind: kind, Fingerprint: database.SchemaFingerprint(), Driver: m.d.DB.Dialector.Name(), CreatedAt: time.Now().UTC(), Counts: counts(m.d.DB)}
 	var payloadName string
 	var payload []byte
 	switch man.Driver {
@@ -422,6 +515,12 @@ func (m *module) Run(ctx context.Context, by string) (*model.BackupRecord, error
 		p, err := database.BackupSQLite(m.d.DB, m.d.Cfg.DataDir, "snapshot")
 		if err != nil {
 			return fail(err)
+		}
+		if kind == "config" {
+			if err := stripSQLiteTelemetry(p); err != nil {
+				os.Remove(p)
+				return fail(err)
+			}
 		}
 		payload, err = os.ReadFile(p)
 		os.Remove(p)
@@ -437,7 +536,7 @@ func (m *module) Run(ctx context.Context, by string) (*model.BackupRecord, error
 		// the password goes in the environment, not on the command line
 		// (visible to every local user in the process list)
 		dsn, pass := splitPGPassword(m.d.Cfg.Database.DSN)
-		cmd := exec.CommandContext(ctx, bin, "--no-owner", "--format=plain", dsn)
+		cmd := exec.CommandContext(ctx, bin, pgDumpArgs(dsn, kind)...)
 		if pass != "" {
 			cmd.Env = append(os.Environ(), "PGPASSWORD="+pass)
 		}
@@ -546,9 +645,28 @@ func (m *module) prune(keep int) {
 	cfg := m.cfg()
 	var recs []model.BackupRecord
 	m.d.DB.Where("status IN ?", []string{"ok", "partial_failed"}).Order("created_at desc").Find(&recs)
+	totalOK := 0
+	for _, r := range recs {
+		if r.Status == "ok" {
+			totalOK++
+		}
+	}
+	maxPartial := keep - min(totalOK, keep)
+	okKept := 0
+	partialKept := 0
 	for i, r := range recs {
-		if i < keep {
-			continue
+		if r.Status == "ok" {
+			if okKept < keep {
+				okKept++
+				continue
+			}
+		} else {
+			// Never evict healthy "ok" backups below `keep`; keep at least the
+			// just-created partial_failed record when i == 0 so it isn't deleted mid-return.
+			if partialKept < maxPartial || (i == 0 && partialKept == 0) {
+				partialKept++
+				continue
+			}
 		}
 		// the remote copy goes too (a failure leaves it there; the backup itself is safe)
 		for _, t := range storageTargets(r.Storage) {
@@ -663,6 +781,9 @@ func (m *module) restore(c *gin.Context) error {
 		return httpx.BadRequest(err.Error())
 	}
 	audit.Record(c.Request.Context(), m.d.DB, audit.Entry{Action: "backups.restore", ResourceType: "backups", ResourceID: r.ID, Summary: "恢复备份，面板重启"})
+	if m.d.DB != nil && m.d.DB.Dialector.Name() == "sqlite" {
+		_ = m.d.DB.Exec("PRAGMA wal_checkpoint(TRUNCATE)").Error
+	}
 	preview["staged"] = true
 	preview["restart"] = true
 	httpx.OK(c, preview)
@@ -672,6 +793,17 @@ func (m *module) restore(c *gin.Context) error {
 	// some later restart instead would roll back everything done meanwhile.
 	restart()
 	return nil
+}
+
+func readTarLimited(r io.Reader, limit int64) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > limit {
+		return nil, errors.New("backup archive entry exceeds size limit")
+	}
+	return b, nil
 }
 
 func readArchive(b []byte) (*Manifest, []byte, string, error) {
@@ -684,6 +816,7 @@ func readArchiveKey(b []byte) (*Manifest, []byte, string, string, error) {
 	if err != nil {
 		return nil, nil, "", "", errors.New("not a Mahiru backup archive")
 	}
+	defer gz.Close()
 	tr := tar.NewReader(gz)
 	var man *Manifest
 	var payload []byte
@@ -696,20 +829,39 @@ func readArchiveKey(b []byte) (*Manifest, []byte, string, string, error) {
 		if err != nil {
 			return nil, nil, "", "", err
 		}
-		data, err := io.ReadAll(io.LimitReader(tr, 4<<30))
-		if err != nil {
-			return nil, nil, "", "", err
-		}
 		switch h.Name {
 		case "manifest.json":
+			if h.Size > maxMetaEntryBytes {
+				return nil, nil, "", "", errors.New("manifest entry exceeds size limit")
+			}
+			data, err := readTarLimited(tr, maxMetaEntryBytes)
+			if err != nil {
+				return nil, nil, "", "", err
+			}
 			man = &Manifest{}
 			if err := json.Unmarshal(data, man); err != nil {
 				return nil, nil, "", "", errors.New("invalid manifest")
 			}
 		case "mahiru.db", "mahiru.sql":
+			if h.Size > maxPayloadEntryBytes {
+				return nil, nil, "", "", errors.New("database payload exceeds size limit")
+			}
+			data, err := readTarLimited(tr, maxPayloadEntryBytes)
+			if err != nil {
+				return nil, nil, "", "", err
+			}
 			payload, name = data, h.Name
 		case keyEntry:
+			if h.Size > maxMetaEntryBytes {
+				return nil, nil, "", "", errors.New("key entry exceeds size limit")
+			}
+			data, err := readTarLimited(tr, maxMetaEntryBytes)
+			if err != nil {
+				return nil, nil, "", "", err
+			}
 			key = strings.TrimSpace(string(data))
+		default:
+			// Ignore unexpected tar entries without reading unbounded bytes into RAM.
 		}
 	}
 	if man == nil || payload == nil {
@@ -719,6 +871,20 @@ func readArchiveKey(b []byte) (*Manifest, []byte, string, string, error) {
 		return nil, nil, "", "", errors.New("database payload is not a SQLite file")
 	}
 	return man, payload, name, key, nil
+}
+
+func checkpointExistingSQLite(dbPath string) {
+	if _, err := os.Stat(dbPath + "-wal"); err != nil {
+		return
+	}
+	db, err := database.Open(database.Options{Driver: "sqlite", DSN: dbPath})
+	if err != nil {
+		return
+	}
+	_ = db.Exec("PRAGMA wal_checkpoint(TRUNCATE)").Error
+	if sqlDB, err := db.DB(); err == nil {
+		_ = sqlDB.Close()
+	}
 }
 
 // ApplyPendingRestore swaps in a staged restore before the database opens.
@@ -731,11 +897,17 @@ func ApplyPendingRestore(dataDir, dbPath string) error {
 		return err
 	}
 	if _, err := os.Stat(dbPath); err == nil {
+		// Fold any uncheckpointed WAL frames into dbPath before archiving it as pre-restore-*.db.
+		checkpointExistingSQLite(dbPath)
 		keep := filepath.Join(dataDir, "backups", "pre-restore-"+time.Now().UTC().Format("20060102T150405Z")+".db")
 		if err := os.Rename(dbPath, keep); err != nil {
 			return err
 		}
-		os.Remove(dbPath + "-wal")
+		if st, err := os.Stat(dbPath + "-wal"); err == nil && st.Size() > 0 {
+			_ = os.Rename(dbPath+"-wal", keep+"-wal")
+		} else {
+			os.Remove(dbPath + "-wal")
+		}
 		os.Remove(dbPath + "-shm")
 	}
 	if err := os.Rename(pending, dbPath); err != nil {
@@ -759,6 +931,15 @@ func ApplyPendingRestore(dataDir, dbPath string) error {
 	return nil
 }
 
+func shouldRunScheduled(db *gorm.DB, every time.Duration, now time.Time) bool {
+	var last model.BackupRecord
+	if db.Where("status IN ? AND (kind = ? OR kind = '')", []string{"ok", "partial_failed"}, "full").
+		Order("created_at desc").Take(&last).Error == nil && now.Sub(last.CreatedAt) < every {
+		return false
+	}
+	return true
+}
+
 func (m *module) scheduler(ctx context.Context) {
 	t := time.NewTicker(10 * time.Minute)
 	defer t.Stop()
@@ -773,8 +954,7 @@ func (m *module) scheduler(ctx context.Context) {
 		if err != nil || cfg.Schedule == "" {
 			continue
 		}
-		var last model.BackupRecord
-		if m.d.DB.Where("status = ?", "ok").Order("created_at desc").Take(&last).Error == nil && time.Since(last.CreatedAt) < every {
+		if !shouldRunScheduled(m.d.DB, every, time.Now().UTC()) {
 			continue
 		}
 		if _, err := m.Run(ctx, "scheduler"); err != nil {

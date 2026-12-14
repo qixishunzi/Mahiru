@@ -61,6 +61,12 @@ type RuleSetRef struct {
 	GeoCode   string // geoip/geosite code for xray
 }
 
+// HasEntries reports whether the rule set compiles to at least one core match entry.
+func (r RuleSetRef) HasEntries() bool {
+	return len(r.Domains) > 0 || len(r.Suffix) > 0 || len(r.Keyword) > 0 || len(r.Regex) > 0 || len(r.CIDRs) > 0 ||
+		((r.Kind == "geoip" || r.Kind == "geosite") && r.GeoCode != "")
+}
+
 // Rule is one compiled routing rule (already ordered by the routing compiler).
 type Rule struct {
 	Name        string           `json:"name"`
@@ -69,6 +75,7 @@ type Rule struct {
 	OutboundTag string           `json:"outbound_tag,omitempty"` // or
 	BalancerTag string           `json:"balancer_tag,omitempty"` // group outbound tag (xray balancer)
 	Block       bool             `json:"block,omitempty"`
+	IsDefault   bool             `json:"is_default,omitempty"` // true for policy default_action catch-all rules
 }
 
 // DNSInput is the server-side DNS configuration.

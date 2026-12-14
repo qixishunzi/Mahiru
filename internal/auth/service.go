@@ -711,7 +711,13 @@ func (s *Service) authAPIToken(c *gin.Context, tok string) (*Principal, error) {
 	if len(t.AllowedCIDRs.V) > 0 && !ipInCIDRs(ip, t.AllowedCIDRs.V) {
 		return nil, httpx.Forbidden("source address not allowed for this token")
 	}
-	if !s.apiLimiter.Custom("tok:"+t.ID, t.RatePerMin) || !s.apiLimiter.Allow("tokglobal:"+t.ID) {
+	var allowed bool
+	if t.RatePerMin > 0 {
+		allowed = s.apiLimiter.Custom("tok:"+t.ID, t.RatePerMin)
+	} else {
+		allowed = s.apiLimiter.Allow("tokglobal:" + t.ID)
+	}
+	if !allowed {
 		return nil, httpx.RateLimited()
 	}
 	var a model.Admin

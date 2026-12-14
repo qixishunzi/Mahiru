@@ -63,19 +63,15 @@ func Register(d *deps.Deps) {
 		Defaults:   func(c *crud.Ctx, o *model.Outbound) { o.Enabled = true },
 		Validate:   m.validate,
 		References: References,
+		BeforeSave: func(c *crud.Ctx, tx *gorm.DB, o *model.Outbound, old *model.Outbound) error {
+			if old != nil {
+				RestoreMaskedProxySpec(&o.Proxy.V, old.Proxy.V)
+			}
+			return nil
+		},
 		Present: func(c *crud.Ctx, o *model.Outbound) any {
-			if c.P != nil && c.P.Has("outbounds:write") {
-				return o
-			}
 			cp := *o
-			spec := cp.Proxy.V
-			spec.Password, spec.UUID = maskIf(spec.Password), maskIf(spec.UUID)
-			if spec.WireGuard != nil {
-				w := *spec.WireGuard
-				w.PrivateKey, w.PresharedKey = maskIf(w.PrivateKey), maskIf(w.PresharedKey)
-				spec.WireGuard = &w
-			}
-			cp.Proxy = secret.JSON[model.ProxySpec]{V: spec}
+			cp.Proxy = secret.JSON[model.ProxySpec]{V: MaskProxySpec(cp.Proxy.V)}
 			return &cp
 		},
 		BeforeDelete: func(c *crud.Ctx, tx *gorm.DB, o *model.Outbound) error {
@@ -101,6 +97,88 @@ func maskIf(s string) string {
 	return secret.Masked
 }
 
+func isMasked(s string) bool {
+	return s == secret.Masked || s == "********"
+}
+
+// MaskProxySpec returns a copy of spec with all credential fields masked.
+func MaskProxySpec(spec model.ProxySpec) model.ProxySpec {
+	spec.Password = maskIf(spec.Password)
+	spec.UUID = maskIf(spec.UUID)
+	spec.ObfsPassword = maskIf(spec.ObfsPassword)
+	if spec.WireGuard != nil {
+		w := *spec.WireGuard
+		w.PrivateKey = maskIf(w.PrivateKey)
+		w.PresharedKey = maskIf(w.PresharedKey)
+		spec.WireGuard = &w
+	}
+	if spec.ShadowTLS != nil {
+		st := *spec.ShadowTLS
+		st.Password = maskIf(st.Password)
+		spec.ShadowTLS = &st
+	}
+	return spec
+}
+
+// RestoreMaskedProxySpec restores masked secret placeholders in cur from old.
+func RestoreMaskedProxySpec(cur *model.ProxySpec, old model.ProxySpec) {
+	if isMasked(cur.Password) {
+		cur.Password = old.Password
+	}
+	if isMasked(cur.UUID) {
+		cur.UUID = old.UUID
+	}
+	if isMasked(cur.ObfsPassword) {
+		cur.ObfsPassword = old.ObfsPassword
+	}
+	if cur.WireGuard != nil && old.WireGuard != nil {
+		if isMasked(cur.WireGuard.PrivateKey) {
+			cur.WireGuard.PrivateKey = old.WireGuard.PrivateKey
+		}
+		if isMasked(cur.WireGuard.PresharedKey) {
+			cur.WireGuard.PresharedKey = old.WireGuard.PresharedKey
+		}
+	}
+	if cur.ShadowTLS != nil && old.ShadowTLS != nil {
+		if isMasked(cur.ShadowTLS.Password) {
+			cur.ShadowTLS.Password = old.ShadowTLS.Password
+		}
+	}
+}
+
+// ValidateProxySpec checks that p is a valid outbound proxy or WireGuard spec.
+func ValidateProxySpec(p model.ProxySpec) error {
+	if p.Server == "" || p.Port <= 0 || p.Port > 65535 {
+		return httpx.InvalidField("proxy", "server and port are required")
+	}
+	proto, ok := protocol.Lookup(p.Protocol)
+	if p.Protocol == "wireguard" {
+		if p.WireGuard == nil || p.WireGuard.PrivateKey == "" || p.WireGuard.PeerPublicKey == "" || len(p.WireGuard.Address) == 0 {
+			return httpx.InvalidField("proxy.wireguard", "private key, peer public key and address are required")
+		}
+		return nil
+	}
+	if !ok {
+		return httpx.InvalidField("proxy.protocol", "unsupported protocol")
+	}
+	usable := false
+	for _, cs := range proto.Cores {
+		if cs.Outbound {
+			usable = true
+		}
+	}
+	if !usable {
+		return httpx.InvalidField("proxy.protocol", "no supported core can use this protocol as an outbound")
+	}
+	if p.Protocol == "shadowsocks" && !contains(protocol.SSMethods, p.Method) {
+		return httpx.InvalidField("proxy.method", "unsupported or obsolete cipher")
+	}
+	if p.Flow != "" && p.Flow != "xtls-rprx-vision" {
+		return httpx.InvalidField("proxy.flow", "only xtls-rprx-vision is supported")
+	}
+	return nil
+}
+
 func (m *module) validate(c *crud.Ctx, o *model.Outbound, old *model.Outbound) error {
 	if o.Tag == "" {
 		o.Tag = "o-" + strings.ToLower(id.Token(5))
@@ -110,43 +188,13 @@ func (m *module) validate(c *crud.Ctx, o *model.Outbound, old *model.Outbound) e
 		return httpx.InvalidField("tag", "reserved tag")
 	}
 	if old != nil {
-		// a password field masked in output must not overwrite the stored value
-		if o.Proxy.V.Password == secret.Masked {
-			o.Proxy.V.Password = old.Proxy.V.Password
-		}
-		if o.Proxy.V.UUID == secret.Masked {
-			o.Proxy.V.UUID = old.Proxy.V.UUID
-		}
+		// a secret field masked in output must not overwrite the stored value
+		RestoreMaskedProxySpec(&o.Proxy.V, old.Proxy.V)
 	}
 	switch o.Kind {
 	case model.OutboundProxy, model.OutboundWG:
-		p := o.Proxy.V
-		if p.Server == "" || p.Port <= 0 || p.Port > 65535 {
-			return httpx.InvalidField("proxy", "server and port are required")
-		}
-		proto, ok := protocol.Lookup(p.Protocol)
-		if p.Protocol == "wireguard" {
-			if p.WireGuard == nil || p.WireGuard.PrivateKey == "" || p.WireGuard.PeerPublicKey == "" || len(p.WireGuard.Address) == 0 {
-				return httpx.InvalidField("proxy.wireguard", "private key, peer public key and address are required")
-			}
-		} else if !ok {
-			return httpx.InvalidField("proxy.protocol", "unsupported protocol")
-		} else {
-			usable := false
-			for _, cs := range proto.Cores {
-				if cs.Outbound {
-					usable = true
-				}
-			}
-			if !usable {
-				return httpx.InvalidField("proxy.protocol", "no supported core can use this protocol as an outbound")
-			}
-			if p.Protocol == "shadowsocks" && !contains(protocol.SSMethods, p.Method) {
-				return httpx.InvalidField("proxy.method", "unsupported or obsolete cipher")
-			}
-			if p.Flow != "" && p.Flow != "xtls-rprx-vision" {
-				return httpx.InvalidField("proxy.flow", "only xtls-rprx-vision is supported")
-			}
+		if err := ValidateProxySpec(o.Proxy.V); err != nil {
+			return err
 		}
 	case model.OutboundGroup:
 		if len(o.Members.V) == 0 {
@@ -224,32 +272,44 @@ func contains(l []string, s string) bool {
 func References(db *gorm.DB, oid string) ([]httpx.Reference, error) {
 	var out []httpx.Reference
 	var nodes []model.Node
-	db.Where("outbound_id = ?", oid).Limit(20).Find(&nodes)
+	if err := db.Where("outbound_id = ?", oid).Limit(20).Find(&nodes).Error; err != nil {
+		return nil, err
+	}
 	for _, n := range nodes {
 		out = append(out, httpx.Reference{Type: "nodes", ID: n.ID, Name: n.Name})
 	}
 	var outs []model.Outbound
-	db.Where("via_outbound_id = ? OR fallback_id = ? OR members LIKE ?", oid, oid, "%\""+oid+"\"%").Limit(20).Find(&outs)
+	if err := db.Where("via_outbound_id = ? OR fallback_id = ? OR CAST(members AS TEXT) LIKE ?", oid, oid, "%\""+oid+"\"%").Limit(20).Find(&outs).Error; err != nil {
+		return nil, err
+	}
 	for _, o := range outs {
 		out = append(out, httpx.Reference{Type: "outbounds", ID: o.ID, Name: o.Name})
 	}
 	var rules []model.RoutingRule
-	db.Where("action LIKE ?", "%\""+oid+"\"%").Limit(20).Find(&rules)
+	if err := db.Where("CAST(action AS TEXT) LIKE ?", "%\""+oid+"\"%").Limit(20).Find(&rules).Error; err != nil {
+		return nil, err
+	}
 	for _, r := range rules {
 		out = append(out, httpx.Reference{Type: "routing-rules", ID: r.ID, Name: r.Name})
 	}
 	var pols []model.RoutingPolicy
-	db.Where("default_action LIKE ?", "%\""+oid+"\"%").Limit(20).Find(&pols)
+	if err := db.Where("CAST(default_action AS TEXT) LIKE ?", "%\""+oid+"\"%").Limit(20).Find(&pols).Error; err != nil {
+		return nil, err
+	}
 	for _, p := range pols {
 		out = append(out, httpx.Reference{Type: "routing-policies", ID: p.ID, Name: p.Name})
 	}
 	var exits []model.UserExitBinding
-	db.Where("exit_ref_id = ? OR fallback_outbound_id = ?", oid, oid).Limit(20).Find(&exits)
+	if err := db.Where("exit_ref_id = ? OR fallback_outbound_id = ?", oid, oid).Limit(20).Find(&exits).Error; err != nil {
+		return nil, err
+	}
 	for _, e := range exits {
 		out = append(out, httpx.Reference{Type: "user-exits", ID: e.ID, Name: e.Name})
 	}
 	var dns []model.DNSPolicy
-	db.Where("servers LIKE ?", "%\""+oid+"\"%").Limit(20).Find(&dns)
+	if err := db.Where("CAST(servers AS TEXT) LIKE ?", "%\""+oid+"\"%").Limit(20).Find(&dns).Error; err != nil {
+		return nil, err
+	}
 	for _, p := range dns {
 		out = append(out, httpx.Reference{Type: "dns-policies", ID: p.ID, Name: p.Name})
 	}

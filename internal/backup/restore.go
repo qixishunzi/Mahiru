@@ -108,7 +108,25 @@ func stage(cfg config.Panel, a *archive, src string) error {
 			return err
 		}
 	}
-	return os.WriteFile(filepath.Join(cfg.DataDir, "restore-pending.db"), a.payload, 0o600)
+	pendingPath := filepath.Join(cfg.DataDir, "restore-pending.db")
+	tmpPath := pendingPath + ".tmp"
+	f, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	n, werr := io.Copy(f, io.LimitReader(bytes.NewReader(a.payload), maxPayloadEntryBytes+1))
+	cerr := f.Close()
+	if werr != nil || cerr != nil || n > maxPayloadEntryBytes {
+		os.Remove(tmpPath)
+		if werr != nil {
+			return werr
+		}
+		if cerr != nil {
+			return cerr
+		}
+		return errors.New("database payload exceeds size limit")
+	}
+	return os.Rename(tmpPath, pendingPath)
 }
 
 const restoreSourceFile = "restore-source.json"
@@ -211,12 +229,16 @@ func (m *module) upload(c *gin.Context) error {
 	}
 	enc := bytes.HasPrefix(data, []byte(magic))
 	created := time.Now().UTC()
+	kind := "full"
 	if !enc {
 		man, _, _, _, err := readArchiveKey(data)
 		if err != nil {
 			return httpx.InvalidField("file", "not a Mahiru backup")
 		}
 		created = man.CreatedAt
+		if man.Kind == "config" {
+			kind = "config"
+		}
 	} else if len(data) < len(magic)+16+12+16 {
 		return httpx.InvalidField("file", "not a Mahiru backup")
 	}
@@ -227,6 +249,10 @@ func (m *module) upload(c *gin.Context) error {
 	rec, err := m.store(data, enc, created, by)
 	if err != nil {
 		return err
+	}
+	if kind != "full" {
+		m.d.DB.Model(rec).Update("kind", kind)
+		rec.Kind = kind
 	}
 	audit.Record(c.Request.Context(), m.d.DB, audit.Entry{Action: "backups.upload", ResourceType: "backups", ResourceID: rec.ID, Summary: "上传备份"})
 	httpx.Created(c, rec)

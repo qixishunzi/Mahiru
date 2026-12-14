@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -36,6 +37,7 @@ import (
 	"mahiru/internal/notification"
 	"mahiru/internal/realip"
 	"mahiru/internal/settings"
+	"mahiru/internal/tlspin"
 	"mahiru/pkg/secret"
 )
 
@@ -53,8 +55,10 @@ type App struct {
 	Desired  *desired.Builder
 	RealIP   *realip.Resolver
 
-	background []func(ctx context.Context)
-	closers    []func()
+	setupMu      sync.Mutex
+	setupClosing bool
+	background   []func(ctx context.Context)
+	closers      []func()
 }
 
 // SetupLogging configures slog.
@@ -139,6 +143,7 @@ func New(cfg config.Panel) (*App, error) {
 		return nil, err
 	}
 	a := &App{Cfg: cfg, DB: db, Bus: events.New(), Settings: settings.New(db)}
+	tlspin.SetLocalTLS(cfg.Listen, cfg.TLS.CertFile)
 	// calendar days and months follow the site's time zone (时区)
 	if err := clock.SetZone(a.Settings.Site().Timezone); err != nil {
 		slog.Warn("time zone not loaded; using the default", "err", err)
@@ -290,6 +295,7 @@ func (a *App) Run(ctx context.Context) error {
 			_ = ln.Close() // not serving
 			return err
 		}
+		tlspin.SetLocalTLS(ln.Addr().String(), a.Cfg.TLS.CertFile)
 		srv.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{"h2", "http/1.1"}}
 		ln = newMixedListener(ln, srv.TLSConfig)
 	}

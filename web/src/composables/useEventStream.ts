@@ -105,6 +105,8 @@ export class StreamConnection {
   }
 
   close() {
+    if (this.closeTimer) clearTimeout(this.closeTimer)
+    this.closeTimer = null
     if (this.retryTimer) clearTimeout(this.retryTimer)
     this.retryTimer = null
     this.es?.close()

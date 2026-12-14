@@ -61,6 +61,10 @@ const providerOverrides = computed<ResourceOverrides>(() => ({
       perm: 'dns:write',
       handler: async (row: ResourceRow) => {
         const r = await configApi.testDnsProvider(row.id)
+        if (r && r.ok === false) {
+          feedback.error(typeof r.error === 'string' && r.error ? r.error : t('common.failed'))
+          return
+        }
         const summary = summarizeResult(r)
         feedback.success(summary ? `${t('dnsp.testOk')} · ${summary}` : t('dnsp.testOk'))
       },

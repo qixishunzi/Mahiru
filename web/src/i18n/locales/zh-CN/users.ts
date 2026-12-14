@@ -58,7 +58,7 @@ export default {
       tabSettings: '设置',
     },
     subtitle: '管理用户账户、权益、代理凭据与流量。到期、耗尽或封禁的用户会在代理服务端被撤销访问。',
-    groupsSubtitle: '用户分组可用于路由规则、专属出口与公告受众。',
+    groupsSubtitle: '按用户或套餐配置路由规则、专属出口与公告受众。',
     columns: {
       plans: '套餐',
       quota: '本周期配额',
@@ -253,7 +253,7 @@ export default {
     live: {
       tab: '实时',
       history: '历史',
-      noneOn: '还没有服务器开启流量监听，在上方打开开关',
+      noneOn: '还没有服务器开启流量监听，点击上方「监听的服务器」选择要开启监听的服务器',
       waiting: '等待数据',
       offline: '服务器离线',
       none: '没有正在进行的连接',

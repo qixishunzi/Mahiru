@@ -57,14 +57,21 @@ function openTask(task: AgentTask) {
 
 // --- live stream ----------------------------------------------------------------------
 const liveRate = ref<{ up: number; down: number } | null>(null)
-const liveEvents = ref<AlertEvent[]>([])
 let summaryTimer: ReturnType<typeof setTimeout> | null = null
+let alertTimer: ReturnType<typeof setTimeout> | null = null
 function scheduleSummary() {
   if (summaryTimer) return
   summaryTimer = setTimeout(() => {
     summaryTimer = null
     void summary.reload()
   }, 3000)
+}
+function scheduleAlertSummary() {
+  if (alertTimer) return
+  alertTimer = setTimeout(() => {
+    alertTimer = null
+    void summary.reload()
+  }, 800)
 }
 useEventStream(['traffic.rate', 'server.status', 'alert', 'deploy'], (ev) => {
   if (ev.topic === 'traffic.rate') {
@@ -73,8 +80,8 @@ useEventStream(['traffic.rate', 'server.status', 'alert', 'deploy'], (ev) => {
       liveRate.value = { up: d.rate_up ?? 0, down: d.rate_down ?? 0 }
     }
   } else if (ev.topic === 'alert') {
-    const e = ev.data as unknown as AlertEvent
-    if (e && e.id) liveEvents.value = [e, ...liveEvents.value.filter((x) => x.id !== e.id)].slice(0, 8)
+    // SSE alert payloads do not carry full subject/status/fired_at fields; reload summary from API instead of splicing partial objects.
+    scheduleAlertSummary()
   } else {
     scheduleSummary()
   }
@@ -124,11 +131,7 @@ const toneClass: Record<QuotaTone, string> = {
   over: 'bg-bad',
 }
 
-const recentEvents = computed<AlertEvent[]>(() => {
-  const base = s.value?.recent_events ?? []
-  const ids = new Set(liveEvents.value.map((e) => e.id))
-  return [...liveEvents.value, ...base.filter((e) => !ids.has(e.id))].slice(0, 8)
-})
+const recentEvents = computed<AlertEvent[]>(() => (s.value?.recent_events ?? []).slice(0, 8))
 
 </script>
 
@@ -366,9 +369,9 @@ const recentEvents = computed<AlertEvent[]>(() => {
           <RouterLink :to="{ name: 'events' }" class="m-link text-[12.5px]">{{ t('dash.viewAll') }}</RouterLink>
         </div>
         <AsyncState
-          :loading="summary.loading.value && !s && !liveEvents.length"
-          :error="s || liveEvents.length ? null : summary.error.value"
-          :empty="(!!s || liveEvents.length > 0) && !recentEvents.length"
+          :loading="summary.loading.value && !s"
+          :error="s ? null : summary.error.value"
+          :empty="!!s && !recentEvents.length"
           :empty-title="t('dash.noEvents')"
           empty-hint=""
           path="/api/v1/admin/dashboard/summary"

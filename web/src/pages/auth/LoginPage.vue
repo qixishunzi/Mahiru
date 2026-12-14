@@ -39,6 +39,7 @@ const captchaToken = ref('')
 const redirect = computed(() => (typeof route.query.redirect === 'string' ? route.query.redirect : ''))
 
 async function submit() {
+  if (loading.value) return
   error.value = ''
   requestId.value = null
   if (!form.username || !form.password) return
@@ -107,7 +108,6 @@ function back() {
             show-password-on="click"
             :placeholder="t('auth.passwordPlaceholder')"
             :input-props="{ autocomplete: 'current-password', name: 'password', 'aria-label': t('auth.password') }"
-            @keyup.enter="submit"
           >
             <template #prefix><LockKeyhole :size="16" class="text-ink-3" /></template>
           </NInput>
@@ -122,7 +122,6 @@ function back() {
             class="mono"
             :input-props="{ autocomplete: 'one-time-code', inputmode: 'numeric', 'aria-label': t('auth.totpCode') }"
             placeholder="000000"
-            @keyup.enter="submit"
           >
             <template #prefix><KeyRound :size="16" class="text-ink-3" /></template>
           </NInput>
@@ -133,7 +132,6 @@ function back() {
             class="mono"
             :placeholder="t('auth.recoveryCode')"
             :input-props="{ autocomplete: 'off', 'aria-label': t('auth.recoveryCode') }"
-            @keyup.enter="submit"
           />
         </NFormItem>
         <div class="-mt-2 mb-3 flex items-center justify-between text-[12.5px]">

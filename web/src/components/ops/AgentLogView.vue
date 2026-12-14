@@ -1,28 +1,26 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NInput } from 'naive-ui'
+import { NInput, NRadioButton, NRadioGroup } from 'naive-ui'
 import { Search } from '@lucide/vue'
-import { adminApi } from '@/api'
-import { rawLogLines } from '@/api/ops'
+import { rawLogLines, serverApi } from '@/api/ops'
 import { useAsync, usePolling } from '@/composables/useAsync'
 import AsyncState from '@/components/common/AsyncState.vue'
 import RefSelect from '@/components/resource/RefSelect.vue'
 import LogTextBox from './LogTextBox.vue'
 
-// An agent's log as plain text. Agents send their log lines to the panel as
-// they run; the panel keeps the latest 2000 lines per server in memory.
+// An agent's log (or Xray error log) as plain text.
 const { t } = useI18n()
 
 const serverId = ref<string | null>(null)
+const source = ref<'agent' | 'xray'>('agent')
 const q = ref('')
 
 const state = useAsync(
-  async (signal) =>
-    serverId.value ? rawLogLines(await adminApi.get<unknown>(`/servers/${serverId.value}/logs`, undefined, { signal })) : [],
+  async (signal) => (serverId.value ? rawLogLines(await serverApi.agentLogs(serverId.value, source.value, signal)) : []),
   { keepData: true, immediate: false },
 )
-watch(serverId, () => void state.run())
+watch([serverId, source], () => void state.run())
 usePolling(() => {
   if (serverId.value) void state.reload()
 }, 5000)
@@ -40,6 +38,10 @@ const lines = computed(() => {
       <div style="width: 200px">
         <RefSelect v-model="serverId" resource="servers" size="small" :placeholder="t('logs.pickServer')" />
       </div>
+      <NRadioGroup v-model:value="source" size="small">
+        <NRadioButton value="agent">{{ t('logs.sourceAgent') }}</NRadioButton>
+        <NRadioButton value="xray">{{ t('logs.sourceXray') }}</NRadioButton>
+      </NRadioGroup>
       <NInput v-model:value="q" size="small" clearable :placeholder="t('logs.search')" style="width: 220px">
         <template #prefix><Search :size="14" class="text-ink-3" /></template>
       </NInput>
@@ -50,7 +52,7 @@ const lines = computed(() => {
       v-else
       :loading="state.loading.value && !state.data.value"
       :error="state.data.value ? null : state.error.value"
-      path="/api/v1/admin/servers/:id/logs"
+      :path="`/api/v1/admin/servers/${serverId}/logs?source=${source}`"
       @retry="state.run"
     >
       <LogTextBox :lines="lines" />

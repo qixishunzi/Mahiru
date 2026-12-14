@@ -72,9 +72,9 @@ function emptyFor(f: MetaField): unknown {
 
 const visibleFields = computed(() =>
   props.meta.fields.filter((f) => {
-    if (f.hidden) return false
-    if (props.mode === 'create' && f.read_only) return false
     const o = props.overrides?.form?.[f.name]
+    if (f.hidden && !o) return false
+    if (props.mode === 'create' && f.read_only) return false
     if (o?.hidden === true) return false
     return true
   }),
@@ -212,8 +212,9 @@ function isEmpty(v: unknown): boolean {
 function buildPayload(): FormModel {
   const out: FormModel = {}
   for (const f of props.meta.fields) {
-    if (f.read_only || f.hidden) continue
-    if (props.overrides?.form?.[f.name]?.hidden === true && props.mode === 'edit') continue
+    const o = props.overrides?.form?.[f.name]
+    if (f.read_only || (f.hidden && !o)) continue
+    if (o?.hidden === true && props.mode === 'edit') continue
     const v = model.value[f.name]
     if (f.type === 'secret') {
       if (typeof v === 'string' && v !== '' && v !== '******') out[f.name] = v

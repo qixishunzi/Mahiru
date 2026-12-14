@@ -1,7 +1,16 @@
+<script lang="ts">
+// Shared stack of open AppDialogs so pressing Escape inside a nested modal
+// only dismisses the top-most modal instead of also closing a parent drawer.
+const openStack: symbol[] = []
+</script>
+
 <script setup lang="ts">
-import { computed } from 'vue'
-import { NModal } from 'naive-ui'
+import { computed, onBeforeUnmount, watch } from 'vue'
+import { NCard, NModal } from 'naive-ui'
 import { useBreakpoint } from '@/composables/useBreakpoint'
+
+// Keep NCard referenced so Naive UI's card styles are always bundled for preset="card" under inline-theme-disabled.
+void NCard
 
 // The one popup frame of the app: a centered card over the page (there are no
 // side panels). The body scrolls; the footer stays visible.
@@ -20,6 +29,35 @@ const props = withDefaults(
 const emit = defineEmits<{ 'update:show': [boolean] }>()
 const { isMobile } = useBreakpoint()
 
+const selfId = Symbol('AppDialog')
+function pushSelf() {
+  if (!openStack.includes(selfId)) openStack.push(selfId)
+}
+function removeSelf() {
+  const idx = openStack.indexOf(selfId)
+  if (idx !== -1) openStack.splice(idx, 1)
+}
+
+watch(
+  () => props.show,
+  (v) => {
+    if (v) pushSelf()
+    else removeSelf()
+  },
+  { immediate: true },
+)
+onBeforeUnmount(removeSelf)
+
+function onEsc() {
+  if (!props.maskClosable) return
+  if (openStack[openStack.length - 1] !== selfId) return
+  if (typeof document !== 'undefined') {
+    const visibleModals = Array.from(document.querySelectorAll('.n-modal')).filter((el) => el.getClientRects().length > 0).length
+    if (visibleModals > openStack.length) return
+  }
+  emit('update:show', false)
+}
+
 // the card body is a flex item (flex: 1), which would override a set height: `flex: none` makes it stick
 const contentStyle = computed(() =>
   props.fixedHeight
@@ -37,12 +75,14 @@ const style = computed(() => {
   <NModal
     :show="show"
     preset="card"
+    class="bg-surface"
     :title="title"
     :style="style"
     :mask-closable="maskClosable"
-    :close-on-esc="maskClosable"
+    :close-on-esc="false"
     :content-style="contentStyle"
     :segmented="{ content: true, footer: 'soft' }"
+    @esc="onEsc"
     @update:show="emit('update:show', $event)"
   >
     <template v-if="$slots.header" #header><slot name="header" /></template>

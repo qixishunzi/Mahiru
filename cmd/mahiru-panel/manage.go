@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"math/big"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"gorm.io/gorm"
 
 	"mahiru/internal/auth"
+	"mahiru/internal/config"
 	"mahiru/internal/model"
 	"mahiru/internal/panel"
 	"mahiru/internal/settings"
@@ -174,6 +176,48 @@ func siteCmd(args []string) error {
 	return nil
 }
 
+// setupBaseURL resolves the base URL for `mahiru-panel setup-token`:
+// site setting PublicURL -> config PublicURL (panel.yaml / MAHIRU_PUBLIC_URL)
+// -> constructed http(s)://<host>:<port> when Listen has a concrete host/port
+// -> placeholder <面板地址> when the host is wildcard/unknown.
+func setupBaseURL(sitePublicURL string, cfg config.Panel) string {
+	if u := strings.TrimSpace(sitePublicURL); u != "" {
+		return strings.TrimSuffix(u, "/")
+	}
+	if u := strings.TrimSpace(cfg.PublicURL); u != "" {
+		return strings.TrimSuffix(u, "/")
+	}
+	listen := strings.TrimSpace(cfg.Listen)
+	if listen == "" {
+		return ""
+	}
+	scheme := "http"
+	if strings.TrimSpace(cfg.TLS.CertFile) != "" {
+		scheme = "https"
+	}
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil || port == "" || port == "0" {
+		return ""
+	}
+	host = strings.Trim(strings.TrimSpace(host), "[]")
+	isDefaultPort := (scheme == "http" && port == "80") || (scheme == "https" && port == "443")
+	switch host {
+	case "", "0.0.0.0", "::", "*":
+		if isDefaultPort {
+			return scheme + "://<面板地址>"
+		}
+		return scheme + "://<面板地址>:" + port
+	default:
+		if isDefaultPort {
+			if strings.Contains(host, ":") {
+				return scheme + "://[" + host + "]"
+			}
+			return scheme + "://" + host
+		}
+		return scheme + "://" + net.JoinHostPort(host, port)
+	}
+}
+
 // setupTokenCmd prints the setup link of a panel that has no administrator
 // yet (the token is created if missing).
 func setupTokenCmd(args []string) error {
@@ -197,7 +241,8 @@ func setupTokenCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println(panel.SetupLink(settings.New(db).Site().PublicURL, tok))
+	base := setupBaseURL(settings.New(db).Site().PublicURL, cfg)
+	fmt.Println(panel.SetupLink(base, tok))
 	return nil
 }
 

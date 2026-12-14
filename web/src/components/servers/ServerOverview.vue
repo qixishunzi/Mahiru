@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NTag } from 'naive-ui'
+import { NAlert, NButton, NTag } from 'naive-ui'
 import type { Server } from '@/api/types'
 import type { LiveMetrics } from '@/api/ops'
 import { daysUntil, formatBits, formatBytes, formatDuration, formatNumber, formatRate } from '@/utils/format'
@@ -24,6 +24,9 @@ const quotaPct = computed(() =>
   props.server.monthly_quota_bytes > 0 ? (props.server.quota_used_bytes / props.server.monthly_quota_bytes) * 100 : null,
 )
 const expiresIn = computed(() => daysUntil(props.server.expire_at))
+const missingPublicAddress = computed(
+  () => props.server.status === 'online' && !props.server.comm_address && !props.server.public_ipv4 && !props.server.public_ipv6,
+)
 const caps = computed(() => props.server.capabilities)
 // every server runs one embedded Xray
 const xray = computed(() => caps.value?.cores?.xray ?? null)
@@ -121,6 +124,9 @@ const fmtNum = (v: number | undefined, digits = 2) => (typeof v === 'number' ? v
 
     <section class="m-panel p-5">
       <h3 class="m-0 mb-4 text-[14px] font-semibold">{{ t('srv.secNetwork') }}</h3>
+      <NAlert v-if="missingPublicAddress" type="warning" :show-icon="false" class="mb-3 text-[12.5px]">
+        {{ t('srv.missingPublicIpWarn') }}
+      </NAlert>
       <dl class="m-kv">
         <dt>{{ t('fields.comm_address') }}</dt>
         <dd><CopyText v-if="server.comm_address" :text="server.comm_address" /><span v-else class="text-ink-3">—</span></dd>

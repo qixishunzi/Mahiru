@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -164,10 +165,74 @@ func (m *module) panelStatus(c *gin.Context) error {
 		out["check_error"] = err.Error()
 	} else {
 		out["latest"] = rel
-		out["available"] = rel.Version != version.Version && version.Version != "dev"
+		out["available"] = isNewerRelease(version.Version, rel.Version)
 	}
 	httpx.OK(c, out)
 	return nil
+}
+
+// isNewerRelease reports whether latest is a release newer than current.
+// Non-semver build tags such as "dev" and "docker" never offer an online binary update.
+func isNewerRelease(current, latest string) bool {
+	if current == "" || current == "dev" || current == "docker" || current == latest {
+		return false
+	}
+	curMaj, curMin, curPat, curPre, ok1 := parseSemver(current)
+	latMaj, latMin, latPat, latPre, ok2 := parseSemver(latest)
+	if !ok1 || !ok2 {
+		return false
+	}
+	if curMaj != latMaj {
+		return latMaj > curMaj
+	}
+	if curMin != latMin {
+		return latMin > curMin
+	}
+	if curPat != latPat {
+		return latPat > curPat
+	}
+	if curPre == latPre {
+		return false
+	}
+	// A final release (no prerelease) is newer than a prerelease of the same X.Y.Z.
+	if latPre == "" && curPre != "" {
+		return true
+	}
+	if latPre != "" && curPre == "" {
+		return false
+	}
+	return latPre > curPre
+}
+
+func parseSemver(v string) (maj, min, pat int, pre string, ok bool) {
+	if !strings.HasPrefix(v, "v") {
+		return 0, 0, 0, "", false
+	}
+	s := v[1:]
+	if idx := strings.IndexByte(s, '+'); idx >= 0 {
+		s = s[:idx]
+	}
+	if idx := strings.IndexByte(s, '-'); idx >= 0 {
+		pre = s[idx+1:]
+		s = s[:idx]
+	}
+	parts := strings.Split(s, ".")
+	if len(parts) < 2 || len(parts) > 3 {
+		return 0, 0, 0, "", false
+	}
+	var err error
+	if maj, err = strconv.Atoi(parts[0]); err != nil {
+		return 0, 0, 0, "", false
+	}
+	if min, err = strconv.Atoi(parts[1]); err != nil {
+		return 0, 0, 0, "", false
+	}
+	if len(parts) == 3 {
+		if pat, err = strconv.Atoi(parts[2]); err != nil {
+			return 0, 0, 0, "", false
+		}
+	}
+	return maj, min, pat, pre, true
 }
 
 // panelUpdate asks the updater for a panel version ("" = the latest release;
@@ -207,8 +272,11 @@ func (m *module) panelUpdate(c *gin.Context) error {
 		return httpx.Conflict("an update is already running")
 	}
 	dir := m.updateDir()
+	err := os.MkdirAll(dir, 0o750)
 	tmp := filepath.Join(dir, ".request.tmp")
-	err := os.WriteFile(tmp, []byte(v+"\n"), 0o640)
+	if err == nil {
+		err = os.WriteFile(tmp, []byte(v+"\n"), 0o640)
+	}
 	if err == nil {
 		err = os.Rename(tmp, filepath.Join(dir, "request"))
 	}

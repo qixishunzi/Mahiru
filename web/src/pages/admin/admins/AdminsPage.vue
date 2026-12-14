@@ -1,20 +1,51 @@
 <script setup lang="ts">
-import { computed, h, ref, shallowRef } from 'vue'
+import { computed, h, ref, shallowRef, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NTag } from 'naive-ui'
-import { KeyRound } from '@lucide/vue'
-import type { ResourceMeta, ResourceRow } from '@/api/types'
+import { NAlert, NTabPane, NTabs, NTag } from 'naive-ui'
+import { Copy, KeyRound } from '@lucide/vue'
+import type { PermissionCatalog, ResourceMeta, ResourceRow } from '@/api/types'
+import { systemApi } from '@/api/system'
 import { useAuthStore } from '@/stores/auth'
+import { useQueryParam } from '@/composables/useQueryParam'
 import PageHeader from '@/components/common/PageHeader.vue'
 import ResourcePage from '@/components/resource/ResourcePage.vue'
 import ResourceForm from '@/components/resource/ResourceForm.vue'
+import TagsInput from '@/components/resource/TagsInput.vue'
 import type { ResourceOverrides } from '@/components/resource/types'
 import PasswordResetModal from '@/components/system/PasswordResetModal.vue'
+import PermissionMatrix from '@/components/system/PermissionMatrix.vue'
 
-// Administrators. There are only two kinds of account in Mahiru: users and
-// administrators; every administrator can manage everything.
 const { t } = useI18n()
 const auth = useAuthStore()
+const tab = useQueryParam('tab', 'admins')
+
+const tabs = computed(() => {
+  const out: { name: string; label: string }[] = []
+  if (auth.can('admins:read')) out.push({ name: 'admins', label: t('adm.tabAdmins') })
+  if (auth.can('roles:read')) out.push({ name: 'roles', label: t('adm.tabRoles') })
+  return out
+})
+
+watchEffect(() => {
+  if (tabs.value.length && !tabs.value.some((x) => x.name === tab.value)) {
+    tab.value = tabs.value[0]!.name
+  }
+})
+
+const catalog = shallowRef<PermissionCatalog | null>(null)
+const catalogError = ref(false)
+watchEffect(() => {
+  if (auth.can('roles:read') && !catalog.value && !catalogError.value) {
+    systemApi
+      .permissions()
+      .then((c) => {
+        catalog.value = c
+      })
+      .catch(() => {
+        catalogError.value = true
+      })
+  }
+})
 
 const adminsPage = ref<InstanceType<typeof ResourcePage> | null>(null)
 const adminMeta = shallowRef<ResourceMeta | null>(null)
@@ -69,18 +100,85 @@ const adminOverrides = computed<ResourceOverrides>(() => ({
     },
   ],
 }))
+
+const roleOverrides = computed<ResourceOverrides>(() => ({
+  drawerWidth: 680,
+  columns: {
+    permissions: {
+      render: (row: ResourceRow) => {
+        const perms = Array.isArray(row.permissions) ? (row.permissions as string[]) : []
+        return h(
+          'span',
+          { class: 'num text-[12.5px] text-ink-2' },
+          perms.includes('*') ? t('adm.allPermissions') : t('adm.permCount', { n: perms.length }),
+        )
+      },
+    },
+  },
+  form: {
+    permissions: {
+      render: ({ model, mode, row }) => {
+        const readonly = mode === 'edit' && !!row?.builtin
+        const val = Array.isArray(model.permissions) ? (model.permissions as string[]) : []
+        if (catalog.value) {
+          return h(PermissionMatrix, {
+            modelValue: val,
+            catalog: catalog.value,
+            disabled: readonly,
+            'onUpdate:modelValue': (v: string[]) => (model.permissions = v),
+          })
+        }
+        return h('div', { class: 'flex w-full flex-col gap-2' }, [
+          catalogError.value ? h(NAlert, { type: 'warning', showIcon: false }, () => t('adm.catalogFailed')) : null,
+          h(TagsInput, {
+            modelValue: val,
+            disabled: readonly,
+            'onUpdate:modelValue': (v: string[]) => (model.permissions = v),
+          }),
+        ])
+      },
+    },
+  },
+  formExtra: ({ mode, row }) =>
+    mode === 'edit' && row?.builtin ? h(NAlert, { type: 'info', showIcon: false, class: 'mt-2' }, () => t('adm.builtinReadonly')) : null,
+  rowActions: [
+    {
+      key: 'duplicate',
+      label: t('adm.duplicate'),
+      icon: Copy,
+      perm: 'roles:write',
+      handler: (row: ResourceRow, ctx) => {
+        ctx.openCreate({
+          name: t('adm.copyName', { name: String(row.name ?? '') }),
+          description: String(row.description ?? ''),
+          permissions: Array.isArray(row.permissions) ? [...(row.permissions as string[])] : [],
+        })
+      },
+    },
+  ],
+}))
 </script>
 
 <template>
   <div>
     <PageHeader :title="t('adm.title')" />
-    <ResourcePage ref="adminsPage" resource="admins" embedded :overrides="adminOverrides" />
+    <NTabs v-if="tabs.length > 1" v-model:value="tab" type="line" size="small" animated :tabs-padding="0">
+      <NTabPane v-for="x in tabs" :key="x.name" :name="x.name" :tab="x.label" display-directive="if">
+        <div class="pt-3">
+          <ResourcePage v-if="x.name === 'admins'" ref="adminsPage" resource="admins" embedded :overrides="adminOverrides" />
+          <ResourcePage v-else-if="x.name === 'roles'" resource="roles" embedded :overrides="roleOverrides" />
+        </div>
+      </NTabPane>
+    </NTabs>
+    <ResourcePage v-else-if="tab === 'roles'" resource="roles" embedded :overrides="roleOverrides" />
+    <ResourcePage v-else ref="adminsPage" resource="admins" embedded :overrides="adminOverrides" />
 
     <ResourceForm
       v-if="adminMeta"
       v-model:show="adminCreateShow"
       resource="admins"
       :meta="adminMeta"
+      :overrides="adminOverrides"
       mode="create"
       :row="null"
       @saved="onAdminCreated"

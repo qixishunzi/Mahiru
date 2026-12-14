@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, h, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { FileUp, FileText, Globe, RefreshCw, Send, ShieldX, Stamp } from '@lucide/vue'
+import { FileUp, FileText, Globe, KeyRound, RefreshCw, Send, ShieldX, Stamp } from '@lucide/vue'
 import type { Certificate, ResourceRow } from '@/api/types'
 import { configApi, summarizeResult, type ActionResult } from '@/api/config'
 import { confirmDialog, feedback } from '@/services/feedback'
@@ -10,6 +10,7 @@ import type { ResourceOverrides, ResourcePageContext } from '@/components/resour
 import ExpiryText from '@/components/config/ExpiryText.vue'
 import CertificateImportModal from '@/components/config/CertificateImportModal.vue'
 import CertificateRequestModal from '@/components/config/CertificateRequestModal.vue'
+import CertificateSelfSignedModal from '@/components/config/CertificateSelfSignedModal.vue'
 import CertificateDetailDrawer from '@/components/config/CertificateDetailDrawer.vue'
 import PanelProxyDialog from '@/components/config/PanelProxyDialog.vue'
 
@@ -18,6 +19,7 @@ const { t } = useI18n()
 const page = ref<InstanceType<typeof ResourcePage> | null>(null)
 const importShow = ref(false)
 const requestShow = ref(false)
+const selfSignedShow = ref(false)
 const detailShow = ref(false)
 const proxyShow = ref(false)
 const detail = shallowRef<Certificate | null>(null)
@@ -59,6 +61,15 @@ const overrides = computed<ResourceOverrides>(() => ({
       perm: 'certificates:write',
       handler: () => {
         importShow.value = true
+      },
+    },
+    {
+      key: 'self-signed',
+      label: t('cert.selfSigned'),
+      icon: KeyRound,
+      perm: 'certificates:write',
+      handler: () => {
+        selfSignedShow.value = true
       },
     },
     {
@@ -105,16 +116,14 @@ const overrides = computed<ResourceOverrides>(() => ({
   },
   form: {
     source: { hidden: true },
-    cert_pem: { hidden: ({ row }) => row?.source !== 'import' },
-    key_pem: { hidden: ({ row }) => row?.source !== 'import', help: t('cert.keyReplaceHint') },
     challenge_type: {
       hidden: ({ row }) => row?.source !== 'acme',
       options: [
-        { label: 'DNS-01', value: 'dns-01' },
-        { label: 'HTTP-01', value: 'http-01' },
+        { label: 'DNS-01', value: 'dns01' },
+        { label: 'HTTP-01', value: 'http01' },
       ],
     },
-    dns_provider_id: { hidden: ({ model, row }) => row?.source !== 'acme' || model.challenge_type !== 'dns-01' },
+    dns_provider_id: { hidden: ({ model, row }) => row?.source !== 'acme' || model.challenge_type !== 'dns01' },
     acme_email: { hidden: ({ row }) => row?.source !== 'acme' },
     ca_url: { hidden: ({ row }) => row?.source !== 'acme' },
     renew_before_days: { help: t('cert.renewBeforeHint') },
@@ -170,6 +179,7 @@ function onCreated() {
     <ResourcePage ref="page" resource="certificates" :title="t('cert.title')" :overrides="overrides" />
     <CertificateImportModal v-model:show="importShow" @done="onCreated" />
     <CertificateRequestModal v-model:show="requestShow" @done="onCreated" />
+    <CertificateSelfSignedModal v-model:show="selfSignedShow" @done="onCreated" />
     <CertificateDetailDrawer v-model:show="detailShow" :cert="detail" />
     <PanelProxyDialog v-model:show="proxyShow" />
   </div>
