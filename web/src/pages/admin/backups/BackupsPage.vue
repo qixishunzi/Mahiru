@@ -484,7 +484,7 @@ function onPageSize(s: number) {
           remote
           size="small"
           :bordered="false"
-          :show-header="!isMobile"
+          :class="{ 'm-no-thead': isMobile }"
           :columns="isMobile ? mobileColumns : columns"
           :data="rows"
           :loading="list.loading.value"

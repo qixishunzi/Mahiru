@@ -292,7 +292,7 @@ const hasFilters = computed(() => !!(q.value || actorKind.value || resourceType.
         remote
         size="small"
         :bordered="false"
-        :show-header="!isMobile"
+        :class="{ 'm-no-thead': isMobile }"
         :columns="isMobile ? mobileColumns : columns"
         :data="state.data.value?.items ?? []"
         :loading="state.loading.value"

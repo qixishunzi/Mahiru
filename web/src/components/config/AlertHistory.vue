@@ -171,6 +171,7 @@ const rows = computed(() => state.data.value?.items ?? [])
         remote
         size="small"
         :bordered="false"
+        :class="{ 'm-no-thead': isMobile }"
         :columns="isMobile ? mobileColumns : columns"
         :data="rows"
         :loading="state.loading.value"

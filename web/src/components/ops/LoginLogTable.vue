@@ -172,6 +172,7 @@ const hasFilters = computed(() => !!(q.value || subjectKind.value || success.val
         remote
         size="small"
         :bordered="false"
+        :class="{ 'm-no-thead': isMobile }"
         :columns="isMobile ? mobileColumns : columns"
         :data="state.data.value?.items ?? []"
         :loading="state.loading.value"

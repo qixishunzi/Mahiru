@@ -249,6 +249,11 @@
   }
 }
 
+/* mobile single-column stacked card tables hide the redundant 1-column thead */
+.m-no-thead .n-data-table-thead {
+  display: none !important;
+}
+
 /* tables: the first and last columns and the pager keep a margin from the panel edge */
 .n-data-table .n-data-table-th:first-child,
 .n-data-table .n-data-table-td:first-child {
