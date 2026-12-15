@@ -244,3 +244,26 @@ func TestDeviceLimit(t *testing.T) {
 		t.Fatalf("the first device: %d %v", got, err)
 	}
 }
+
+// A regular user downloading well past OfflineBudgetBytes while the agent is
+// online must never be cut off or timed out while plan quota remains.
+func TestLargeDownloadPastOfflineBudget(t *testing.T) {
+	l := newLab(t, 50<<20) // 50 MiB plan quota
+	site := l.p.app.Settings.Site()
+	site.OfflineBudgetBytes = 256 << 10 // 256 KiB offline budget cap
+	if err := l.p.app.Settings.SetSite(site); err != nil {
+		t.Fatal(err)
+	}
+	l.p.app.Desired.InvalidateAll()
+	l.apply()
+
+	// Download 2 MiB (8x OfflineBudgetBytes) continuously — must succeed cleanly.
+	const chunk = 2 << 20
+	if got, _, err := l.fetch(chunk); err != nil || got != chunk {
+		t.Fatalf("first download (%d bytes) failed past OfflineBudgetBytes=%d: got=%d err=%v", chunk, site.OfflineBudgetBytes, got, err)
+	}
+	// A second 2 MiB download immediately after must also succeed without waiting for any 10m timer.
+	if got, _, err := l.fetch(chunk); err != nil || got != chunk {
+		t.Fatalf("second download (%d bytes) failed: got=%d err=%v", chunk, got, err)
+	}
+}

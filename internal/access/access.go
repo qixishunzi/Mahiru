@@ -7,6 +7,7 @@ package access
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
@@ -411,7 +412,7 @@ func Budget(g *Grant, n *model.Node, u *model.User, maxChunk int64) int64 {
 	}
 	// raw = remaining / ratio (floor)
 	raw := ratio.New(worst.Den, worst.Num).Apply(g.Remaining)
-	if raw > g.Remaining*64 { // guard against absurd ratios
+	if g.Remaining > 0 && g.Remaining <= math.MaxInt64/64 && raw > g.Remaining*64 { // guard against absurd ratios
 		raw = g.Remaining * 64
 	}
 	if maxChunk > 0 && raw > maxChunk {

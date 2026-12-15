@@ -88,6 +88,8 @@ func (b *Builder) Watch(bus *events.Bus) {
 	})
 	// access changes (entitlements, traffic exhaustion, user status) affect all servers
 	bus.Handle("access.changed", func(events.Event) { b.InvalidateAll() })
+	// limited user traffic billed: refresh remaining budgets across servers promptly
+	bus.Handle("traffic.billed", func(events.Event) { b.ScheduleAccessRefresh() })
 	// site settings feed every server (offline budget, default 自动限速 rules)
 	bus.Handle("settings.site", func(events.Event) { b.InvalidateAll() })
 }

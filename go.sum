@@ -142,8 +142,8 @@ github.com/pires/go-proxyproto v0.16.0/go.mod h1:n7yhg8yIfNl3KgYDCwBzmeUHNpKTVnU
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/pquerna/otp v1.5.0 h1:NMMR+WrmaqXU4EzdGJEE1aUUI0AMRzsp96fFFWNPwxs=
 github.com/pquerna/otp v1.5.0/go.mod h1:dkJfzwRKNiegxyNb54X/3fLwhCynbMspSyWKnvi1AEg=
-github.com/qixishunzi/Mahiru-Agent v0.1.1 h1:wcKELalwWROOuCZO/HV+66XJRc3LnUrt0Wtl62m6HE4=
-github.com/qixishunzi/Mahiru-Agent v0.1.1/go.mod h1:R8YE39RRXlTiVKlPcIKAUlA9X6YNSzSc4yZGlcb9YqI=
+github.com/qixishunzi/Mahiru-Agent v0.1.1 h1:n+8oyW96ha6i+QwS08zTX90CCQfon6XI68U4PGp+wkg=
+github.com/qixishunzi/Mahiru-Agent v0.1.1/go.mod h1:ubmWKZ7fzgXG0IZCyEwNW8myVNB3ivLg90GD6ixqc48=
 github.com/qixishunzi/Xray-core v0.0.0-20261214183754-4ba41841502c h1:199STvPk4wiVHvrO61zU6elWrCQAo/U0ycFomHSu1+w=
 github.com/qixishunzi/Xray-core v0.0.0-20261214183754-4ba41841502c/go.mod h1:hRVbFFiaHPJ4WY+YhrnVaWFb0sfF5AMdgaWR96Ke1mA=
 github.com/quic-go/go-ossfuzz-seeds v0.1.0 h1:APacT+iIaNF6fd8AGEiN3bT/Jtkd2jz4v4TzM7MFjy0=

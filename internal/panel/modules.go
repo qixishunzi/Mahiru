@@ -41,14 +41,11 @@ func (a *App) registerModules() {
 	a.Desired = desired.New(a.DB, a.Settings)
 	a.Desired.Pusher = a.Hub
 	a.Desired.Watch(a.Bus)
+	a.OnClose(a.Desired.Close)
 	a.Hub.H = agenthub.Handlers{
 		Latest: a.Desired.Latest,
 		Access: func(serverID string) (*agentproto.Access, error) {
-			b, _, err := a.Desired.Build(context.Background(), serverID)
-			if err != nil {
-				return nil, err
-			}
-			return &b.Access, nil
+			return a.Desired.BuildAccess(context.Background(), serverID)
 		},
 		Rebuild: func(serverID string) { a.Desired.Invalidate(serverID) },
 	}

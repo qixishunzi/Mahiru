@@ -255,3 +255,38 @@ func TestDynamicProtocolFilteredNodeGroupBilled(t *testing.T) {
 		t.Fatalf("traffic on protocol-filtered dynamic NodeGroup was not billed: used=%d/%d", e.UsedUp, e.UsedDown)
 	}
 }
+
+func TestIngestPublishesTrafficBilledAndAccessChanged(t *testing.T) {
+	f := setup(t, 1, 1, 10*GB)
+	ctx := context.Background()
+	var billedEvents, changedEvents atomic.Int32
+	f.svc.Bus.Handle("traffic.billed", func(events.Event) { billedEvents.Add(1) })
+	f.svc.Bus.Handle("access.changed", func(events.Event) { changedEvents.Add(1) })
+
+	// Partial consumption on a limited plan publishes traffic.billed (not access.changed).
+	if _, err := f.svc.Ingest(ctx, "srv_a", batch("srv_a", 1, ident(f, 0, 2*GB))); err != nil {
+		t.Fatal(err)
+	}
+	if billedEvents.Load() != 1 || changedEvents.Load() != 0 {
+		t.Fatalf("after partial limited billing: billed=%d changed=%d, want 1/0", billedEvents.Load(), changedEvents.Load())
+	}
+
+	// Exhausting the plan publishes access.changed.
+	if _, err := f.svc.Ingest(ctx, "srv_a", batch("srv_a", 2, ident(f, 0, 9*GB))); err != nil {
+		t.Fatal(err)
+	}
+	if changedEvents.Load() != 1 {
+		t.Fatalf("after exhaustion: changed=%d, want 1", changedEvents.Load())
+	}
+
+	// Unlimited plan consumption does not trigger traffic.billed.
+	fu := setup(t, 1, 1, -1)
+	var unlimBilled atomic.Int32
+	fu.svc.Bus.Handle("traffic.billed", func(events.Event) { unlimBilled.Add(1) })
+	if _, err := fu.svc.Ingest(ctx, "srv_a", batch("srv_a", 1, ident(fu, 0, 2*GB))); err != nil {
+		t.Fatal(err)
+	}
+	if unlimBilled.Load() != 0 {
+		t.Fatalf("unlimited plan triggered traffic.billed %d times", unlimBilled.Load())
+	}
+}

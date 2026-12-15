@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/qixishunzi/Mahiru-Agent/agentproto"
 	"mahiru/internal/database"
 	"mahiru/internal/events"
 	"mahiru/internal/model"
@@ -397,4 +400,141 @@ func TestWatchInboundInvalidatesAllServers(t *testing.T) {
 	if !all {
 		t.Fatal("inbound change must invalidate all servers so entry servers referencing landing inbounds rebuild too")
 	}
+}
+
+type recordPusher struct {
+	mu      sync.Mutex
+	desired int
+	access  map[string]*agentproto.Access
+	accessN int
+}
+
+func (p *recordPusher) PushDesired(_ string, _ *agentproto.Bundle) {
+	p.mu.Lock()
+	p.desired++
+	p.mu.Unlock()
+}
+
+func (p *recordPusher) PushAccess(serverID string, a *agentproto.Access) {
+	p.mu.Lock()
+	if p.access == nil {
+		p.access = map[string]*agentproto.Access{}
+	}
+	p.access[serverID] = a
+	p.accessN++
+	p.mu.Unlock()
+}
+
+// Regular users get their full remaining raw budget while online (not clamped
+// to OfflineBudgetBytes), OfflineBudgetBytes goes into AccessPolicy, BuildAccess
+// matches Build, and traffic.billed triggers a coalesced lightweight PushAccess.
+func TestOnlineBudgetAndTrafficBilledRefresh(t *testing.T) {
+	kr, _ := secret.NewKeyring(1, map[int][]byte{1: make([]byte, 32)})
+	secret.SetDefault(kr)
+	dir := t.TempDir()
+	db, err := database.Open(database.Options{Driver: "sqlite", DSN: filepath.Join(dir, "t.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s, _ := db.DB(); s.Close() })
+	if err := database.Migrate(db, dir); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := model.Server{Name: "s1", Status: model.ServerOnline}
+	db.Create(&srv)
+	ci := model.CoreInstance{ServerID: srv.ID, Kind: "xray", Name: "x", Enabled: true}
+	db.Create(&ci)
+	ib := model.Inbound{ServerID: srv.ID, CoreInstanceID: ci.ID, Tag: "in-vless", Name: "vless", Protocol: "vless", Listen: "0.0.0.0", Port: 443, Enabled: true}
+	db.Create(&ib)
+	n := model.Node{Name: "n1", Type: model.NodeDirect, ServerID: &srv.ID, InboundID: &ib.ID, Enabled: true, BillingPoint: true,
+		RatioUpNum: 1, RatioUpDen: 1, RatioDownNum: 1, RatioDownDen: 1}
+	db.Create(&n)
+
+	u := model.User{Username: "alice", Status: model.StatusActive, RatioNum: 1, RatioDen: 1}
+	db.Create(&u)
+	adm := model.User{Username: "root", Status: model.StatusActive, AdminID: model.Ptr("adm_1"), RatioNum: 1, RatioDen: 1}
+	db.Create(&adm)
+
+	const quota = int64(50) << 30
+	exp := time.Now().UTC().Add(24 * time.Hour)
+	ent := model.UserEntitlement{
+		UserID: u.ID, PlanID: "pln_big", TrafficLimit: quota,
+		StartsAt: time.Now().UTC().Add(-time.Hour), ExpiresAt: &exp, Status: model.EntActive,
+		Snapshot: model.J(model.PlanSnapshot{NodeIDs: []string{n.ID}, RatioNum: 1, RatioDen: 1}),
+	}
+	db.Create(&ent)
+
+	st := settings.New(db)
+	site := st.Site()
+	site.OfflineBudgetBytes = 1 << 30
+	if err := st.SetSite(site); err != nil {
+		t.Fatal(err)
+	}
+
+	bus := events.New()
+	p := &recordPusher{}
+	b := New(db, st)
+	b.Pusher = p
+	b.AccessRefreshDelay = 30 * time.Millisecond
+	t.Cleanup(b.Close)
+	b.Watch(bus)
+
+	bundle, _, err := b.Build(context.Background(), srv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bundle.Access.Policy.OfflineBudgetBytes != 1<<30 {
+		t.Fatalf("Policy.OfflineBudgetBytes = %d, want %d", bundle.Access.Policy.OfflineBudgetBytes, int64(1<<30))
+	}
+	budgets := map[string]int64{}
+	for _, id := range bundle.Access.Identities {
+		budgets[id.UserID] = id.BudgetBytes
+	}
+	if budgets[u.ID] != quota {
+		t.Fatalf("regular user BudgetBytes = %d, want full remaining %d (not clamped to 1 GiB)", budgets[u.ID], quota)
+	}
+	if budgets[adm.ID] != -1 {
+		t.Fatalf("admin user BudgetBytes = %d, want -1", budgets[adm.ID])
+	}
+
+	accOnly, err := b.BuildAccess(context.Background(), srv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if accOnly.Policy != bundle.Access.Policy || !reflect.DeepEqual(accOnly.Identities, bundle.Access.Identities) || !reflect.DeepEqual(accOnly.Limits, bundle.Access.Limits) {
+		t.Fatalf("BuildAccess diverged from Build:\nBuildAccess=%+v\nBuild=%+v", accOnly, bundle.Access)
+	}
+
+	// Simulate billing 2 GiB on the user's entitlement and emitting traffic.billed.
+	const used = int64(2) << 30
+	if err := db.Model(&ent).Update("used_down", used).Error; err != nil {
+		t.Fatal(err)
+	}
+	bus.Publish("traffic.billed", map[string]any{"server_id": srv.ID})
+	bus.Publish("traffic.billed", map[string]any{"server_id": srv.ID}) // coalesced
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		p.mu.Lock()
+		got := p.access[srv.ID]
+		des := p.desired
+		p.mu.Unlock()
+		if got != nil {
+			if des != 0 {
+				t.Fatalf("traffic.billed must not trigger PushDesired (got %d)", des)
+			}
+			for _, id := range got.Identities {
+				if id.UserID == u.ID {
+					if id.BudgetBytes != quota-used {
+						t.Fatalf("refreshed BudgetBytes = %d, want %d", id.BudgetBytes, quota-used)
+					}
+					return
+				}
+			}
+			t.Fatalf("user missing in refreshed access: %+v", got.Identities)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for PushAccess after traffic.billed")
 }

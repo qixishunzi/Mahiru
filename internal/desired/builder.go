@@ -43,12 +43,34 @@ type Builder struct {
 	Pusher   Pusher
 	// NginxRender renders managed nginx files for a server (optional module).
 	NginxRender func(db *gorm.DB, serverID string) (*agentproto.NginxConfig, []string, error)
+	// AccessRefreshDelay controls coalescing for lightweight traffic-driven
+	// access budget refreshes (0 defaults to 15s).
+	AccessRefreshDelay time.Duration
 
-	mu       sync.Mutex
-	dirty    map[string]bool
-	all      bool
-	timer    *time.Timer
-	building sync.Mutex
+	mu            sync.Mutex
+	dirty         map[string]bool
+	all           bool
+	timer         *time.Timer
+	accessTimer   *time.Timer
+	accessPending bool
+	closed        bool
+	building      sync.Mutex
+}
+
+// Close stops pending rebuild and access-refresh timers.
+func (b *Builder) Close() {
+	b.mu.Lock()
+	b.closed = true
+	if b.timer != nil {
+		b.timer.Stop()
+		b.timer = nil
+	}
+	if b.accessTimer != nil {
+		b.accessTimer.Stop()
+		b.accessTimer = nil
+	}
+	b.accessPending = false
+	b.mu.Unlock()
 }
 
 // New creates a builder.
@@ -77,14 +99,186 @@ func (b *Builder) InvalidateAll() {
 }
 
 func (b *Builder) schedule() {
+	if b.closed {
+		return
+	}
 	if b.timer != nil {
 		b.timer.Stop()
 	}
 	b.timer = time.AfterFunc(500*time.Millisecond, b.flush)
 }
 
+// ScheduleAccessRefresh schedules a coalesced lightweight access-budget push
+// across servers without resetting an already pending timer (so continuous
+// traffic batches never starve refreshes).
+func (b *Builder) ScheduleAccessRefresh() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed || b.accessPending {
+		return
+	}
+	delay := b.AccessRefreshDelay
+	if delay <= 0 {
+		delay = 15 * time.Second
+	}
+	b.accessPending = true
+	b.accessTimer = time.AfterFunc(delay, b.flushAccess)
+}
+
+func (b *Builder) flushAccess() {
+	b.mu.Lock()
+	b.accessPending = false
+	closed := b.closed
+	b.mu.Unlock()
+	if closed || b.Pusher == nil {
+		return
+	}
+	b.RefreshAccessAll(context.Background())
+}
+
+// RefreshAccessAll computes access budgets once from a shared snapshot and
+// pushes TypeAccess to every server without rebuilding core configs.
+func (b *Builder) RefreshAccessAll(ctx context.Context) {
+	if b.Pusher == nil {
+		return
+	}
+	db := b.DB.WithContext(ctx)
+	now := time.Now().UTC()
+	site := b.Settings.Site()
+	snap, err := access.Load(db, now)
+	if err != nil {
+		slog.Error("access refresh snapshot failed", "err", err)
+		return
+	}
+	var servers []model.Server
+	if err := db.Select("id", "offline_grace_sec").Find(&servers).Error; err != nil {
+		slog.Error("access refresh servers failed", "err", err)
+		return
+	}
+	for _, srv := range servers {
+		acc, err := buildAccessWithSnap(db, snap, site, srv, now)
+		if err != nil {
+			slog.Error("access refresh build failed", "server_id", srv.ID, "err", err)
+			continue
+		}
+		b.Pusher.PushAccess(srv.ID, acc)
+	}
+}
+
+// BuildAccess compiles only the access state (identities, budgets, limits) of
+// a server without compiling core configs, routing, forward rules or nginx.
+func (b *Builder) BuildAccess(ctx context.Context, serverID string) (*agentproto.Access, error) {
+	db := b.DB.WithContext(ctx)
+	var srv model.Server
+	if err := db.Select("id", "offline_grace_sec").Where("id = ?", serverID).Take(&srv).Error; err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	snap, err := access.Load(db, now)
+	if err != nil {
+		return nil, err
+	}
+	return buildAccessWithSnap(db, snap, b.Settings.Site(), srv, now)
+}
+
+func buildAccessWithSnap(db *gorm.DB, snap *access.Snapshot, site settings.Site, srv model.Server, now time.Time) (*agentproto.Access, error) {
+	acc := &agentproto.Access{
+		Policy: agentproto.AccessPolicy{
+			OfflineGraceSec:    srv.OfflineGraceSec,
+			OfflineBudgetBytes: site.OfflineBudgetBytes,
+			Enforce:            true,
+		},
+	}
+	if acc.Policy.OfflineGraceSec == 0 {
+		acc.Policy.OfflineGraceSec = site.OfflineGraceSec
+	}
+	var coreIDs []string
+	if err := db.Model(&model.CoreInstance{}).Where("server_id = ? AND enabled = ?", srv.ID, true).Pluck("id", &coreIDs).Error; err != nil {
+		return nil, err
+	}
+	if len(coreIDs) > 0 {
+		var inIDs []string
+		if err := db.Model(&model.Inbound{}).Where("server_id = ? AND enabled = ? AND core_instance_id IN ?", srv.ID, true, coreIDs).Pluck("id", &inIDs).Error; err != nil {
+			return nil, err
+		}
+		inSet := make(map[string]bool, len(inIDs))
+		for _, id := range inIDs {
+			inSet[id] = true
+		}
+		nodes := map[string]*model.Node{}
+		for id, n := range snap.Nodes {
+			if !n.Enabled || n.Type == model.NodeExternal {
+				continue
+			}
+			if inSet[snap.ResolveInbound(n)] {
+				nodes[id] = n
+			}
+		}
+		userIDs := make([]string, 0, len(snap.Users))
+		for uid := range snap.Users {
+			userIDs = append(userIDs, uid)
+		}
+		sort.Strings(userIDs)
+		for _, uid := range userIDs {
+			u := snap.Users[uid]
+			for nid, g := range snap.UserNodes(uid) {
+				n, ok := nodes[nid]
+				if !ok {
+					continue
+				}
+				appendGrantAccess(acc, snap, site, access.Identity(u.ID, n.ID), grantRef{g: g, n: n, u: u})
+			}
+		}
+	}
+	sort.Slice(acc.Identities, func(i, j int) bool {
+		return acc.Identities[i].Identity < acc.Identities[j].Identity
+	})
+	acc.Version = now.UnixMilli()
+	return acc, nil
+}
+
+func appendGrantAccess(acc *agentproto.Access, snap *access.Snapshot, site settings.Site, identity string, gr grantRef) {
+	acc.Identities = append(acc.Identities, agentproto.Identity{
+		Identity:    identity,
+		UserID:      gr.u.ID,
+		NodeID:      gr.n.ID,
+		ExpireAt:    gr.g.ExpireAt,
+		BudgetBytes: access.Budget(gr.g, gr.n, gr.u, 0),
+	})
+	ents := snap.Entitlements[gr.u.ID]
+	if rules := access.AutoLimits(ents, site.AutoLimits); len(rules) > 0 {
+		if acc.Limits.Auto == nil {
+			acc.Limits.Auto = map[string][]agentproto.AutoLimit{}
+		}
+		acc.Limits.Auto[gr.u.ID] = rules
+	}
+	if l := access.EffectiveLimit(gr.u, ents); l != (agentproto.UserLimit{}) {
+		if acc.Limits.Users == nil {
+			acc.Limits.Users = map[string]agentproto.UserLimit{}
+		}
+		acc.Limits.Users[gr.u.ID] = l
+	}
+	// 节点限速: a different limit on this node gets a quota of its own ("<user>/<node>")
+	if l, differs := access.EffectiveNodeLimit(gr.u, ents, gr.g.Entitlements, gr.n.ID); differs {
+		if acc.Limits.Users == nil {
+			acc.Limits.Users = map[string]agentproto.UserLimit{}
+		}
+		acc.Limits.Users[gr.u.ID+"/"+gr.n.ID] = l
+	}
+	if v := gr.n.SpeedLimitBps; v > 0 {
+		if acc.Limits.Nodes == nil {
+			acc.Limits.Nodes = map[string]agentproto.NodeLimit{}
+		}
+		acc.Limits.Nodes[gr.n.ID] = agentproto.NodeLimit{UpBps: v, DownBps: v}
+	}
+}
+
 func (b *Builder) flush() {
 	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return
+	}
 	ids := make([]string, 0, len(b.dirty))
 	for id := range b.dirty {
 		ids = append(ids, id)
@@ -310,7 +504,11 @@ func (b *Builder) Build(ctx context.Context, serverID string) (*agentproto.Bundl
 	}
 	bundle := &agentproto.Bundle{ServerID: serverID, GeneratedAt: bc.now,
 		Settings: agentproto.AgentSettings{HeartbeatSec: 10, CollectSec: 10, ReportSec: 30, TrafficMonitor: bc.server.TrafficMonitor}}
-	bundle.Access.Policy = agentproto.AccessPolicy{OfflineGraceSec: bc.server.OfflineGraceSec, Enforce: true}
+	bundle.Access.Policy = agentproto.AccessPolicy{
+		OfflineGraceSec:    bc.server.OfflineGraceSec,
+		OfflineBudgetBytes: bc.site.OfflineBudgetBytes,
+		Enforce:            true,
+	}
 	if bundle.Access.Policy.OfflineGraceSec == 0 {
 		bundle.Access.Policy.OfflineGraceSec = bc.site.OfflineGraceSec
 	}
@@ -527,34 +725,7 @@ func (bc *buildCtx) compileCore(ci model.CoreInstance, inbounds []model.Inbound,
 			c := protocol.DeriveCredential(ib.Protocol, method, uc.Identity, uc.UUID.Plain(), uc.Secret.Plain())
 			ii.Users = append(ii.Users, core.UserCred{Identity: uc.Identity, UUID: c.UUID, Password: c.Password, Username: c.Username})
 			identities = append(identities, uc.Identity)
-			acc.Identities = append(acc.Identities, agentproto.Identity{Identity: uc.Identity, UserID: gr.u.ID, NodeID: gr.n.ID,
-				ExpireAt: gr.g.ExpireAt, BudgetBytes: access.Budget(gr.g, gr.n, gr.u, bc.site.OfflineBudgetBytes)})
-			ents := bc.snap.Entitlements[gr.u.ID]
-			if rules := access.AutoLimits(ents, bc.site.AutoLimits); len(rules) > 0 {
-				if acc.Limits.Auto == nil {
-					acc.Limits.Auto = map[string][]agentproto.AutoLimit{}
-				}
-				acc.Limits.Auto[gr.u.ID] = rules
-			}
-			if l := access.EffectiveLimit(gr.u, ents); l != (agentproto.UserLimit{}) {
-				if acc.Limits.Users == nil {
-					acc.Limits.Users = map[string]agentproto.UserLimit{}
-				}
-				acc.Limits.Users[gr.u.ID] = l
-			}
-			// 节点限速: a different limit on this node gets a quota of its own ("<user>/<node>")
-			if l, differs := access.EffectiveNodeLimit(gr.u, ents, gr.g.Entitlements, gr.n.ID); differs {
-				if acc.Limits.Users == nil {
-					acc.Limits.Users = map[string]agentproto.UserLimit{}
-				}
-				acc.Limits.Users[gr.u.ID+"/"+gr.n.ID] = l
-			}
-			if v := gr.n.SpeedLimitBps; v > 0 {
-				if acc.Limits.Nodes == nil {
-					acc.Limits.Nodes = map[string]agentproto.NodeLimit{}
-				}
-				acc.Limits.Nodes[gr.n.ID] = agentproto.NodeLimit{UpBps: v, DownBps: v}
-			}
+			appendGrantAccess(acc, bc.snap, bc.site, uc.Identity, gr)
 		}
 		for _, lc := range linkCreds[ib.ID] {
 			c := protocol.DeriveCredential(ib.Protocol, method, lc.Identity, lc.UUID.Plain(), lc.Secret.Plain())

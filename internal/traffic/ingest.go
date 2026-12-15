@@ -56,6 +56,7 @@ func (s *Service) Ingest(ctx context.Context, serverID string, b agentproto.Traf
 	}
 	duplicate := false
 	accessChanged := false
+	limitedBilled := false
 	foreign := 0
 	var liveItems []agentproto.MonitorItem
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -124,6 +125,7 @@ func (s *Service) Ingest(ctx context.Context, serverID string, b agentproto.Traf
 					return err
 				}
 				accessChanged = accessChanged || changed
+				limitedBilled = limitedBilled || b2.limitedBilled
 				add(model.DimUser, uid, it.Up, it.Down, billed)
 				add(model.DimNode, nid, it.Up, it.Down, billed)
 				add(model.DimServer, serverID, it.Up, it.Down, billed)
@@ -184,6 +186,8 @@ func (s *Service) Ingest(ctx context.Context, serverID string, b agentproto.Traf
 	}
 	if accessChanged && s.Bus != nil {
 		s.Bus.Publish("access.changed", map[string]any{"reason": "traffic", "server_id": serverID})
+	} else if limitedBilled && s.Bus != nil {
+		s.Bus.Publish("traffic.billed", map[string]any{"server_id": serverID})
 	}
 	if !duplicate && s.Bus != nil && len(liveItems) > 0 {
 		lb := b
@@ -300,14 +304,15 @@ func upsertAggregates(tx *gorm.DB, at time.Time, aggs map[aggKey]*aggVal) error 
 
 // biller deducts traffic from entitlements inside the ingest transaction.
 type biller struct {
-	tx       *gorm.DB
-	at       time.Time
-	serverID string
-	users    map[string]*model.User
-	nodes    map[string]*model.Node
-	ents     map[string][]*model.UserEntitlement
-	groups   map[string]map[string]bool
-	served   map[string]bool
+	tx            *gorm.DB
+	at            time.Time
+	serverID      string
+	users         map[string]*model.User
+	nodes         map[string]*model.Node
+	ents          map[string][]*model.UserEntitlement
+	groups        map[string]map[string]bool
+	served        map[string]bool
+	limitedBilled bool
 }
 
 // servedHere reports whether a node terminates on the batch's server: its
@@ -533,6 +538,9 @@ func (b *biller) bill(uid, nid string, rawUp, rawDown int64) (int64, bool, strin
 		}
 		e.UsedUp += bUp
 		e.UsedDown += bDown
+		if !e.Unlimited && bUp+bDown > 0 {
+			b.limitedBilled = true
+		}
 		upd := map[string]any{"used_up": gorm.Expr("used_up + ?", bUp), "used_down": gorm.Expr("used_down + ?", bDown)}
 		if !e.Unlimited && e.Used() >= e.TrafficLimit && e.Status == model.EntActive {
 			e.Status = model.EntExhausted
