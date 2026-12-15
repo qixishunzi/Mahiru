@@ -1369,6 +1369,9 @@ export interface TrafficLedger {
   billed_down: number
   note: string
   actor_id: ID
+  /** Present when queried with group=hour. */
+  node_count?: number
+  entry_count?: number
 }
 
 export interface Subscription extends Base {

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, h, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NDataTable, NTag, type DataTableColumns } from 'naive-ui'
+import { NDataTable, NModal, NTag, type DataTableColumns } from 'naive-ui'
+import { ChevronRight } from '@lucide/vue'
 import type { TrafficLedger } from '@/api/types'
 import { usersApi } from '@/api/users'
 import { formatBytes, formatDate, parseDate } from '@/utils/format'
@@ -12,7 +13,9 @@ import RefLink from '@/components/common/RefLink.vue'
 import TimeText from '@/components/common/TimeText.vue'
 import { stackColumns } from '@/utils/stackColumns'
 
-// Paginated view of the append-only billing journal (GET /traffic/ledger).
+// Paginated view of the billing journal (GET /traffic/ledger?group=hour).
+// Usage rows are grouped per hour in the outer table; clicking an hour row
+// opens a modal showing the per-node breakdown for that hour.
 const props = withDefaults(defineProps<{ userId?: string | null; entitlementId?: string | null; pageSize?: number }>(), { pageSize: 20 })
 const { t } = useI18n()
 const { isMobile } = useBreakpoint()
@@ -25,6 +28,14 @@ const loading = ref(false)
 const error = shallowRef<unknown>(null)
 let seq = 0
 
+// Hour drill-down modal state
+const detailOpen = ref(false)
+const selectedHour = ref<TrafficLedger | null>(null)
+const detailRows = ref<TrafficLedger[]>([])
+const detailLoading = ref(false)
+const detailError = shallowRef<unknown>(null)
+let detailSeq = 0
+
 async function load() {
   const my = ++seq
   loading.value = true
@@ -33,6 +44,7 @@ async function load() {
     const r = await usersApi.ledger({
       user_id: props.userId || undefined,
       entitlement_id: props.entitlementId || undefined,
+      group: 'hour',
       page: page.value,
       page_size: size.value,
     })
@@ -52,10 +64,49 @@ watch(
   () => [props.userId, props.entitlementId],
   () => {
     page.value = 1
+    detailOpen.value = false
+    selectedHour.value = null
     void load()
   },
   { immediate: true },
 )
+
+async function loadHourDetail(row: TrafficLedger) {
+  const start = parseDate(row.at)
+  if (!start) return
+  const end = new Date(start.getTime() + 3600_000)
+  const my = ++detailSeq
+  detailLoading.value = true
+  detailError.value = null
+  try {
+    const r = await usersApi.ledger({
+      user_id: row.user_id || props.userId || undefined,
+      entitlement_id: props.entitlementId || undefined,
+      kind: 'usage',
+      from: start.toISOString(),
+      to: end.toISOString(),
+      sort: 'traffic',
+      page: 1,
+      page_size: 200,
+    })
+    if (my !== detailSeq) return
+    detailRows.value = r.items
+  } catch (e) {
+    if (my !== detailSeq) return
+    detailError.value = e
+    detailRows.value = []
+  } finally {
+    if (my === detailSeq) detailLoading.value = false
+  }
+}
+
+function openHour(row: TrafficLedger) {
+  if (row.kind !== 'usage') return
+  selectedHour.value = row
+  detailRows.value = []
+  detailOpen.value = true
+  void loadHourDetail(row)
+}
 
 const KIND_TONE: Record<string, 'default' | 'success' | 'warning' | 'info'> = {
   usage: 'default',
@@ -72,6 +123,13 @@ const pair = (a: number, b: number) =>
     formatBytes(b),
   ])
 
+function hourRangeText(at: string): string {
+  const d = parseDate(at)
+  if (!d) return '—'
+  const hm = (x: Date) => `${String(x.getHours()).padStart(2, '0')}:00`
+  return `${formatDate(d)} ${hm(d)}–${hm(new Date(d.getTime() + 3600_000))}`
+}
+
 function hourCell(at: string) {
   const d = parseDate(at)
   if (!d) return '—'
@@ -82,9 +140,13 @@ function hourCell(at: string) {
   ])
 }
 
+const detailTitle = computed(() =>
+  selectedHour.value ? t('trf.hourDetailTitle', { range: hourRangeText(selectedHour.value.at) }) : '',
+)
+
 const columns = computed<DataTableColumns<TrafficLedger>>(() => {
   const cols: DataTableColumns<TrafficLedger> = [
-    // usage rows hold an hour's traffic: date and hour range; others: the moment
+    // usage rows hold an hour's aggregated traffic: date and hour range; others: exact moment
     { key: 'at', title: t('fields.at'), width: 132, render: (r) => (r.kind === 'usage' ? hourCell(r.at) : h(TimeText, { value: r.at, mode: 'both' })) },
     {
       key: 'kind',
@@ -97,14 +159,43 @@ const columns = computed<DataTableColumns<TrafficLedger>>(() => {
     cols.push({ key: 'user_id', title: t('fields.user_id'), width: 110, render: (r) => h(RefLink, { resource: 'users', id: r.user_id }) })
   }
   cols.push(
-    { key: 'node_id', title: t('fields.node_id'), width: 120, render: (r) => h(RefLink, { resource: 'nodes', id: r.node_id || null }) },
-    { key: 'raw', title: t('trf.raw'), width: 150, render: (r) => pair(r.raw_up, r.raw_down) },
-    { key: 'billed', title: t('trf.billedCol'), width: 150, render: (r) => pair(r.billed_up, r.billed_down) },
     {
-      key: 'note',
-      title: t('fields.remark'),
-      minWidth: 100,
-      render: (r) => h('span', { class: 'block truncate text-ink-2', title: r.note }, r.note || '—'),
+      key: 'total',
+      title: t('trf.totalCol'),
+      width: 110,
+      render: (r) => {
+        const sum = r.raw_up + r.raw_down
+        return r.kind === 'usage' || sum > 0
+          ? h('span', { class: 'num font-semibold text-ink whitespace-nowrap' }, formatBytes(sum))
+          : h('span', { class: 'text-ink-3' }, '—')
+      },
+    },
+    { key: 'raw', title: t('trf.raw'), width: 156, render: (r) => pair(r.raw_up, r.raw_down) },
+    { key: 'billed', title: t('trf.billedCol'), width: 156, render: (r) => pair(r.billed_up, r.billed_down) },
+    {
+      key: 'detail',
+      title: t('trf.detailCol'),
+      minWidth: 120,
+      render: (r) => {
+        if (r.kind === 'usage') {
+          const count = r.node_count ?? 0
+          const label = count > 0 ? t('trf.nodeCount', { n: count }) : t('trf.entryCount', { n: r.entry_count ?? 1 })
+          return h(
+            'button',
+            {
+              type: 'button',
+              class: 'm-link inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[12.5px] font-medium hover:bg-surface-2 cursor-pointer',
+              title: t('trf.clickHint'),
+              onClick: (e: MouseEvent) => {
+                e.stopPropagation()
+                openHour(r)
+              },
+            },
+            [h('span', label), h(ChevronRight, { size: 14 })],
+          )
+        }
+        return h('span', { class: 'block truncate text-ink-2', title: r.note }, r.note || '—')
+      },
     },
     {
       key: 'actor_id',
@@ -115,6 +206,36 @@ const columns = computed<DataTableColumns<TrafficLedger>>(() => {
   )
   return cols
 })
+
+const detailColumns = computed<DataTableColumns<TrafficLedger>>(() => [
+  { key: 'node_id', title: t('fields.node_id'), width: 160, render: (r) => h(RefLink, { resource: 'nodes', id: r.node_id || null }) },
+  {
+    key: 'total',
+    title: t('trf.nodeTotal'),
+    width: 100,
+    render: (r) => h('span', { class: 'num font-semibold text-ink whitespace-nowrap' }, formatBytes(r.raw_up + r.raw_down)),
+  },
+  { key: 'raw', title: t('trf.raw'), width: 156, render: (r) => pair(r.raw_up, r.raw_down) },
+  { key: 'billed', title: t('trf.billedCol'), width: 156, render: (r) => pair(r.billed_up, r.billed_down) },
+  {
+    key: 'note',
+    title: t('fields.remark'),
+    minWidth: 120,
+    render: (r) => h('span', { class: 'block truncate text-ink-2', title: r.note }, r.note || '—'),
+  },
+])
+
+function rowProps(r: TrafficLedger) {
+  if (r.kind !== 'usage') return {}
+  return {
+    style: { cursor: 'pointer' },
+    title: t('trf.clickHint'),
+    onClick: (e: MouseEvent) => {
+      if ((e.target as HTMLElement | null)?.closest('a,button')) return
+      openHour(r)
+    },
+  }
+}
 
 const pagination = computed(() => ({
   page: page.value,
@@ -146,9 +267,10 @@ defineExpose({ reload: load })
       :columns="isMobile ? stackColumns(columns) : columns"
       :data="rows"
       :loading="loading"
-      :row-key="(r: TrafficLedger) => r.id"
+      :row-key="(r: TrafficLedger) => `${r.kind}-${r.id}-${r.at}-${r.user_id}`"
+      :row-props="rowProps"
       :pagination="pagination"
-      :scroll-x="isMobile ? undefined : 900"
+      :scroll-x="isMobile ? undefined : 860"
       table-layout="fixed"
       @update:page="
         (p: number) => {
@@ -165,4 +287,54 @@ defineExpose({ reload: load })
       "
     />
   </AsyncState>
+
+  <NModal
+    v-model:show="detailOpen"
+    preset="card"
+    :title="detailTitle"
+    style="width: min(780px, calc(100vw - 32px))"
+  >
+    <div v-if="selectedHour" class="flex flex-col gap-3">
+      <div class="flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-lg border border-line bg-surface-2 px-3.5 py-2.5 text-[12.5px] text-ink-2">
+        <span>
+          {{ t('trf.totalCol') }}
+          <b class="num ml-1 font-semibold text-ink">{{ formatBytes(selectedHour.raw_up + selectedHour.raw_down) }}</b>
+        </span>
+        <span>
+          {{ t('trf.sum.up') }}
+          <b class="num ml-1 font-semibold text-ink">{{ formatBytes(selectedHour.raw_up) }}</b>
+        </span>
+        <span>
+          {{ t('trf.sum.down') }}
+          <b class="num ml-1 font-semibold text-ink">{{ formatBytes(selectedHour.raw_down) }}</b>
+        </span>
+        <span>
+          {{ t('trf.sum.billed') }}
+          <b class="num ml-1 font-semibold text-ink">{{ formatBytes(selectedHour.billed_up + selectedHour.billed_down) }}</b>
+        </span>
+      </div>
+
+      <AsyncState
+        :loading="detailLoading && !detailRows.length"
+        :error="detailError"
+        :empty="!detailLoading && !detailError && !detailRows.length"
+        empty-hint=""
+        path="/api/v1/admin/traffic/ledger"
+        compact
+        @retry="selectedHour && loadHourDetail(selectedHour)"
+      >
+        <NDataTable
+          size="small"
+          :bordered="false"
+          :columns="isMobile ? stackColumns(detailColumns) : detailColumns"
+          :data="detailRows"
+          :loading="detailLoading"
+          :row-key="(r: TrafficLedger) => r.id"
+          :max-height="420"
+          :scroll-x="isMobile ? undefined : 680"
+          table-layout="fixed"
+        />
+      </AsyncState>
+    </div>
+  </NModal>
 </template>

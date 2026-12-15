@@ -110,6 +110,11 @@ export interface UserNodeRow {
 export interface LedgerQuery {
   user_id?: string
   entitlement_id?: string
+  kind?: string
+  from?: string
+  to?: string
+  group?: 'hour'
+  sort?: 'traffic'
   page?: number
   page_size?: number
 }

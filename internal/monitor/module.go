@@ -394,18 +394,76 @@ func (m *module) top(c *gin.Context) error {
 	return nil
 }
 
+type ledgerRow struct {
+	model.TrafficLedger
+	NodeCount  int64 `json:"node_count,omitempty"`
+	EntryCount int64 `json:"entry_count,omitempty"`
+}
+
 func (m *module) ledger(c *gin.Context) error {
 	page, size := httpx.Page(c)
-	q := m.d.DB.Model(&model.TrafficLedger{})
+	base := m.d.DB.Model(&model.TrafficLedger{})
 	for _, f := range []string{"user_id", "entitlement_id", "node_id", "server_id", "kind"} {
 		if v := c.Query(f); v != "" {
-			q = q.Where(f+" = ?", v)
+			base = base.Where(f+" = ?", v)
 		}
 	}
+	if v := c.Query("from"); v != "" {
+		if t, err := time.Parse(time.RFC3339Nano, v); err == nil {
+			base = base.Where("at >= ?", t.UTC())
+		}
+	}
+	if v := c.Query("to"); v != "" {
+		if t, err := time.Parse(time.RFC3339Nano, v); err == nil {
+			base = base.Where("at < ?", t.UTC())
+		}
+	}
+
+	if c.Query("group") == "hour" {
+		grp := base.Group("at, user_id, kind, CASE WHEN kind = 'usage' THEN 0 ELSE id END")
+		var total int64
+		if err := m.d.DB.Table("(?) AS grouped_ledger", grp.Session(&gorm.Session{}).Select("1")).Count(&total).Error; err != nil {
+			return err
+		}
+		var rows []ledgerRow
+		err := grp.Session(&gorm.Session{}).Select(`
+			MAX(id) AS id,
+			at,
+			user_id,
+			CASE WHEN kind = 'usage' THEN '' ELSE MAX(entitlement_id) END AS entitlement_id,
+			CASE WHEN kind = 'usage' THEN '' ELSE MAX(node_id) END AS node_id,
+			CASE WHEN kind = 'usage' THEN '' ELSE MAX(server_id) END AS server_id,
+			'' AS batch_id,
+			kind,
+			SUM(raw_up) AS raw_up,
+			SUM(raw_down) AS raw_down,
+			SUM(billed_up) AS billed_up,
+			SUM(billed_down) AS billed_down,
+			CASE WHEN kind = 'usage' THEN '' ELSE MAX(note) END AS note,
+			CASE WHEN kind = 'usage' THEN '' ELSE MAX(actor_id) END AS actor_id,
+			COUNT(DISTINCT CASE WHEN node_id <> '' THEN node_id END) AS node_count,
+			COUNT(*) AS entry_count
+		`).Order("at desc, MAX(id) desc").Offset((page - 1) * size).Limit(size).Scan(&rows).Error
+		if err != nil {
+			return err
+		}
+		if rows == nil {
+			rows = []ledgerRow{}
+		}
+		httpx.List(c, rows, httpx.Meta{Page: page, PageSize: size, Total: total})
+		return nil
+	}
+
 	var total int64
-	q.Count(&total)
+	if err := base.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+		return err
+	}
+	order := "at desc, id desc"
+	if c.Query("sort") == "traffic" {
+		order = "(raw_up + raw_down) desc, (billed_up + billed_down) desc, id desc"
+	}
 	var rows []model.TrafficLedger
-	if err := q.Order("at desc, id desc").Offset((page - 1) * size).Limit(size).Find(&rows).Error; err != nil {
+	if err := base.Session(&gorm.Session{}).Order(order).Offset((page - 1) * size).Limit(size).Find(&rows).Error; err != nil {
 		return err
 	}
 	httpx.List(c, rows, httpx.Meta{Page: page, PageSize: size, Total: total})
