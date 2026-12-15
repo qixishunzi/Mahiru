@@ -214,8 +214,11 @@ async function onUser(key: string) {
         </div>
       </header>
       <main class="m-main flex-1">
-        <!-- a comfortable reading width on large screens; graphs (topology) use the room -->
-        <div class="mx-auto w-full px-4 py-5 md:px-6 md:py-6" :class="route.name === 'topology' ? 'max-w-[1600px]' : 'max-w-[1120px]'">
+        <!-- a comfortable reading width on large screens; graphs (topology / chain editor) use the room -->
+        <div
+          class="mx-auto w-full px-4 py-5 md:px-6 md:py-6"
+          :class="route.name === 'topology' || route.name === 'chain-editor' ? 'max-w-[1800px]' : 'max-w-[1440px]'"
+        >
           <RouterView v-if="allowed" v-slot="{ Component }">
             <component :is="Component" :key="viewKey" />
           </RouterView>

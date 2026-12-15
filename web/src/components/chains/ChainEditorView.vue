@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import { NAlert, NButton, NButtonGroup, NDropdown, NModal, NTooltip, type DropdownOption } from 'naive-ui'
@@ -7,7 +7,10 @@ import {
   ArrowLeft,
   CircleAlert,
   CircleCheck,
+  Download,
   Ellipsis,
+  Eye,
+  History,
   LayoutGrid,
   ListTree,
   Maximize,
@@ -18,6 +21,7 @@ import {
   Save,
   ShieldCheck,
   Undo2,
+  Upload,
   Workflow,
 } from '@lucide/vue'
 import type { ChainEdge, ChainGraph, ChainNode, ChainNodeKind, ChainOptions, Position } from '@/api/types'
@@ -230,12 +234,12 @@ async function onRestoreVersion(v: number) {
 }
 
 const moreOptions = computed<DropdownOption[]>(() => [
-  { key: 'versions', label: t('chain.editor.versions') },
-  { key: 'preview', label: t('chain.editor.preview') },
-  { key: 'deployment', label: t('chain.deploy.title'), disabled: !ed.deployment.value },
+  { key: 'versions', label: t('chain.editor.versions'), icon: () => h(History, { size: 15 }) },
+  { key: 'preview', label: t('chain.editor.preview'), icon: () => h(Eye, { size: 15 }) },
+  { key: 'deployment', label: t('chain.deploy.title'), icon: () => h(Rocket, { size: 15 }), disabled: !ed.deployment.value },
   { type: 'divider', key: 'd1' },
-  { key: 'import', label: t('chain.editor.importJson'), disabled: readonly.value },
-  { key: 'export', label: t('chain.editor.exportJson') },
+  { key: 'import', label: t('chain.editor.importJson'), icon: () => h(Upload, { size: 15 }), disabled: readonly.value },
+  { key: 'export', label: t('chain.editor.exportJson'), icon: () => h(Download, { size: 15 }) },
 ])
 
 function onMore(key: string) {

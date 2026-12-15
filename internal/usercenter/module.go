@@ -190,7 +190,7 @@ func (m *module) monitored(userID string) bool {
 	if len(on) == 0 {
 		return false
 	}
-	snap, err := access.Load(m.d.DB, time.Now().UTC())
+	snap, err := access.LoadForUser(m.d.DB, userID, time.Now().UTC())
 	if err != nil {
 		return false
 	}
@@ -248,7 +248,7 @@ func (m *module) entitlements(c *gin.Context) error {
 
 func (m *module) nodes(c *gin.Context) error {
 	uid := auth.FromGin(c).ID
-	snap, err := access.Load(m.d.DB, time.Now().UTC())
+	snap, err := access.LoadForUser(m.d.DB, uid, time.Now().UTC())
 	if err != nil {
 		return err
 	}
@@ -264,15 +264,29 @@ func (m *module) nodes(c *gin.Context) error {
 		Maintenance bool     `json:"maintenance"`
 		Type        string   `json:"type"`
 	}
-	var out []row
+	grants := snap.UserNodes(uid)
 	// external nodes have no inbound: their protocol is the external node's
-	extProto := map[string]string{}
-	var exts []model.ExternalNode
-	m.d.DB.Select("id", "protocol").Find(&exts)
-	for _, e := range exts {
-		extProto[e.ID] = e.Protocol
+	extIDs := []string{}
+	extSeen := map[string]bool{}
+	for nid := range grants {
+		n := snap.Nodes[nid]
+		if n != nil && n.Visible && n.Type == model.NodeExternal {
+			if eid := model.Deref(n.ExternalNodeID); eid != "" && !extSeen[eid] {
+				extSeen[eid] = true
+				extIDs = append(extIDs, eid)
+			}
+		}
 	}
-	for nid := range snap.UserNodes(uid) {
+	extProto := map[string]string{}
+	if len(extIDs) > 0 {
+		var exts []model.ExternalNode
+		m.d.DB.Select("id", "protocol").Where("id IN ?", extIDs).Find(&exts)
+		for _, e := range exts {
+			extProto[e.ID] = e.Protocol
+		}
+	}
+	var out []row
+	for nid := range grants {
 		n := snap.Nodes[nid]
 		if n == nil || !n.Visible {
 			continue
@@ -610,7 +624,7 @@ func (m *module) createForward(c *gin.Context) error {
 	if err := httpx.Bind(c, &in); err != nil {
 		return err
 	}
-	snap, err := access.Load(m.d.DB, time.Now().UTC())
+	snap, err := access.LoadForUser(m.d.DB, uid, time.Now().UTC())
 	if err != nil {
 		return err
 	}

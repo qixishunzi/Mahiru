@@ -1,17 +1,12 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import { NInputNumber } from 'naive-ui'
 import App from './App.vue'
 import { router } from './router'
-import { i18n } from './i18n'
+import { ensureLocale, i18n, type Locale } from './i18n'
 import { onUnauthorized } from './api'
 import { teardownAdminSession, teardownUserSession } from './services/sessionTeardown'
 import { installLabelToggle } from './utils/labelToggle'
 import './styles/main.css'
-
-// Number fields have no − / + steppers anywhere: typing is quicker and the
-// buttons crowd forms on phones. (Set before any component is created.)
-;(NInputNumber.props as unknown as { showButton: { default: boolean } }).showButton.default = false
 
 const app = createApp(App)
 const pinia = createPinia()
@@ -19,7 +14,8 @@ app.use(pinia)
 app.use(i18n)
 app.use(router)
 
-document.documentElement.lang = String(i18n.global.locale.value)
+const initialLocale = i18n.global.locale.value as Locale
+document.documentElement.lang = initialLocale
 installLabelToggle()
 
 // An expired session anywhere tears down cached state and sends the user to login.
@@ -34,9 +30,9 @@ onUnauthorized('user', () => {
   if (cur.path !== '/login') void router.push({ path: '/login', query: { redirect: cur.fullPath } })
 })
 
-// Keep the static boot screen (index.html) until the first navigation has
-// resolved (system info, session probe, lazy page chunk), then mount.
-void router
-  .isReady()
-  .catch((e: unknown) => console.error(e))
-  .finally(() => app.mount('#app'))
+// Keep the static boot screen (index.html) until both the active locale bundle
+// and the first navigation (system info, session probe, lazy page chunk) settle.
+void Promise.all([
+  ensureLocale(initialLocale).catch((e: unknown) => console.error(e)),
+  router.isReady().catch((e: unknown) => console.error(e)),
+]).finally(() => app.mount('#app'))

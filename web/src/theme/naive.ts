@@ -96,8 +96,11 @@ export function naiveOverrides(mode: ThemeMode): GlobalThemeOverrides {
       tdColor: p.surface,
       tdColorHover: p.brandSofter,
       borderColor: p.border,
-      thPaddingSmall: '8px 10px',
-      tdPaddingSmall: '8px 10px',
+      thPaddingSmall: '11px 14px',
+      tdPaddingSmall: '12px 14px',
+      thPaddingMedium: '12px 16px',
+      tdPaddingMedium: '14px 16px',
+      paginationMarginTop: '0px',
     },
     Menu: {
       itemTextColor: p.text2,
@@ -113,13 +116,22 @@ export function naiveOverrides(mode: ThemeMode): GlobalThemeOverrides {
       itemIconColorActiveHover: p.brand,
       itemColorActiveCollapsed: p.brandSoft,
       groupTextColor: p.text3,
-      itemHeight: '36px',
+      itemHeight: '40px',
       borderRadius: '6px',
       fontSize: '13.5px',
     },
     Layout: { color: p.bg, siderColor: p.surface, headerColor: p.surface, siderBorderColor: p.border, headerBorderColor: p.border },
     Tag: { borderRadius: '4px' },
-    Tabs: { tabTextColorActiveLine: p.text, tabTextColorHoverLine: p.text, barColor: p.brand },
+    Tabs: {
+      tabTextColorActiveLine: p.text,
+      tabTextColorHoverLine: p.text,
+      barColor: p.brand,
+      colorSegment: p.surface2,
+      tabColorSegment: p.surface,
+      tabTextColorSegment: p.text2,
+      tabTextColorActiveSegment: p.text,
+      tabTextColorHoverSegment: p.text,
+    },
     Drawer: { color: p.surface },
     // dark: Naive's dark inputs have no border, so a field on a card would be invisible
     Input:
@@ -135,10 +147,10 @@ export function naiveOverrides(mode: ThemeMode): GlobalThemeOverrides {
     // compact forms: the empty error line under each field is a small gap, not a 24px blank
     Form: {
       feedbackHeightSmall: '10px',
-      feedbackHeightMedium: '12px',
+      feedbackHeightMedium: '16px',
       feedbackHeightLarge: '14px',
       labelHeightMedium: '22px',
-      labelPaddingVertical: '0 0 4px 2px',
+      labelPaddingVertical: '0 0 6px 2px',
     },
   }
 }

@@ -27,13 +27,13 @@ function open(name: string) {
 
 <template>
   <div class="flex min-w-0 flex-col">
-    <header v-if="section" class="mb-4">
+    <header v-if="section" class="mb-5">
       <h1 class="m-0 truncate text-[22px] font-semibold tracking-tight text-ink">{{ t(`nav.sections.${section.key}`) }}</h1>
       <NTabs
         v-if="tabs.length > 1"
         :value="active"
         type="line"
-        class="mt-2"
+        class="mt-2.5"
         :tabs-padding="0"
         @update:value="open"
       >

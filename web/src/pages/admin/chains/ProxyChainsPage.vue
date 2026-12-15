@@ -30,8 +30,9 @@ const landingOverrides = computed<ResourceOverrides>(() => ({
       title: t('chain.proxy.via'),
       render: (row) => (row.via_outbound_id ? h(RefLink, { resource: 'outbounds', id: String(row.via_outbound_id) }) : h('span', { class: 'text-ink-3' }, '—')),
     },
-    health: { render: health },
-    latency_ms: { render: latency },
+    health: { width: 108, render: health },
+    latency_ms: { width: 96, render: latency },
+    egress_ip: { width: 148 },
   },
   canCreate: false,
   toolbarActions: [
@@ -49,8 +50,9 @@ const clientOverrides = computed<ResourceOverrides>(() => ({
   columnOrder: ['name', 'client_chain', 'server_id', 'host', 'port', 'health', 'latency_ms', 'enabled'],
   columns: {
     client_chain: { title: t('chain.proxy.chainNodes') },
-    health: { render: health },
-    latency_ms: { render: latency },
+    port: { width: 84 },
+    health: { width: 108, render: health },
+    latency_ms: { width: 96, render: latency },
   },
   defaults: () => ({ type: 'client_chain' }),
 }))
@@ -58,8 +60,9 @@ const clientOverrides = computed<ResourceOverrides>(() => ({
 const hopOverrides = computed<ResourceOverrides>(() => ({
   columnOrder: ['name', 'type', 'chain_id', 'target_node_id', 'host', 'port', 'health', 'latency_ms', 'enabled'],
   columns: {
-    health: { render: health },
-    latency_ms: { render: latency },
+    port: { width: 84 },
+    health: { width: 108, render: health },
+    latency_ms: { width: 96, render: latency },
   },
   canCreate: false,
 }))
@@ -68,15 +71,21 @@ const hopOverrides = computed<ResourceOverrides>(() => ({
 <template>
   <div>
     <PageHeader :title="t('nav.items.proxyChains')" />
-    <NTabs v-model:value="tab" type="line" animated>
+    <NTabs v-model:value="tab" type="segment" size="small" animated class="m-sub-tabs">
       <NTabPane name="server" :tab="t('chain.proxy.serverSide')">
-        <ResourcePage resource="outbounds" embedded :fixed-query="{ kind: 'landing' }" :overrides="landingOverrides" />
+        <div class="pt-3">
+          <ResourcePage resource="outbounds" embedded :fixed-query="{ kind: 'landing' }" :overrides="landingOverrides" />
+        </div>
       </NTabPane>
       <NTabPane name="client" :tab="t('chain.proxy.clientChain')">
-        <ResourcePage resource="nodes" embedded :fixed-query="{ type: 'client_chain' }" :overrides="clientOverrides" />
+        <div class="pt-3">
+          <ResourcePage resource="nodes" embedded :fixed-query="{ type: 'client_chain' }" :overrides="clientOverrides" />
+        </div>
       </NTabPane>
       <NTabPane name="hops" :tab="t('chain.proxy.serverChainNodes')">
-        <ResourcePage resource="nodes" embedded :fixed-query="{ type: 'server_chain,multi_hop' }" :overrides="hopOverrides" />
+        <div class="pt-3">
+          <ResourcePage resource="nodes" embedded :fixed-query="{ type: 'server_chain,multi_hop' }" :overrides="hopOverrides" />
+        </div>
       </NTabPane>
     </NTabs>
   </div>

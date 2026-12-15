@@ -243,7 +243,7 @@ const TIMEZONES = [
           </NFormItem>
         </section>
 
-        <section class="m-panel p-5">
+        <section class="m-panel p-5 xl:col-span-2">
           <h3 class="m-0 mb-1 flex items-center text-[14px] font-semibold">
             <FieldLabel :text="t('autoLimit.siteTitle')" :help="t('autoLimit.help')" />
           </h3>
@@ -259,17 +259,25 @@ const TIMEZONES = [
         </section>
 
         <section class="m-panel p-5">
-          <h3 class="m-0 mb-4 text-[14px] font-semibold">{{ t('sett.subscriptions') }}</h3>
-          <NFormItem>
-            <template #label><FieldLabel :text="t('fields.sub_rate_per_min')" :help="t('sett.subRateHint')" /></template>
-            <NInputNumber
-              :value="form.sub_rate_per_min"
-              :min="1"
-              :max="10000"
-              :precision="0"
-              class="w-full"
-              @update:value="(v: number | null) => form && (form.sub_rate_per_min = num(v, 30))"
-            />
+          <h3 class="m-0 mb-4 text-[14px] font-semibold">{{ t('sett.retention') }}</h3>
+          <div class="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
+            <NFormItem
+              v-for="k in ['traffic_retain_days', 'metrics_retain_days', 'audit_retain_days', 'monitor_retain_days'] as const"
+              :key="k"
+              :label="t(`fields.${k}`)"
+            >
+              <NInputNumber
+                :value="form[k]"
+                :min="1"
+                :max="3650"
+                :precision="0"
+                class="w-full"
+                @update:value="(v: number | null) => form && (form[k] = num(v, 1))"
+              />
+            </NFormItem>
+          </div>
+          <NFormItem :label="t('fields.monitor_notice')" class="mt-2" :show-feedback="false">
+            <NSwitch v-model:value="form.monitor_notice" />
           </NFormItem>
         </section>
 
@@ -302,25 +310,17 @@ const TIMEZONES = [
         </section>
 
         <section class="m-panel p-5">
-          <h3 class="m-0 mb-4 text-[14px] font-semibold">{{ t('sett.retention') }}</h3>
-          <div class="grid grid-cols-1 gap-x-4 sm:grid-cols-4">
-            <NFormItem
-              v-for="k in ['traffic_retain_days', 'metrics_retain_days', 'audit_retain_days', 'monitor_retain_days'] as const"
-              :key="k"
-              :label="t(`fields.${k}`)"
-            >
-              <NInputNumber
-                :value="form[k]"
-                :min="1"
-                :max="3650"
-                :precision="0"
-                class="w-full"
-                @update:value="(v: number | null) => form && (form[k] = num(v, 1))"
-              />
-            </NFormItem>
-          </div>
-          <NFormItem :label="t('fields.monitor_notice')" class="mt-4" :show-feedback="false">
-            <NSwitch v-model:value="form.monitor_notice" />
+          <h3 class="m-0 mb-4 text-[14px] font-semibold">{{ t('sett.subscriptions') }}</h3>
+          <NFormItem :show-feedback="false">
+            <template #label><FieldLabel :text="t('fields.sub_rate_per_min')" :help="t('sett.subRateHint')" /></template>
+            <NInputNumber
+              :value="form.sub_rate_per_min"
+              :min="1"
+              :max="10000"
+              :precision="0"
+              class="w-full"
+              @update:value="(v: number | null) => form && (form.sub_rate_per_min = num(v, 30))"
+            />
           </NFormItem>
         </section>
 

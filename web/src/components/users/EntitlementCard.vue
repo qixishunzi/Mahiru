@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, h, ref, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NButton, NCollapseTransition, NDropdown, type DropdownOption } from 'naive-ui'
-import { ChevronRight, Ellipsis } from '@lucide/vue'
+import { Ban, CalendarPlus, ChevronRight, CirclePause, CirclePlay, CirclePlus, Ellipsis, Pencil, RotateCcw } from '@lucide/vue'
 import type { EntitlementOverrides } from '@/api/types'
 import { usersApi, type EntitlementAction, type EntitlementRow } from '@/api/users'
 import { confirmDialog, feedback, reportError } from '@/services/feedback'
@@ -40,6 +40,15 @@ const ACTION_KEY: Record<EntitlementAction, string> = {
   resume: 'ent.action.resume',
 }
 
+const ACTION_ICON: Record<EntitlementAction, Component> = {
+  renew: CalendarPlus,
+  'add-traffic': CirclePlus,
+  'reset-traffic': RotateCcw,
+  cancel: Ban,
+  suspend: CirclePause,
+  resume: CirclePlay,
+}
+
 const quick = computed<EntitlementAction[]>(() => actions.value.filter((a) => a === 'renew' || a === 'add-traffic' || a === 'resume').slice(0, 2))
 const editing = ref(false)
 const canEdit = computed(() => props.canWrite && props.ent.status !== 'cancelled')
@@ -49,9 +58,10 @@ const menu = computed<DropdownOption[]>(() => {
     .map((a) => ({
       key: a,
       label: t(ACTION_KEY[a]),
+      icon: () => h(ACTION_ICON[a], { size: 15 }),
       props: a === 'cancel' ? { style: 'color: var(--m-danger)' } : undefined,
     }))
-  if (canEdit.value) items.unshift({ key: 'edit', label: t('ent.edit') })
+  if (canEdit.value) items.unshift({ key: 'edit', label: t('ent.edit'), icon: () => h(Pencil, { size: 15 }) })
   return items
 })
 

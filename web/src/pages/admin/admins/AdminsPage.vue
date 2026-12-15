@@ -168,7 +168,7 @@ const roleOverrides = computed<ResourceOverrides>(() => ({
 <template>
   <div>
     <PageHeader :title="t('adm.title')" />
-    <NTabs v-if="tabs.length > 1" v-model:value="tab" type="line" size="small" animated :tabs-padding="0">
+    <NTabs v-if="tabs.length > 1" v-model:value="tab" type="segment" size="small" animated class="m-sub-tabs">
       <NTabPane v-for="x in tabs" :key="x.name" :name="x.name" :tab="x.label" display-directive="if">
         <div class="pt-3">
           <ResourcePage v-if="x.name === 'admins'" ref="adminsPage" resource="admins" embedded :overrides="adminOverrides" />

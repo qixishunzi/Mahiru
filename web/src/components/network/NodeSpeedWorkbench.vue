@@ -380,6 +380,7 @@ function reopen() {
       <NDataTable
         size="small"
         :bordered="false"
+        :class="{ 'm-no-thead': isMobile }"
         :columns="isMobile ? stackColumns(historyColumns) : historyColumns"
         :data="historyRows"
         :row-key="(r: SpeedtestResult) => r.id"

@@ -62,8 +62,8 @@ export const useUiStore = defineStore('ui', () => {
   }
 
   const locale = computed<Locale>(() => i18n.global.locale.value as Locale)
-  function changeLocale(l: Locale) {
-    setLocale(l)
+  async function changeLocale(l: Locale): Promise<void> {
+    await setLocale(l)
   }
 
   function toggleSider() {

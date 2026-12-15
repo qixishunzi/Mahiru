@@ -1,4 +1,5 @@
 import { h } from 'vue'
+import { CircleX, Eye } from '@lucide/vue'
 import type { AgentTask, ResourceRow } from '@/api/types'
 import { i18n } from '@/i18n'
 import type { ResourceOverrides } from '@/components/resource/types'
@@ -76,10 +77,11 @@ export function buildTaskOverrides(opts: {
       },
     ],
     rowActions: [
-      { key: 'open', label: t('task.open'), handler: (row) => opts.open(asTask(row)) },
+      { key: 'open', label: t('task.open'), icon: Eye, handler: (row) => opts.open(asTask(row)) },
       {
         key: 'cancel',
         label: t('task.cancel'),
+        icon: CircleX,
         danger: true,
         perm: 'tasks:write',
         show: (row) => !isTaskTerminal(opts.merge(asTask(row)).status),

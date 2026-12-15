@@ -165,3 +165,79 @@ func TestIntegerPrimaryKeySearchAndLoadSafety(t *testing.T) {
 		t.Fatalf("GET numeric id on uint64 PK: got %d, want 200", code)
 	}
 }
+
+func TestPresentManyBatching(t *testing.T) {
+	r, db := setup(t)
+	g := r.Group("/", func(c *gin.Context) {
+		auth.SetPrincipal(c, &auth.Principal{Kind: auth.KindAdmin, ID: "adm_test", Name: "t", Perms: auth.NewPermSet([]string{"*"})})
+	})
+	var presentCalls, presentManyCalls int
+	Register(g, &Deps{DB: db}, &Resource[model.ServerGroup]{
+		Name: "batch-groups", Perm: "servers",
+		Fields: []Field{
+			{Name: "name", Type: TString, Required: true, List: true},
+		},
+		Present: func(c *Ctx, obj *model.ServerGroup) any {
+			presentCalls++
+			return map[string]any{"id": obj.ID, "name": obj.Name, "via": "single"}
+		},
+		PresentMany: func(c *Ctx, items []model.ServerGroup) []any {
+			presentManyCalls++
+			out := make([]any, len(items))
+			for i := range items {
+				out[i] = map[string]any{"id": items[i].ID, "name": items[i].Name, "via": "batch"}
+			}
+			return out
+		},
+	})
+
+	// Empty list calls PresentMany once and returns empty JSON array.
+	code, out := do(t, r, "GET", "/batch-groups", nil)
+	if code != 200 || presentManyCalls != 1 || presentCalls != 0 {
+		t.Fatalf("empty list: code=%d many=%d single=%d", code, presentManyCalls, presentCalls)
+	}
+	if arr, ok := out["data"].([]any); !ok || len(arr) != 0 {
+		t.Fatalf("expected empty array, got %#v", out["data"])
+	}
+
+	// Create 3 rows (each POST uses single Present).
+	var ids []string
+	for _, name := range []string{"g1", "g2", "g3"} {
+		code, res := do(t, r, "POST", "/batch-groups", map[string]any{"name": name})
+		if code != 201 {
+			t.Fatalf("create %s: %d %v", name, code, res)
+		}
+		m := res["data"].(map[string]any)
+		if m["via"] != "single" {
+			t.Fatalf("POST should use Present, got %v", m)
+		}
+		ids = append(ids, m["id"].(string))
+	}
+	if presentCalls != 3 {
+		t.Fatalf("expected 3 Present calls on POST, got %d", presentCalls)
+	}
+
+	// GET list calls PresentMany ONCE for all 3 items and does NOT call Present.
+	code, out = do(t, r, "GET", "/batch-groups", nil)
+	if code != 200 {
+		t.Fatalf("list: %d %v", code, out)
+	}
+	if presentManyCalls != 2 || presentCalls != 3 {
+		t.Fatalf("list should call PresentMany once (many=%d, single=%d)", presentManyCalls, presentCalls)
+	}
+	items := out["data"].([]any)
+	if len(items) != 3 {
+		t.Fatalf("expected 3 items, got %d", len(items))
+	}
+	for _, raw := range items {
+		if raw.(map[string]any)["via"] != "batch" {
+			t.Fatalf("expected batch item, got %v", raw)
+		}
+	}
+
+	// GET /:id still calls single Present.
+	code, out = do(t, r, "GET", "/batch-groups/"+ids[0], nil)
+	if code != 200 || presentCalls != 4 || out["data"].(map[string]any)["via"] != "single" {
+		t.Fatalf("GET /:id should use Present: code=%d single=%d out=%v", code, presentCalls, out)
+	}
+}

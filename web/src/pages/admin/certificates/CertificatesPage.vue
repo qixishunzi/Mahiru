@@ -86,26 +86,35 @@ const overrides = computed<ResourceOverrides>(() => ({
   columnOrder: ['name', 'domains', 'source', 'not_after', 'status', 'auto_renew'],
   columns: {
     name: {
-      render: (row: ResourceRow) =>
-        h('div', { class: 'flex min-w-0 flex-col' }, [
+      minWidth: 165,
+      render: (row: ResourceRow) => {
+        const name = String(row.name || '')
+        return h('div', { class: 'flex min-w-0 flex-col' }, [
           h(
             'a',
             {
               href: '#',
               class: 'm-link truncate font-medium',
+              title: name,
               onClick: (e: MouseEvent) => {
                 e.preventDefault()
                 openDetail(row)
               },
             },
-            String(row.name || ''),
+            name,
           ),
-        ]),
+        ])
+      },
     },
+    domains: { minWidth: 165 },
+    source: { width: 80 },
     not_after: {
+      width: 130,
       render: (row: ResourceRow) =>
         h(ExpiryText, { at: (row.not_after as string | null) ?? null, warnDays: Number(row.renew_before_days) || 30 }),
     },
+    status: { width: 88 },
+    auto_renew: { width: 84 },
     last_error: {
       render: (row: ResourceRow) =>
         row.last_error

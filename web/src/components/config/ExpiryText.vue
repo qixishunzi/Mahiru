@@ -19,8 +19,8 @@ const label = computed(() => {
 
 <template>
   <span v-if="e.days === null" class="text-ink-3">—</span>
-  <span v-else class="inline-flex flex-col leading-tight" :title="formatDateTime(at)">
-    <span class="num">{{ formatDate(at) }}</span>
-    <span class="text-[11.5px]" :style="{ color: e.tone === 'ok' ? 'var(--m-text-3)' : toneColor(e.tone) }">{{ label }}</span>
+  <span v-else class="inline-flex flex-col gap-0.5 leading-snug" :title="formatDateTime(at)">
+    <span class="num whitespace-nowrap">{{ formatDate(at) }}</span>
+    <span class="whitespace-nowrap text-[11.5px]" :style="{ color: e.tone === 'ok' ? 'var(--m-text-3)' : toneColor(e.tone) }">{{ label }}</span>
   </span>
 </template>

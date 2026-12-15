@@ -123,3 +123,37 @@ func TestOfflineRealityProbeLeavesNoOrphanedTask(t *testing.T) {
 		t.Fatalf("expected 0 orphaned reality.probe tasks in DB, got %d", count)
 	}
 }
+
+func TestServerListPresentManyNodeCounts(t *testing.T) {
+	d, r := setupServerTest(t)
+	db := d.DB
+
+	s1 := model.Server{Name: "s-one", Status: model.ServerOnline}
+	s2 := model.Server{Name: "s-two", Status: model.ServerOnline}
+	db.Create(&s1)
+	db.Create(&s2)
+	db.Create(&model.Node{Name: "n1", Type: model.NodeDirect, ServerID: &s1.ID})
+	db.Create(&model.Node{Name: "n2", Type: model.NodeDirect, ServerID: &s1.ID})
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/admin/servers", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /servers status=%d body=%s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Data []struct {
+			ID        string `json:"id"`
+			NodeCount int64  `json:"node_count"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int64{}
+	for _, row := range resp.Data {
+		counts[row.ID] = row.NodeCount
+	}
+	if counts[s1.ID] != 2 || counts[s2.ID] != 0 {
+		t.Fatalf("unexpected server node counts: %+v", counts)
+	}
+}

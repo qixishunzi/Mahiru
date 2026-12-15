@@ -113,7 +113,7 @@ const columns = computed<DataTableColumns<ExternalNode>>(() => [
           compact
           @retry="list.run"
         >
-          <NDataTable size="small" :bordered="false" :columns="isMobile ? stackColumns(columns) : columns" :data="list.data.value ?? []" :row-key="(n: ExternalNode) => n.id" :scroll-x="isMobile ? undefined : 760" table-layout="fixed" />
+          <NDataTable size="small" :bordered="false" :class="{ 'm-no-thead': isMobile }" :columns="isMobile ? stackColumns(columns) : columns" :data="list.data.value ?? []" :row-key="(n: ExternalNode) => n.id" :scroll-x="isMobile ? undefined : 760" table-layout="fixed" />
         </AsyncState>
       </div>
     </SelfServiceGate>

@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, h, ref, shallowRef, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NAlert, NButton, NDropdown, NSelect, NTabPane, NTabs } from 'naive-ui'
-import { ChevronDown, Pencil, Play, Plus, ScanSearch, Zap } from '@lucide/vue'
+import { NAlert, NButton, NDropdown, NSelect, NTabPane, NTabs, type DropdownOption } from 'naive-ui'
+import { ArrowUpRight, ChevronDown, Clapperboard, Cloud, Gauge, Pencil, Play, Plus, ScanSearch, ShieldBan, Sparkles, Tv, Zap } from '@lucide/vue'
 import type { Node, RouteAction, RouteMatch, RoutingIssue, RoutingPolicy, RoutingRule, Server } from '@/api/types'
 import { resourceApi } from '@/api/resources'
 import AppDialog from '@/components/common/AppDialog.vue'
@@ -170,12 +170,25 @@ const QUICK: { key: string; match: RouteMatch; action: RouteAction; ask?: boolea
   { key: 'viaWarp', match: { geosite: ['google', 'meta'] }, action: { type: 'outbound' }, warp: true },
   { key: 'speedtestWarp', match: { geosite: ['category-speedtest'] }, action: { type: 'outbound' }, warp: true },
 ]
-const quickOptions = computed(() => [
-  ...QUICK.filter((q) => !q.ask && !q.warp).map((q) => ({ key: q.key, label: t(`route.quick.${q.key}`) })),
+const QUICK_ICON: Record<string, Component> = {
+  openaiDirect: ArrowUpRight,
+  ai: Sparkles,
+  streaming: Tv,
+  tiktok: Clapperboard,
+  viaWarp: Cloud,
+  speedtestWarp: Gauge,
+}
+const quickOption = (q: { key: string }): DropdownOption => ({
+  key: q.key,
+  label: t(`route.quick.${q.key}`),
+  icon: () => h(QUICK_ICON[q.key] ?? ShieldBan, { size: 15 }),
+})
+const quickOptions = computed<DropdownOption[]>(() => [
+  ...QUICK.filter((q) => !q.ask && !q.warp).map(quickOption),
   { type: 'divider', key: 'd' },
-  ...QUICK.filter((q) => q.ask).map((q) => ({ key: q.key, label: t(`route.quick.${q.key}`) })),
+  ...QUICK.filter((q) => q.ask).map(quickOption),
   { type: 'divider', key: 'd2' },
-  ...QUICK.filter((q) => q.warp).map((q) => ({ key: q.key, label: t(`route.quick.${q.key}`) })),
+  ...QUICK.filter((q) => q.warp).map(quickOption),
 ])
 async function quickAdd(key: string) {
   const q = QUICK.find((x) => x.key === key)

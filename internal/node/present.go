@@ -108,6 +108,200 @@ func present(c *crud.Ctx, n *model.Node) any {
 	return out
 }
 
+func presentMany(c *crud.Ctx, items []model.Node) []any {
+	if len(items) == 0 {
+		return []any{}
+	}
+	// Seed target node -> inbound_id from the page itself, then batch-load missing targets.
+	targetInbound := map[string]string{}
+	nodeNames := map[string]string{}
+	for i := range items {
+		n := &items[i]
+		nodeNames[n.ID] = n.Name
+		if ibID := model.Deref(n.InboundID); ibID != "" {
+			targetInbound[n.ID] = ibID
+		}
+	}
+	missingTargets := map[string]struct{}{}
+	for i := range items {
+		n := &items[i]
+		if model.Deref(n.InboundID) == "" {
+			if tid := model.Deref(n.TargetNodeID); tid != "" {
+				if _, ok := targetInbound[tid]; !ok {
+					missingTargets[tid] = struct{}{}
+				}
+			}
+		}
+	}
+	if len(missingTargets) > 0 {
+		var ts []model.Node
+		c.DB.Select("id", "inbound_id", "name").Where("id IN ?", strKeys(missingTargets)).Find(&ts)
+		for i := range ts {
+			if ibID := model.Deref(ts[i].InboundID); ibID != "" {
+				targetInbound[ts[i].ID] = ibID
+			}
+			nodeNames[ts[i].ID] = ts[i].Name
+		}
+	}
+
+	// Collect and batch-load referenced inbounds.
+	ibSet := map[string]struct{}{}
+	resolvedIB := make([]string, len(items))
+	for i := range items {
+		n := &items[i]
+		ibID := model.Deref(n.InboundID)
+		if ibID == "" {
+			if tid := model.Deref(n.TargetNodeID); tid != "" {
+				ibID = targetInbound[tid]
+			}
+		}
+		resolvedIB[i] = ibID
+		if ibID != "" {
+			ibSet[ibID] = struct{}{}
+		}
+	}
+	inbounds := map[string]model.Inbound{}
+	if len(ibSet) > 0 {
+		var ibs []model.Inbound
+		c.DB.Select("id", "server_id", "protocol", "port", "transport", "security", "settings").
+			Where("id IN ?", strKeys(ibSet)).Find(&ibs)
+		for i := range ibs {
+			inbounds[ibs[i].ID] = ibs[i]
+		}
+	}
+
+	// Collect and batch-load servers needed for direct nodes without explicit host.
+	srvSet := map[string]struct{}{}
+	for i := range items {
+		n := &items[i]
+		if n.Host == "" && model.Deref(n.InboundID) != "" {
+			if ib, ok := inbounds[resolvedIB[i]]; ok && ib.ServerID != "" {
+				srvSet[ib.ServerID] = struct{}{}
+			}
+		}
+	}
+	servers := map[string]model.Server{}
+	if len(srvSet) > 0 {
+		var srvs []model.Server
+		c.DB.Select("id", "comm_address", "public_ipv4", "public_ipv6").
+			Where("id IN ?", strKeys(srvSet)).Find(&srvs)
+		for i := range srvs {
+			servers[srvs[i].ID] = srvs[i]
+		}
+	}
+
+	// Collect and batch-load outbounds, landing nodes, and routing policies.
+	outSet := map[string]struct{}{}
+	polSet := map[string]struct{}{}
+	for i := range items {
+		n := &items[i]
+		if oid := model.Deref(n.OutboundID); oid != "" {
+			outSet[oid] = struct{}{}
+		} else if pid := model.Deref(n.RoutingPolicyID); pid != "" {
+			polSet[pid] = struct{}{}
+		}
+	}
+	outbounds := map[string]model.Outbound{}
+	if len(outSet) > 0 {
+		var outs []model.Outbound
+		c.DB.Select("id", "name", "node_id").Where("id IN ?", strKeys(outSet)).Find(&outs)
+		landingSet := map[string]struct{}{}
+		for i := range outs {
+			outbounds[outs[i].ID] = outs[i]
+			if nid := model.Deref(outs[i].NodeID); nid != "" {
+				if _, ok := nodeNames[nid]; !ok {
+					landingSet[nid] = struct{}{}
+				}
+			}
+		}
+		if len(landingSet) > 0 {
+			var lns []model.Node
+			c.DB.Select("id", "name").Where("id IN ?", strKeys(landingSet)).Find(&lns)
+			for i := range lns {
+				nodeNames[lns[i].ID] = lns[i].Name
+			}
+		}
+	}
+	policies := map[string]string{}
+	if len(polSet) > 0 {
+		var pols []model.RoutingPolicy
+		c.DB.Select("id", "name").Where("id IN ?", strKeys(polSet)).Find(&pols)
+		for i := range pols {
+			policies[pols[i].ID] = pols[i].Name
+		}
+	}
+
+	// Load plans once in memory and index by node_id (preserving sort asc, name asc).
+	var plans []model.Plan
+	c.DB.Select("id", "name", "node_ids").Order("sort asc, name asc").Find(&plans)
+	plansByNode := map[string][]PlanRef{}
+	for i := range plans {
+		p := &plans[i]
+		if len(p.NodeIDs.V) == 0 {
+			continue
+		}
+		seen := map[string]bool{}
+		ref := PlanRef{ID: p.ID, Name: p.Name}
+		for _, nid := range p.NodeIDs.V {
+			if nid == "" || seen[nid] {
+				continue
+			}
+			seen[nid] = true
+			plansByNode[nid] = append(plansByNode[nid], ref)
+		}
+	}
+
+	out := make([]any, len(items))
+	for i := range items {
+		n := &items[i]
+		row := listed{Node: n, Plans: plansByNode[n.ID]}
+		if row.Plans == nil {
+			row.Plans = []PlanRef{}
+		}
+		ib, hasIB := inbounds[resolvedIB[i]]
+		if hasIB {
+			row.Protocol, row.Transport, row.Security = ib.Protocol, ib.Transport.V.Type, ib.Security.V.Type
+			if m, _ := ib.Settings.V["method"].(string); ib.Protocol == "shadowsocks" && strings.HasPrefix(m, "2022-") {
+				row.Protocol = ss2022
+			}
+		}
+		host, port := n.Host, n.Port
+		if host == "" && model.Deref(n.InboundID) != "" && hasIB {
+			if s, ok := servers[ib.ServerID]; ok {
+				host = nodespec.ServerAddress(&s)
+			}
+		}
+		if port == 0 && model.Deref(n.InboundID) != "" && hasIB {
+			port = ib.Port
+		}
+		if host != "" && port > 0 {
+			row.Connect = net.JoinHostPort(host, strconv.Itoa(port))
+		}
+		if oid := model.Deref(n.OutboundID); oid != "" {
+			if o, ok := outbounds[oid]; ok {
+				row.ExitName = o.Name
+				if nid := model.Deref(o.NodeID); nid != "" {
+					if ln, ok := nodeNames[nid]; ok {
+						row.ExitName = ln
+					}
+				}
+			}
+		} else if pid := model.Deref(n.RoutingPolicyID); pid != "" {
+			row.ExitName = policies[pid]
+		}
+		out[i] = row
+	}
+	return out
+}
+
+func strKeys(m map[string]struct{}) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
 // ProtocolCount is one filter chip of the node page.
 type ProtocolCount struct {
 	Protocol string `json:"protocol"`

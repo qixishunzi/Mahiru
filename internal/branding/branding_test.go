@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -116,5 +117,45 @@ func TestIconFromURLRefusesPrivate(t *testing.T) {
 	}
 	if d.Settings.Site().IconVersion != 0 {
 		t.Fatal("icon changed")
+	}
+}
+
+func TestIconCacheAnd304BeforeDiskRead(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	d := testDeps(t)
+
+	img := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	img.Set(2, 2, color.RGBA{0, 128, 255, 255})
+	var pngData bytes.Buffer
+	_ = png.Encode(&pngData, img)
+	if w := post(t, d, "icon.png", pngData.Bytes()); w.Code != http.StatusOK {
+		t.Fatalf("upload: %d", w.Code)
+	}
+	w1 := get(t, d)
+	etag := w1.Header().Get("ETag")
+	if w1.Code != http.StatusOK || etag == "" || !bytes.Equal(w1.Body.Bytes(), pngData.Bytes()) {
+		t.Fatalf("initial serve: code=%d etag=%q", w1.Code, etag)
+	}
+
+	// Remove the file from disk: in-memory cache still serves the uploaded bytes.
+	if err := os.Remove(path(d)); err != nil {
+		t.Fatal(err)
+	}
+	w2 := get(t, d)
+	if w2.Code != http.StatusOK || !bytes.Equal(w2.Body.Bytes(), pngData.Bytes()) {
+		t.Fatalf("expected cached icon bytes without disk read, got code=%d len=%d", w2.Code, w2.Body.Len())
+	}
+
+	// Even with a cold cache and missing disk file, matching If-None-Match returns 304 BEFORE reading disk.
+	iconMu.Lock()
+	iconCache = nil
+	iconMu.Unlock()
+	w3 := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w3)
+	c.Request = httptest.NewRequest(http.MethodGet, "/branding/icon", nil)
+	c.Request.Header.Set("If-None-Match", etag)
+	serve(c, d)
+	if w3.Code != http.StatusNotModified || w3.Body.Len() != 0 {
+		t.Fatalf("expected 304 before disk read, got code=%d len=%d", w3.Code, w3.Body.Len())
 	}
 }

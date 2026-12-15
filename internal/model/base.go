@@ -17,7 +17,7 @@ import (
 // Base is embedded by most entities.
 type Base struct {
 	ID        string    `gorm:"primaryKey;size:40" json:"id"`
-	CreatedAt time.Time `json:"created_at"`
+	CreatedAt time.Time `gorm:"index" json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 

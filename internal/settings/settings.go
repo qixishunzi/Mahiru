@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gorm.io/gorm"
@@ -133,9 +134,11 @@ type Backup struct {
 
 // Service reads and writes settings with a small cache.
 type Service struct {
-	db    *gorm.DB
-	mu    sync.RWMutex
-	cache map[string]json.RawMessage
+	db        *gorm.DB
+	mu        sync.RWMutex
+	cache     map[string]json.RawMessage
+	siteCache atomic.Pointer[Site]
+	siteGen   atomic.Uint64
 }
 
 // New creates the service.
@@ -158,6 +161,11 @@ func (s *Service) Get(key string, dst any) error {
 		err := s.db.Where("key = ?", key).Take(&row).Error
 		if err != nil {
 			if model.IsNotFound(err) {
+				s.mu.Lock()
+				if _, exists := s.cache[key]; !exists {
+					s.cache[key] = nil
+				}
+				s.mu.Unlock()
 				return nil
 			}
 			return err
@@ -179,6 +187,9 @@ func (s *Service) Get(key string, dst any) error {
 		s.mu.Lock()
 		s.cache[key] = raw
 		s.mu.Unlock()
+	}
+	if len(raw) == 0 {
+		return nil
 	}
 	return json.Unmarshal(raw, dst)
 }
@@ -233,14 +244,40 @@ func (s *Service) Set(key string, v any) error {
 	}
 	s.mu.Lock()
 	s.cache[key] = raw
+	if key == "site" {
+		s.siteGen.Add(1)
+		s.siteCache.Store(nil)
+	}
 	s.mu.Unlock()
 	return nil
 }
 
+func cloneSite(in *Site) Site {
+	cp := *in
+	if len(in.RealIPTrusted) > 0 {
+		cp.RealIPTrusted = append([]string(nil), in.RealIPTrusted...)
+	}
+	if len(in.AutoLimits) > 0 {
+		cp.AutoLimits = append([]model.AutoLimitRule(nil), in.AutoLimits...)
+	}
+	return cp
+}
+
 // Site returns site settings with defaults.
 func (s *Service) Site() Site {
+	if p := s.siteCache.Load(); p != nil {
+		return cloneSite(p)
+	}
+	gen := s.siteGen.Load()
 	v := DefaultSite()
-	_ = s.Get("site", &v)
+	if err := s.Get("site", &v); err == nil {
+		s.mu.RLock()
+		if s.siteGen.Load() == gen {
+			cp := cloneSite(&v)
+			s.siteCache.Store(&cp)
+		}
+		s.mu.RUnlock()
+	}
 	return v
 }
 

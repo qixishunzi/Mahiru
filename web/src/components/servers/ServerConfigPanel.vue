@@ -196,6 +196,7 @@ const columns = computed<DataTableColumns<ConfigRevision>>(() => [
         <NDataTable
           size="small"
           :bordered="false"
+          :class="{ 'm-no-thead': isMobile }"
           :columns="isMobile ? stackColumns(columns) : columns"
           :data="revisions.data.value ?? []"
           :row-key="(r: ConfigRevision) => r.id"

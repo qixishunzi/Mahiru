@@ -60,13 +60,13 @@ const successOptions = computed(() => [
 ])
 
 const columns = computed<DataTableColumns<LoginLog>>(() => [
-  { key: 'at', title: t('logs.time'), width: 150, render: (r) => h(TimeText, { value: r.at, mode: 'both' }) },
+  { key: 'at', title: t('logs.time'), width: 168, render: (r) => h(TimeText, { value: r.at, mode: 'both' }) },
   {
     key: 'username',
     title: t('logs.username'),
-    minWidth: 150,
+    width: 170,
     render: (r) =>
-      h('div', { class: 'flex min-w-0 flex-col leading-tight' }, [
+      h('div', { class: 'flex min-w-0 flex-col gap-0.5 leading-snug' }, [
         r.subject_id
           ? h(RefLink, { resource: r.subject_kind === 'user' ? 'users' : 'admins', id: r.subject_id, label: r.username || undefined })
           : h('span', { class: 'truncate' }, r.username || '—'),
@@ -76,21 +76,21 @@ const columns = computed<DataTableColumns<LoginLog>>(() => [
   {
     key: 'success',
     title: t('logs.success'),
-    width: 100,
+    width: 104,
     render: (r) => h(StatusTag, { value: r.success ? 'ok' : 'failed', label: r.success ? t('logs.succeeded') : t('logs.failed') }),
   },
   {
     key: 'reason',
     title: t('logs.reason'),
-    width: 140,
+    width: 150,
     render: (r) => h('span', { class: 'text-[12.5px]', title: r.reason }, r.reason ? tOr(`logs.loginReasons.${r.reason}`, r.reason) : '—'),
   },
-  { key: 'ip', title: t('logs.ip'), width: 140, render: (r) => h('span', { class: 'mono text-[12px]' }, r.ip || '—') },
+  { key: 'ip', title: t('logs.ip'), width: 150, render: (r) => h('span', { class: 'mono text-[12px]' }, r.ip || '—') },
   {
     key: 'user_agent',
     title: t('logs.userAgent'),
     minWidth: 240,
-    render: (r) => h('span', { class: 'block max-w-[420px] truncate text-[12px] text-ink-2', title: r.user_agent }, r.user_agent || '—'),
+    render: (r) => h('span', { class: 'block truncate text-[12px] text-ink-2', title: r.user_agent }, r.user_agent || '—'),
   },
 ])
 
@@ -139,7 +139,7 @@ const hasFilters = computed(() => !!(q.value || subjectKind.value || success.val
 
 <template>
   <div class="m-panel overflow-hidden">
-    <div class="grid grid-cols-2 gap-2 border-b border-line px-3 py-2.5 sm:flex sm:flex-wrap sm:items-center">
+    <div class="grid grid-cols-2 gap-2.5 border-b border-line px-4 py-3 sm:flex sm:flex-wrap sm:items-center">
       <NInput v-model:value="q" size="small" clearable :placeholder="t('logs.search')" class="col-span-2 sm:!w-[220px]">
         <template #prefix><Search :size="14" class="text-ink-3" /></template>
       </NInput>

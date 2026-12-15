@@ -8,10 +8,12 @@ import { cardFromServer, withMetrics, type NodeCounts } from './serverCard'
 
 /**
  * Every server with its latest metrics: rows come from `GET /servers` (each
- * carries the agent's `last_metrics`) and stay current through the
- * `server.metrics` / `server.status` SSE topics. Node totals per server come
- * from `GET /nodes?server_id=…` (the list meta total).
+ * carries the agent's `last_metrics` and `node_count`) and stay current through
+ * the `server.metrics` / `server.status` SSE topics. Falls back to
+ * `GET /nodes?server_id=…` only for servers whose `node_count` is absent.
  */
+type ServerWithNodeCount = Server & { node_count?: number | null }
+
 export function useServerFleet() {
   const auth = useAuthStore()
   const servers = shallowRef<Server[]>([])
@@ -21,9 +23,9 @@ export function useServerFleet() {
   const nodeCounts = shallowRef<NodeCounts>({})
   let reloadTimer: ReturnType<typeof setTimeout> | null = null
 
-  async function loadNodeCounts(ids: string[]) {
+  async function loadNodeCounts(ids: string[], base: NodeCounts) {
     if (!auth.can('nodes:read') || !ids.length) return
-    const out: NodeCounts = {}
+    const out: NodeCounts = { ...base }
     const queue = [...ids]
     const worker = async () => {
       for (let id = queue.shift(); id; id = queue.shift()) {
@@ -43,9 +45,20 @@ export function useServerFleet() {
     loading.value = true
     error.value = null
     try {
-      servers.value = await resourceApi.all<Server>('servers')
+      const list = await resourceApi.all<ServerWithNodeCount>('servers')
+      servers.value = list
       loaded.value = true
-      void loadNodeCounts(servers.value.map((s) => s.id))
+      const counts: NodeCounts = {}
+      const missingIds: string[] = []
+      for (const s of list) {
+        if (typeof s.node_count === 'number' && Number.isFinite(s.node_count)) {
+          counts[s.id] = s.node_count
+        } else {
+          missingIds.push(s.id)
+        }
+      }
+      nodeCounts.value = counts
+      if (missingIds.length) void loadNodeCounts(missingIds, counts)
     } catch (e) {
       error.value = e
     } finally {

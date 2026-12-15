@@ -131,7 +131,8 @@ const enc = encodeURIComponent
 // ---------------------------------------------------------------------------
 
 export const dashboardApi = {
-  summary: (range: DashboardRange, signal?: AbortSignal) => adminApi.get<DashboardSummary>('/dashboard/summary', { range }, { signal }),
+  summary: (range: DashboardRange, signal?: AbortSignal, opts?: { lite?: boolean }) =>
+    adminApi.get<DashboardSummary>('/dashboard/summary', opts?.lite ? { range, lite: 1 } : { range }, { signal }),
   topology: (signal?: AbortSignal) => adminApi.get<DashboardTopology>('/dashboard/topology', undefined, { signal }),
   trafficSeries: (q: { dim: string; id?: string; bucket: 'hour' | 'day'; from: string; to: string }, signal?: AbortSignal) =>
     adminApi.get<TrafficPoint[] | null>('/traffic/series', q, { signal }).then((v) => v ?? []),

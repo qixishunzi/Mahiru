@@ -15,9 +15,17 @@ const dash = () => h('span', { class: 'text-ink-3' }, '—')
 function tagList(values: string[], max = 3): VNodeChild {
   if (!values.length) return dash()
   const shown = values.slice(0, max)
-  return h('span', { class: 'inline-flex flex-wrap items-center gap-1' }, [
-    ...shown.map((v) => h(NTag, { size: 'small', bordered: false }, () => v)),
-    values.length > max ? h('span', { class: 'text-[12px] text-ink-3' }, `+${values.length - max}`) : null,
+  return h('span', { class: 'inline-flex max-w-full flex-wrap items-center gap-1.5' }, [
+    ...shown.map((v) =>
+      h(
+        NTag,
+        { size: 'small', bordered: false, class: 'max-w-full', title: v },
+        () => h('span', { class: 'block max-w-[260px] truncate leading-[1.45]' }, v),
+      ),
+    ),
+    values.length > max
+      ? h('span', { class: 'cursor-default text-[12px] text-ink-3', title: values.join(', ') }, `+${values.length - max}`)
+      : null,
   ])
 }
 

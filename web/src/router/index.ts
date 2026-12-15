@@ -2,8 +2,11 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { useSystemStore } from '@/stores/system'
 import { useAuthStore } from '@/stores/auth'
 import { useUserAuthStore } from '@/stores/userAuth'
-import { landingRoute, permittedFallback } from '@/layouts/nav'
+import { useMetaStore } from '@/stores/meta'
 import { routes } from './routes'
+
+// Loaded lazily so public/user routes never pull admin sidebar icons into the entry chunk.
+const loadNav = () => import('@/layouts/nav')
 
 export const router = createRouter({
   history: createWebHistory('/'),
@@ -19,56 +22,89 @@ export const router = createRouter({
 
 router.beforeEach(async (to) => {
   const system = useSystemStore()
-  let initialized = true
-  try {
-    const info = await system.load()
-    initialized = info.initialized
-  } catch {
-    // The panel is unreachable; let the page render its own error state.
-  }
-  if (!initialized && to.name !== 'setup') return { name: 'setup' }
-  if (initialized && to.name === 'setup') return { name: 'user-login' }
-
   const realm = to.matched.find((r) => r.meta.realm && r.meta.realm !== 'public')?.meta.realm
+  const isLoginCheck = to.name === 'user-login' && !to.query.switch
+  const redirect = isLoginCheck && typeof to.query.redirect === 'string' ? to.query.redirect : ''
+
+  // Start system info concurrently with the active realm's session check to
+  // eliminate the serial /system/info -> /auth/me startup waterfall.
+  const sysPromise = system
+    .load()
+    .then((info) => info.initialized)
+    .catch(() => true) // The panel is unreachable; let the page render its own error state.
+
   if (realm === 'admin') {
     const auth = useAuthStore()
-    const me = await auth.fetchMe().catch(() => null)
+    const [initialized, me, nav] = await Promise.all([sysPromise, auth.fetchMe().catch(() => null), loadNav()])
+    if (!initialized) return { name: 'setup' }
     if (!me) return { name: 'user-login', query: { redirect: to.fullPath } }
+    // Preload resource metadata in parallel with the lazy admin page chunk.
+    void useMetaStore()
+      .load()
+      .catch(() => undefined)
     // a section opened on a tab this admin cannot see lands on one they can
     const name = typeof to.name === 'string' ? to.name : null
-    const fallback = permittedFallback(name, auth.permissions)
+    const fallback = nav.permittedFallback(name, auth.permissions)
     if (fallback) return { name: fallback }
     // the default landing page falls back to the first section this admin can open
     if (name === 'dashboard') {
-      const landing = landingRoute(auth.permissions)
+      const landing = nav.landingRoute(auth.permissions)
       if (landing && landing !== name) return { name: landing }
     }
-  } else if (realm === 'user') {
+    return true
+  }
+
+  if (realm === 'user') {
     const ua = useUserAuthStore()
-    const u = await ua.fetchMe().catch(() => null)
+    const [initialized, u] = await Promise.all([sysPromise, ua.fetchMe().catch(() => null)])
+    if (!initialized) return { name: 'setup' }
     if (!u) return { name: 'user-login', query: { redirect: to.fullPath } }
-  } else if (to.name === 'user-login' && !to.query.switch) {
-    const redirect = typeof to.query.redirect === 'string' ? to.query.redirect : ''
+    return true
+  }
+
+  if (isLoginCheck) {
     if (redirect.startsWith('/admin')) {
       const auth = useAuthStore()
-      const me = await auth.fetchMe().catch(() => null)
-      if (me) return redirect
-    } else if (redirect.startsWith('/user')) {
-      const ua = useUserAuthStore()
-      const u = await ua.fetchMe().catch(() => null)
-      if (u) return redirect
-    } else {
-      const auth = useAuthStore()
-      const me = await auth.fetchMe().catch(() => null)
+      const [initialized, me] = await Promise.all([sysPromise, auth.fetchMe().catch(() => null)])
+      if (!initialized) return { name: 'setup' }
       if (me) {
-        const landing = landingRoute(auth.permissions)
-        return { name: landing || 'dashboard' }
+        void useMetaStore()
+          .load()
+          .catch(() => undefined)
+        return redirect
       }
-      const ua = useUserAuthStore()
-      const u = await ua.fetchMe().catch(() => null)
-      if (u) return { name: 'user-home' }
+      return true
     }
+    if (redirect.startsWith('/user')) {
+      const ua = useUserAuthStore()
+      const [initialized, u] = await Promise.all([sysPromise, ua.fetchMe().catch(() => null)])
+      if (!initialized) return { name: 'setup' }
+      if (u) return redirect
+      return true
+    }
+    const auth = useAuthStore()
+    const ua = useUserAuthStore()
+    const [initialized, me, u] = await Promise.all([
+      sysPromise,
+      auth.fetchMe().catch(() => null),
+      ua.fetchMe().catch(() => null),
+    ])
+    if (!initialized) return { name: 'setup' }
+    if (me) {
+      void useMetaStore()
+        .load()
+        .catch(() => undefined)
+      const { landingRoute } = await loadNav()
+      const landing = landingRoute(auth.permissions)
+      return { name: landing || 'dashboard' }
+    }
+    if (u) return { name: 'user-home' }
+    return true
   }
+
+  const initialized = await sysPromise
+  if (!initialized && to.name !== 'setup') return { name: 'setup' }
+  if (initialized && to.name === 'setup') return { name: 'user-login' }
   return true
 })
 

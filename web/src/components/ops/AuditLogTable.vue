@@ -141,7 +141,7 @@ function renderDiff(row: AuditLog) {
 
 function actorCell(r: AuditLog) {
   const name = r.actor_name || r.actor_id || '—'
-  return h('div', { class: 'flex min-w-0 flex-col leading-tight' }, [
+  return h('div', { class: 'flex min-w-0 flex-col gap-0.5 leading-snug' }, [
     r.actor_kind === 'admin' && r.actor_id
       ? h(RefLink, { resource: 'admins', id: r.actor_id, label: name })
       : h('span', { class: 'truncate' }, name),
@@ -154,7 +154,7 @@ const SINGLETON_RESOURCES = new Set(['settings', 'backups', 'system', 'updates',
 function resourceCell(r: AuditLog) {
   const known = resourceNames.value.includes(r.resource_type)
   const singleton = SINGLETON_RESOURCES.has(r.resource_type)
-  return h('div', { class: 'flex min-w-0 flex-col leading-tight' }, [
+  return h('div', { class: 'flex min-w-0 flex-col gap-0.5 leading-snug' }, [
     h('span', { class: 'text-[12px] text-ink-3' }, r.resource_type ? resourceLabel(r.resource_type) : '—'),
     r.resource_id
       ? known && !singleton
@@ -192,8 +192,8 @@ const mobileColumns = computed<DataTableColumns<AuditLog>>(() => [
 
 const columns = computed<DataTableColumns<AuditLog>>(() => [
   { type: 'expand', expandable: () => true, renderExpand: renderDiff },
-  { key: 'created_at', title: t('logs.time'), width: 140, render: (r) => h(TimeText, { value: r.created_at, mode: 'both' }) },
-  { key: 'actor', title: t('logs.actor'), width: 110, render: actorCell },
+  { key: 'created_at', title: t('logs.time'), width: 168, render: (r) => h(TimeText, { value: r.created_at, mode: 'both' }) },
+  { key: 'actor', title: t('logs.actor'), width: 130, render: actorCell },
   {
     key: 'action',
     title: t('logs.action'),
@@ -210,7 +210,7 @@ const columns = computed<DataTableColumns<AuditLog>>(() => [
   {
     key: 'result',
     title: t('logs.result'),
-    width: 76,
+    width: 104,
     render: (r) =>
       h(StatusTag, { value: r.result === 'ok' ? 'ok' : 'failed', label: r.result === 'ok' ? t('logs.succeeded') : t('logs.failed') }),
   },
@@ -239,7 +239,7 @@ const hasFilters = computed(() => !!(q.value || actorKind.value || resourceType.
 
 <template>
   <div class="m-panel overflow-hidden">
-    <div class="grid grid-cols-2 gap-2 border-b border-line px-3 py-2.5 sm:flex sm:flex-wrap sm:items-center">
+    <div class="grid grid-cols-2 gap-2.5 border-b border-line px-4 py-3 sm:flex sm:flex-wrap sm:items-center">
       <NInput v-model:value="q" size="small" clearable :placeholder="t('logs.search')" class="min-w-0 col-span-2 sm:!w-[200px]">
         <template #prefix><Search :size="14" class="text-ink-3" /></template>
       </NInput>

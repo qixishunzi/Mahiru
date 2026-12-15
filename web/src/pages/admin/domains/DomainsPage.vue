@@ -25,7 +25,7 @@ const RECORD_TYPES = ['A', 'AAAA', 'CNAME', 'TXT']
 
 const domainOverrides = computed<ResourceOverrides>(() => ({
   columns: {
-    expire_at: { render: (row: ResourceRow) => h(ExpiryText, { at: (row.expire_at as string | null) ?? null, warnDays: 30 }) },
+    expire_at: { width: 168, render: (row: ResourceRow) => h(ExpiryText, { at: (row.expire_at as string | null) ?? null, warnDays: 30 }) },
     zone_id: { render: (row: ResourceRow) => h('span', { class: 'mono text-[12px]' }, (row.zone_id as string) || '—') },
   },
   form: {
@@ -63,10 +63,11 @@ const recordOverrides = computed<ResourceOverrides>(() => ({
   columns: {
     content: {
       render: (row: ResourceRow) =>
-        h('span', { class: 'mono block max-w-[280px] truncate text-[12px]', title: String(row.content ?? '') }, String(row.content ?? '') || '—'),
+        h('span', { class: 'mono block truncate text-[12px]', title: String(row.content ?? '') }, String(row.content ?? '') || '—'),
     },
-    type: { render: (row: ResourceRow) => h('span', { class: 'mono font-medium' }, String(row.type ?? '')) },
+    type: { width: 84, render: (row: ResourceRow) => h('span', { class: 'mono font-medium' }, String(row.type ?? '')) },
     status: {
+      width: 108,
       render: (row: ResourceRow) =>
         h('span', { title: (row.error as string) || undefined }, [h(StatusTag, { value: (row.status as string) || null })]),
     },
@@ -86,7 +87,7 @@ const recordOverrides = computed<ResourceOverrides>(() => ({
 <template>
   <div>
     <PageHeader :title="t('dom.title')" />
-    <NTabs v-model:value="tab" type="line" animated :tabs-padding="0">
+    <NTabs v-model:value="tab" type="segment" size="small" animated class="m-sub-tabs">
       <NTabPane name="domains" :tab="t('dom.tabDomains')" display-directive="if">
         <div class="pt-3">
           <ResourcePage resource="domains" embedded :overrides="domainOverrides" />

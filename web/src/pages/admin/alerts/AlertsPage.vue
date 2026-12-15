@@ -173,7 +173,7 @@ const ruleOverrides = computed<ResourceOverrides>(() => ({
 <template>
   <div>
     <PageHeader :title="t('alert.title')" />
-    <NTabs v-model:value="tab" type="line" size="small" animated :tabs-padding="0">
+    <NTabs v-model:value="tab" type="segment" size="small" animated class="m-sub-tabs">
       <NTabPane v-for="x in tabs" :key="x.name" :name="x.name" :tab="x.label" display-directive="if">
         <div class="pt-3">
           <ResourcePage v-if="x.name === 'rules'" resource="alert-rules" embedded :overrides="ruleOverrides" />

@@ -64,7 +64,7 @@ const status = computed(() => (c.value.maintenance ? 'maintenance' : c.value.sta
     @click="emit('open')"
     @keydown.enter.self="emit('open')"
   >
-    <div class="flex flex-col gap-3 px-4 pb-3 pt-3.5">
+    <div class="flex flex-col gap-3.5 px-5 pb-4 pt-4">
       <!-- name, status, where -->
       <div class="flex flex-col gap-1">
         <div class="flex items-center gap-2">
@@ -214,7 +214,7 @@ const status = computed(() => (c.value.maintenance ? 'maintenance' : c.value.sta
   align-items: center;
   justify-content: center;
   gap: 5px;
-  padding: 9px 4px;
+  padding: 11px 6px;
   color: var(--m-text-2);
   background: transparent;
   border: 0;

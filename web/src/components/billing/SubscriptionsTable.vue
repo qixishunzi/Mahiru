@@ -39,6 +39,7 @@ const overrides = computed<ResourceOverrides>(() => ({
   columnOrder: props.fixedQuery?.owner_kind ? ['name', 'template_ids', 'enabled'] : ['name', 'owner_id', 'template_ids', 'enabled'],
   columns: {
     owner_id: {
+      width: 165,
       render: (r) => {
         const s = r as unknown as Subscription
         const res = OWNER_RES[s.owner_kind]
@@ -56,6 +57,7 @@ const overrides = computed<ResourceOverrides>(() => ({
           : h('span', { class: 'text-ink-3' }, t('uc.tpl.useDefault'))
       },
     },
+    enabled: { width: 92 },
     entitlement_ids: {
       render: (r) => {
         const ids = (r as unknown as Subscription).entitlement_ids ?? []
@@ -69,12 +71,12 @@ const overrides = computed<ResourceOverrides>(() => ({
     {
       key: 'links',
       title: '',
-      width: 120,
+      width: 112,
       render: (r) =>
         h(
           NButton,
-          { size: 'tiny', secondary: true, onClick: () => open(r) },
-          { icon: () => h(Link2, { size: 13 }), default: () => t('sub.open') },
+          { size: 'small', secondary: true, onClick: () => open(r) },
+          { icon: () => h(Link2, { size: 14 }), default: () => t('sub.open') },
         ),
     },
   ],

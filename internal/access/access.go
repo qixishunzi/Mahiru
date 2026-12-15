@@ -81,6 +81,154 @@ func Load(db *gorm.DB, now time.Time) (*Snapshot, error) {
 	return s, nil
 }
 
+// LoadForUser reads a snapshot scoped to a single active user, avoiding full
+// scans of the users and user_entitlements tables.
+func LoadForUser(db *gorm.DB, userID string, now time.Time) (*Snapshot, error) {
+	s := &Snapshot{Now: now, Users: map[string]*model.User{}, Entitlements: map[string][]*model.UserEntitlement{},
+		Nodes: map[string]*model.Node{}, Groups: map[string]*model.NodeGroup{}, Inbounds: map[string]*model.Inbound{},
+		groupCache: map[string]map[string]bool{}}
+	if userID == "" {
+		return s, nil
+	}
+	var u model.User
+	if err := db.Where("id = ? AND status = ?", userID, model.StatusActive).Take(&u).Error; err != nil {
+		if model.IsNotFound(err) {
+			return s, nil
+		}
+		return nil, err
+	}
+	s.Users[u.ID] = &u
+	var ents []*model.UserEntitlement
+	if err := db.Where("user_id = ? AND status = ?", userID, model.EntActive).Find(&ents).Error; err != nil {
+		return nil, err
+	}
+	for _, e := range ents {
+		if EntitlementUsable(e, now) {
+			s.Entitlements[u.ID] = append(s.Entitlements[u.ID], e)
+		}
+	}
+	isAdmin := u.AdminID != nil && *u.AdminID != ""
+	userEnts := s.Entitlements[u.ID]
+	if !isAdmin && len(userEnts) == 0 {
+		return s, nil
+	}
+	groupSet := map[string]struct{}{}
+	nodeSet := map[string]struct{}{}
+	for _, e := range userEnts {
+		ids := e.Snapshot.V.NodeIDs
+		if len(e.Overrides.V.NodeIDs) > 0 {
+			ids = e.Overrides.V.NodeIDs
+		}
+		for _, id := range ids {
+			if id != "" {
+				nodeSet[id] = struct{}{}
+			}
+		}
+		for _, gid := range e.Snapshot.V.NodeGroupIDs {
+			if gid != "" {
+				groupSet[gid] = struct{}{}
+			}
+		}
+	}
+	hasDynamicGroup := false
+	if len(groupSet) > 0 {
+		var groups []*model.NodeGroup
+		if err := db.Where("id IN ?", setKeys(groupSet)).Find(&groups).Error; err != nil {
+			return nil, err
+		}
+		for _, g := range groups {
+			s.Groups[g.ID] = g
+			if g.Kind == "dynamic" {
+				hasDynamicGroup = true
+			} else {
+				for _, nid := range g.Members.V {
+					if nid != "" {
+						nodeSet[nid] = struct{}{}
+					}
+				}
+			}
+		}
+	}
+	if isAdmin || hasDynamicGroup {
+		var nodes []*model.Node
+		if err := db.Find(&nodes).Error; err != nil {
+			return nil, err
+		}
+		for _, n := range nodes {
+			s.Nodes[n.ID] = n
+		}
+		var inbounds []*model.Inbound
+		if err := db.Select("id", "server_id", "protocol", "enabled", "name", "tag", "port").Find(&inbounds).Error; err != nil {
+			return nil, err
+		}
+		for _, ib := range inbounds {
+			s.Inbounds[ib.ID] = ib
+		}
+		return s, nil
+	}
+	var nodes []*model.Node
+	if len(nodeSet) > 0 {
+		if err := db.Where("id IN ? OR owner_user_id = ?", setKeys(nodeSet), userID).Find(&nodes).Error; err != nil {
+			return nil, err
+		}
+	} else {
+		if err := db.Where("owner_user_id = ?", userID).Find(&nodes).Error; err != nil {
+			return nil, err
+		}
+	}
+	for _, n := range nodes {
+		s.Nodes[n.ID] = n
+	}
+	// Follow target_node_id links so ResolveInbound / NodeProtocol work for relays.
+	queried := map[string]bool{}
+	for hop := 0; hop < 8; hop++ {
+		var missing []string
+		for _, n := range s.Nodes {
+			if model.Deref(n.InboundID) == "" {
+				if tid := model.Deref(n.TargetNodeID); tid != "" && s.Nodes[tid] == nil && !queried[tid] {
+					queried[tid] = true
+					missing = append(missing, tid)
+				}
+			}
+		}
+		if len(missing) == 0 {
+			break
+		}
+		var more []*model.Node
+		if err := db.Where("id IN ?", missing).Find(&more).Error; err != nil {
+			return nil, err
+		}
+		for _, n := range more {
+			s.Nodes[n.ID] = n
+		}
+	}
+	ibSet := map[string]struct{}{}
+	for _, n := range s.Nodes {
+		if id := model.Deref(n.InboundID); id != "" {
+			ibSet[id] = struct{}{}
+		}
+	}
+	if len(ibSet) > 0 {
+		var inbounds []*model.Inbound
+		if err := db.Select("id", "server_id", "protocol", "enabled", "name", "tag", "port").
+			Where("id IN ?", setKeys(ibSet)).Find(&inbounds).Error; err != nil {
+			return nil, err
+		}
+		for _, ib := range inbounds {
+			s.Inbounds[ib.ID] = ib
+		}
+	}
+	return s, nil
+}
+
+func setKeys(m map[string]struct{}) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
 // EntitlementUsable reports whether an entitlement grants access at now.
 func EntitlementUsable(e *model.UserEntitlement, now time.Time) bool {
 	if e.Status != model.EntActive {

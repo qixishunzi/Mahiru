@@ -84,6 +84,7 @@ func Register(d *deps.Deps) {
 		BeforeDelete: m.beforeDelete,
 		Scope:        scope,
 		Present:      present,
+		PresentMany:  presentMany,
 		Batch: map[string]func(c *crud.Ctx, ids []string, payload json.RawMessage) (any, error){
 			"rename": m.batchRename,
 			"migrate": func(c *crud.Ctx, ids []string, payload json.RawMessage) (any, error) {
@@ -283,7 +284,13 @@ func (m *module) share(c *gin.Context) error {
 	if uid == "" {
 		return httpx.InvalidField("user_id", "choose a user")
 	}
-	spec, name, err := BuildForUser(m.d.DB, c.Param("id"), uid)
+	// a link is issued either way, but the node only accepts it while one of
+	// the user's active entitlements covers the node
+	snap, err := access.LoadForUser(m.d.DB, uid, nowUTC())
+	if err != nil {
+		return err
+	}
+	spec, name, err := BuildForUserWithSnapshot(m.d.DB, snap, uid, c.Param("id"))
 	if err != nil {
 		return err
 	}
@@ -293,52 +300,183 @@ func (m *module) share(c *gin.Context) error {
 			return httpx.BadRequest(err.Error())
 		}
 	}
-	// a link is issued either way, but the node only accepts it while one of
-	// the user's active entitlements covers the node
-	snap, err := access.Load(m.d.DB, nowUTC())
-	if err != nil {
-		return err
-	}
 	granted := snap.UserNodes(uid)[c.Param("id")] != nil
 	audit.Record(c.Request.Context(), m.d.DB, audit.Entry{Action: "nodes.share", ResourceType: "nodes", ResourceID: c.Param("id"), Summary: "为用户 " + usernameOf(m.d.DB, uid) + " 生成分享链接"})
 	httpx.OK(c, gin.H{"uri": uri, "qr_text": uri, "granted": granted})
 	return nil
 }
 
+// UserBuildCache holds preloaded rows shared across BuildForUserWithSnapshot
+// calls for a single user so listing a user's nodes avoids N+1 queries.
+type UserBuildCache struct {
+	Inbounds map[string]*model.Inbound
+	Servers  map[string]*model.Server
+	Creds    map[string]*model.UserCredential // keyed by node_id
+}
+
+// PreloadUserBuildCache batch-loads full inbounds, servers and existing
+// credentials for a user's granted nodes.
+func PreloadUserBuildCache(db *gorm.DB, snap *access.Snapshot, userID string, nodeIDs []string) *UserBuildCache {
+	cache := &UserBuildCache{
+		Inbounds: map[string]*model.Inbound{},
+		Servers:  map[string]*model.Server{},
+		Creds:    map[string]*model.UserCredential{},
+	}
+	if len(nodeIDs) == 0 {
+		return cache
+	}
+	ibSet := map[string]struct{}{}
+	srvSet := map[string]struct{}{}
+	for _, nid := range nodeIDs {
+		var n *model.Node
+		if snap != nil {
+			n = snap.Nodes[nid]
+		}
+		if n == nil {
+			continue
+		}
+		if ibID := resolveInbound(db, snap, n); ibID != "" {
+			ibSet[ibID] = struct{}{}
+		}
+		if sid := model.Deref(n.ServerID); sid != "" {
+			srvSet[sid] = struct{}{}
+		}
+	}
+	if len(ibSet) > 0 {
+		var ibs []model.Inbound
+		db.Where("id IN ?", strKeys(ibSet)).Find(&ibs)
+		for i := range ibs {
+			ib := &ibs[i]
+			cache.Inbounds[ib.ID] = ib
+			if ib.ServerID != "" {
+				srvSet[ib.ServerID] = struct{}{}
+			}
+		}
+	}
+	if len(srvSet) > 0 {
+		var srvs []model.Server
+		db.Where("id IN ?", strKeys(srvSet)).Find(&srvs)
+		for i := range srvs {
+			cache.Servers[srvs[i].ID] = &srvs[i]
+		}
+	}
+	var creds []model.UserCredential
+	db.Where("user_id = ? AND node_id IN ?", userID, nodeIDs).Find(&creds)
+	for i := range creds {
+		cache.Creds[creds[i].NodeID] = &creds[i]
+	}
+	return cache
+}
+
 // BuildForUser builds the client spec of node for a user (credential created if missing).
 func BuildForUser(db *gorm.DB, nodeID, userID string) (model.ProxySpec, string, error) {
-	var n model.Node
-	if err := db.Where("id = ?", nodeID).Take(&n).Error; err != nil {
-		return model.ProxySpec{}, "", err
+	return BuildForUserWithSnapshot(db, nil, userID, nodeID)
+}
+
+// BuildForUserWithSnapshot builds the client spec of nodeID for userID reusing
+// an already-loaded access snapshot and optional preloaded caches.
+func BuildForUserWithSnapshot(db *gorm.DB, snap *access.Snapshot, userID, nodeID string, caches ...*UserBuildCache) (model.ProxySpec, string, error) {
+	var cache *UserBuildCache
+	if len(caches) > 0 {
+		cache = caches[0]
 	}
-	snap, err := access.Load(db, nowUTC())
-	if err != nil {
-		return model.ProxySpec{}, "", err
+	var n *model.Node
+	if snap != nil {
+		n = snap.Nodes[nodeID]
 	}
-	ibID := snap.ResolveInbound(&n)
+	if n == nil {
+		var row model.Node
+		if err := db.Where("id = ?", nodeID).Take(&row).Error; err != nil {
+			return model.ProxySpec{}, "", err
+		}
+		n = &row
+	}
+	ibID := resolveInbound(db, snap, n)
 	if ibID == "" {
 		return model.ProxySpec{}, "", httpx.BadRequest("node has no terminating inbound")
 	}
-	var ib model.Inbound
-	if err := db.Where("id = ?", ibID).Take(&ib).Error; err != nil {
-		return model.ProxySpec{}, "", err
+	var ib *model.Inbound
+	if cache != nil {
+		ib = cache.Inbounds[ibID]
 	}
-	var srv model.Server
+	if ib == nil {
+		var row model.Inbound
+		if err := db.Where("id = ?", ibID).Take(&row).Error; err != nil {
+			return model.ProxySpec{}, "", err
+		}
+		ib = &row
+		if cache != nil && cache.Inbounds != nil {
+			cache.Inbounds[ibID] = ib
+		}
+	}
+	var srv *model.Server
 	srvID := model.Deref(n.ServerID)
 	if srvID == "" {
 		srvID = ib.ServerID
 	}
-	db.Where("id = ?", srvID).Take(&srv)
-	cred, err := EnsureCredential(db, userID, nodeID)
-	if err != nil {
-		return model.ProxySpec{}, "", err
+	if cache != nil {
+		srv = cache.Servers[srvID]
 	}
-	spec, err := nodespec.Build(nodespec.Input{Node: &n, Inbound: &ib, Server: &srv,
+	if srv == nil && srvID != "" {
+		var row model.Server
+		if db.Where("id = ?", srvID).Take(&row).Error == nil {
+			srv = &row
+			if cache != nil && cache.Servers != nil {
+				cache.Servers[srvID] = srv
+			}
+		}
+	}
+	if srv == nil {
+		srv = &model.Server{}
+	}
+	var cred *model.UserCredential
+	if cache != nil {
+		cred = cache.Creds[nodeID]
+	}
+	if cred == nil {
+		var err error
+		cred, err = EnsureCredential(db, userID, nodeID)
+		if err != nil {
+			return model.ProxySpec{}, "", err
+		}
+		if cache != nil && cache.Creds != nil {
+			cache.Creds[nodeID] = cred
+		}
+	}
+	spec, err := nodespec.Build(nodespec.Input{Node: n, Inbound: ib, Server: srv,
 		Cred: nodespec.Cred{Identity: cred.Identity, UUID: cred.UUID.Plain(), Secret: cred.Secret.Plain()}})
 	if err != nil {
 		return model.ProxySpec{}, "", httpx.BadRequest(err.Error())
 	}
 	return spec, n.Name, nil
+}
+
+func resolveInbound(db *gorm.DB, snap *access.Snapshot, n *model.Node) string {
+	if snap != nil {
+		if id := snap.ResolveInbound(n); id != "" {
+			return id
+		}
+	}
+	cur := n
+	for i := 0; i < 8 && cur != nil; i++ {
+		if id := model.Deref(cur.InboundID); id != "" {
+			return id
+		}
+		next := model.Deref(cur.TargetNodeID)
+		if next == "" {
+			return ""
+		}
+		if snap != nil && snap.Nodes[next] != nil {
+			cur = snap.Nodes[next]
+			continue
+		}
+		var t model.Node
+		if db.Select("id", "inbound_id", "target_node_id").Where("id = ?", next).Take(&t).Error != nil {
+			return ""
+		}
+		cur = &t
+	}
+	return ""
 }
 
 // EnsureCredential returns (creating if needed) the credential of user on node.

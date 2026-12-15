@@ -49,6 +49,7 @@ export interface BatchActionDef {
 export interface ColumnOverride {
   title?: string
   width?: number
+  minWidth?: number
   hidden?: boolean
   render?: (row: ResourceRow) => VNodeChild
 }
@@ -57,6 +58,7 @@ export interface ExtraColumn {
   key: string
   title: string
   width?: number
+  minWidth?: number
   /** Insert after this field (default: before the actions column). */
   after?: string
   render: (row: ResourceRow) => VNodeChild

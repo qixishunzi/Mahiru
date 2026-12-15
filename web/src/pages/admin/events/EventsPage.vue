@@ -85,31 +85,34 @@ function refCell(e: AlertEvent) {
 const eventLabel = (id: string) => tOr(`alert.events.${id}`, id)
 
 const columns = computed<DataTableColumns<AlertEvent>>(() => [
-  { key: 'severity', title: t('evt.severity'), width: 90, render: (e) => h(StatusTag, { value: e.severity, field: 'severity' }) },
+  { key: 'severity', title: t('evt.severity'), width: 104, render: (e) => h(StatusTag, { value: e.severity, field: 'severity' }) },
   {
     key: 'subject',
     title: t('evt.subject'),
     minWidth: 240,
-    render: (e) =>
-      h('div', { class: 'flex min-w-0 flex-col' }, [
+    render: (e) => {
+      const label = e.subject || e.event
+      return h('div', { class: 'flex min-w-0 flex-col gap-0.5 leading-snug' }, [
         h(
           'a',
           {
             href: '#',
             class: 'm-link truncate font-medium',
+            title: label,
             onClick: (ev: MouseEvent) => {
               ev.preventDefault()
               open(e)
             },
           },
-          e.subject || e.event,
+          label,
         ),
         e.message ? h('span', { class: 'truncate text-[12px] text-ink-3', title: e.message }, e.message) : null,
-      ]),
+      ])
+    },
   },
   { key: 'ref', title: t('evt.ref'), width: 150, render: refCell },
-  { key: 'status', title: t('evt.status'), width: 100, render: (e) => h(StatusTag, { value: e.status, field: 'alert_status' }) },
-  { key: 'count', title: t('evt.count'), width: 60, render: (e) => h('span', { class: 'num' }, String(e.count ?? 1)) },
+  { key: 'status', title: t('evt.status'), width: 104, render: (e) => h(StatusTag, { value: e.status, field: 'alert_status' }) },
+  { key: 'count', title: t('evt.count'), width: 72, render: (e) => h('span', { class: 'num' }, String(e.count ?? 1)) },
   { key: 'fired_at', title: t('evt.firedAt'), width: 120, render: (e) => h(TimeText, { value: e.fired_at }) },
   { key: 'resolved_at', title: t('evt.resolvedAt'), width: 120, render: (e) => h(TimeText, { value: e.resolved_at }) },
 ])
@@ -137,7 +140,7 @@ function onPageSize(s: number) {
   <div class="flex flex-col">
     <PageHeader :title="t('nav.items.events')" />
     <div class="m-panel overflow-hidden">
-      <div class="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2.5">
+      <div class="flex flex-wrap items-center gap-2.5 border-b border-line px-4 py-3">
         <NSelect
           v-model:value="status"
           size="small"
@@ -171,6 +174,7 @@ function onPageSize(s: number) {
           remote
           size="small"
           :bordered="false"
+          :class="{ 'm-no-thead': isMobile }"
           :columns="isMobile ? stackColumns(columns) : columns"
           :data="rows"
           :loading="state.loading.value"

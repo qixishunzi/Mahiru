@@ -52,6 +52,7 @@ watch(
       error.value = errorMessage(e)
     }
   },
+  { immediate: true },
 )
 
 const serverId = computed(() => props.node?.server_id ?? null)

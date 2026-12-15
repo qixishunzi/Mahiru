@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { messages, type MessageTree } from '@/i18n'
+import type { Locale, MessageTree } from '@/i18n'
+import zhCN from '@/i18n/locales/zh-CN'
+import en from '@/i18n/locales/en'
+
+const messages: Record<Locale, MessageTree> = { 'zh-CN': zhCN, en }
 
 // Every static t('…') / $t('…') key used anywhere in the app must exist in both locales.
 const sources = import.meta.glob<string>(['/src/**/*.{vue,ts}', '!**/__tests__/**', '!/src/i18n/locales/**'], {

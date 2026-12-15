@@ -7,6 +7,7 @@ import { dashboardApi, taskApi, type TrafficRateEvent } from '@/api/ops'
 import { useAsync, usePolling } from '@/composables/useAsync'
 import { useEventStream } from '@/composables/useEventStream'
 import { useUiStore } from '@/stores/ui'
+import { useRefStore } from '@/stores/refs'
 import { formatBytes, formatNumber, formatRate } from '@/utils/format'
 import PageHeader from '@/components/common/PageHeader.vue'
 import AsyncState from '@/components/common/AsyncState.vue'
@@ -26,11 +27,12 @@ import { taskKindLabel } from '@/components/ops/labels'
 
 const { t } = useI18n()
 const ui = useUiStore()
+const refStore = useRefStore()
 
 // --- summary -------------------------------------------------------------------
 const summary = useAsync<DashboardSummary>(
-  // the summary's ranking range is unused here (rankings live in 流量统计)
-  (signal) => dashboardApi.summary('24h', signal),
+  // the summary's ranking / recent_tasks fields are unused here (rankings live in 流量统计)
+  (signal) => dashboardApi.summary('24h', signal, { lite: true }),
   { keepData: true },
 )
 
@@ -87,14 +89,23 @@ useEventStream(['traffic.rate', 'server.status', 'alert', 'deploy'], (ev) => {
   }
 })
 
-// live: the summary every 3 seconds (while it is open the agents report every
-// 3 seconds too); the task list every 30 seconds (it also follows task events)
-usePolling(() => void summary.reload(), 3000)
+// live rates arrive via SSE `traffic.rate`, so full summary refreshes at 15s;
+// the task list refreshes every 30s (and reacts to live task events)
+usePolling(() => void summary.reload(), 15000)
 usePolling(() => void tasks.reload(), 30000)
-// a fresh summary carries the newest rates
+// a fresh summary carries the newest rates and seeds server names for <RefLink>
 watch(
   () => summary.data.value,
-  () => (liveRate.value = null),
+  (data) => {
+    liveRate.value = null
+    if (data?.resources?.length) {
+      refStore.seed(
+        'servers',
+        data.resources.map((r) => ({ id: r.server_id, name: r.name })),
+      )
+    }
+  },
+  { immediate: true },
 )
 
 // --- derived ----------------------------------------------------------------------------
@@ -148,7 +159,7 @@ const recentEvents = computed<AlertEvent[]>(() => (s.value?.recent_events ?? [])
       @retry="summary.run"
     >
       <div v-if="s" class="flex flex-col gap-4">
-        <div class="grid grid-cols-2 gap-3 xl:grid-cols-3">
+        <div class="grid grid-cols-2 gap-4 xl:grid-cols-3">
           <!-- live figures first: rate, today, this month; the rate takes the whole row on phones and tablets -->
           <div class="m-panel col-span-2 flex min-w-0 flex-col gap-1.5 px-4 py-3.5 xl:col-span-1">
             <span class="truncate text-[12.5px] text-ink-3">{{ t('common.rate') }}</span>
@@ -185,7 +196,7 @@ const recentEvents = computed<AlertEvent[]>(() => (s.value?.recent_events ?? [])
           />
         </div>
 
-        <div class="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <div class="grid grid-cols-2 gap-4 xl:grid-cols-4">
           <StatCard :label="t('dash.users')">
             <template #value>
               <RouterLink :to="{ name: 'users' }" class="hover:text-brand-ink">{{ formatNumber(s.users.total) }}</RouterLink>
@@ -241,7 +252,7 @@ const recentEvents = computed<AlertEvent[]>(() => (s.value?.recent_events ?? [])
 
     <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
       <!-- daily traffic: summary.daily -->
-      <section class="m-panel min-w-0 px-4 pb-3 pt-4 xl:col-span-2">
+      <section class="m-panel min-w-0 p-5 xl:col-span-2">
         <div class="mb-2 flex flex-wrap items-baseline justify-between gap-2">
           <h2 class="m-0 text-[14px] font-semibold">{{ t('dash.dailyTraffic') }}</h2>
         </div>
@@ -259,7 +270,7 @@ const recentEvents = computed<AlertEvent[]>(() => (s.value?.recent_events ?? [])
       </section>
 
       <!-- needs attention: derived from the summary -->
-      <section class="m-panel min-w-0 px-4 pb-4 pt-4">
+      <section class="m-panel min-w-0 p-5">
         <h2 class="m-0 mb-3 text-[14px] font-semibold">{{ t('dash.attention') }}</h2>
         <AsyncState
           :loading="summary.loading.value && !s"
@@ -289,7 +300,7 @@ const recentEvents = computed<AlertEvent[]>(() => (s.value?.recent_events ?? [])
       <DashboardUsers class="xl:col-span-2" />
 
       <!-- server quota in the current cycle: summary.server_quota -->
-      <section class="m-panel min-w-0 px-4 pb-4 pt-4">
+      <section class="m-panel min-w-0 p-5">
         <div class="mb-3 flex items-baseline justify-between gap-2">
           <h2 class="m-0 text-[14px] font-semibold">{{ t('dash.serverQuota') }}</h2>
           <RouterLink :to="{ name: 'servers' }" class="m-link text-[12.5px]">{{ t('dash.viewAll') }}</RouterLink>
@@ -330,7 +341,7 @@ const recentEvents = computed<AlertEvent[]>(() => (s.value?.recent_events ?? [])
 
     <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
       <!-- recent tasks: GET /tasks -->
-      <section class="m-panel min-w-0 px-4 pb-4 pt-4">
+      <section class="m-panel min-w-0 p-5">
         <div class="mb-3 flex items-baseline justify-between gap-2">
           <h2 class="m-0 text-[14px] font-semibold">{{ t('dash.recentTasks') }}</h2>
           <RouterLink :to="{ name: 'tasks' }" class="m-link text-[12.5px]">{{ t('dash.viewAll') }}</RouterLink>
@@ -363,7 +374,7 @@ const recentEvents = computed<AlertEvent[]>(() => (s.value?.recent_events ?? [])
       </section>
 
       <!-- recent events: summary.recent_events + SSE alert -->
-      <section class="m-panel min-w-0 px-4 pb-4 pt-4">
+      <section class="m-panel min-w-0 p-5">
         <div class="mb-3 flex items-baseline justify-between gap-2">
           <h2 class="m-0 text-[14px] font-semibold">{{ t('dash.recentEvents') }}</h2>
           <RouterLink :to="{ name: 'events' }" class="m-link text-[12.5px]">{{ t('dash.viewAll') }}</RouterLink>

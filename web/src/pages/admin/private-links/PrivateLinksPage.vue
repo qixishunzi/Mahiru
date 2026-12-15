@@ -134,7 +134,7 @@ const peerOverrides = computed<ResourceOverrides>(() => ({
 <template>
   <div>
     <PageHeader :title="t('nav.items.privateLinks')" />
-    <NTabs v-model:value="activeTab" type="line" animated :tab-style="{ padding: '8px 2px' }">
+    <NTabs v-model:value="activeTab" type="segment" size="small" animated class="m-sub-tabs">
       <NTabPane v-if="showLinks" name="links" :tab="t('plink.tabs.links')">
         <div class="pt-3"><ResourcePage resource="private-links" embedded :overrides="linkOverrides" /></div>
       </NTabPane>

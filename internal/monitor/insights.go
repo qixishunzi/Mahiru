@@ -66,9 +66,7 @@ type ServerQuota struct {
 	RateDown  int64     `json:"rate_down"`
 }
 
-func serverQuotas(db *gorm.DB, now time.Time) []ServerQuota {
-	var servers []model.Server
-	db.Select("id", "name", "status", "monthly_quota_bytes", "quota_used_bytes", "quota_reset_day", "last_metrics").Order("name").Find(&servers)
+func serverQuotasFrom(servers []model.Server, now time.Time) []ServerQuota {
 	out := make([]ServerQuota, 0, len(servers))
 	for _, s := range servers {
 		from, to := quotaCycle(s.QuotaResetDay, now)
@@ -99,10 +97,16 @@ func dimTotal(db *gorm.DB, dim string, from, to time.Time) int64 {
 // onlineUsers merges the devices each user has online across online servers
 // (from the agents' heartbeats).
 func onlineUsers(db *gorm.DB) map[string]int {
-	var servers []model.Server
-	db.Select("id", "status", "last_metrics").Where("status = ?", model.ServerOnline).Find(&servers)
+	_, ids := onlineSnapshot(db)
+	return ids
+}
+
+func onlineUsersFrom(servers []model.Server) map[string]int {
 	out := map[string]int{}
 	for _, s := range servers {
+		if s.Status != model.ServerOnline {
+			continue
+		}
 		ips, _ := s.LastMetrics.V["online_ips"].(map[string]any)
 		for uid, v := range ips {
 			if n, ok := v.(float64); ok && n > 0 {
@@ -136,18 +140,25 @@ type OnlineNode struct {
 
 var onlineMemo struct {
 	sync.Mutex
+	db  *gorm.DB
 	at  time.Time
 	out map[string]*OnlineUser
+	ids map[string]int
 }
 
 // OnlineDetail is every online user's connections, IPs and speed from the
-// online servers' last heartbeats (cached for two seconds: a users list asks
-// once per row).
+// online servers' last heartbeats (cached briefly so consecutive list/stat
+// calls share one query).
 func OnlineDetail(db *gorm.DB) map[string]*OnlineUser {
+	out, _ := onlineSnapshot(db)
+	return out
+}
+
+func onlineSnapshot(db *gorm.DB) (map[string]*OnlineUser, map[string]int) {
 	onlineMemo.Lock()
 	defer onlineMemo.Unlock()
-	if onlineMemo.out != nil && time.Since(onlineMemo.at) < 900*time.Millisecond {
-		return onlineMemo.out
+	if onlineMemo.db == db && onlineMemo.out != nil && time.Since(onlineMemo.at) < 900*time.Millisecond {
+		return onlineMemo.out, onlineMemo.ids
 	}
 	var servers []model.Server
 	db.Select("id", "name", "status", "last_metrics").Where("status = ?", model.ServerOnline).Order("name").Find(&servers)
@@ -226,8 +237,20 @@ func OnlineDetail(db *gorm.DB) map[string]*OnlineUser {
 			return u.Nodes[i].Name < u.Nodes[j].Name
 		})
 	}
-	onlineMemo.at, onlineMemo.out = time.Now(), out
-	return out
+	onlineIDs := onlineUsersFrom(servers)
+	for uid, u := range out {
+		if _, ok := onlineIDs[uid]; !ok {
+			n := len(u.IPs)
+			if n == 0 && u.Conns > 0 {
+				n = 1
+			}
+			if n > 0 {
+				onlineIDs[uid] = n
+			}
+		}
+	}
+	onlineMemo.db, onlineMemo.at, onlineMemo.out, onlineMemo.ids = db, time.Now(), out, onlineIDs
+	return out, onlineIDs
 }
 
 // UserStats is the users page summary.
@@ -264,7 +287,8 @@ type quotaUse struct {
 
 func userQuotaUse(db *gorm.DB) map[string]quotaUse {
 	var ents []model.UserEntitlement
-	db.Where("status IN ?", []string{model.EntActive, model.EntExhausted}).Find(&ents)
+	db.Select("user_id", "status", "unlimited", "traffic_limit", "used_up", "used_down").
+		Where("status IN ?", []string{model.EntActive, model.EntExhausted}).Find(&ents)
 	out := map[string]quotaUse{}
 	for _, e := range ents {
 		if e.Unlimited || e.TrafficLimit <= 0 {
@@ -318,8 +342,7 @@ func userStats(db *gorm.DB, now time.Time) UserStats {
 	today := dayStart(now)
 	db.Model(&model.TrafficAggregate{}).Where("bucket = ? AND dim = ? AND ts >= ? AND up + down > 0", "hour", model.DimUser, today).
 		Distinct("dim_id").Count(&st.ActiveToday)
-	st.OnlineIDs = onlineUsers(db)
-	st.OnlineUsers = OnlineDetail(db)
+	st.OnlineUsers, st.OnlineIDs = onlineSnapshot(db)
 	st.Online = len(st.OnlineIDs)
 	if st.Total > 0 {
 		month := clock.MonthStart(now)
@@ -344,8 +367,13 @@ func userStats(db *gorm.DB, now time.Time) UserStats {
 			st.QuotaBuckets[0]++
 		}
 	}
-	st.Expiring = int64(len(usersByState(db, "expiring", now)))
-	st.Expired = int64(len(usersByState(db, "expired", now)))
+	db.Model(&model.UserEntitlement{}).
+		Where("status = ? AND expires_at IS NOT NULL AND expires_at >= ? AND expires_at < ?",
+			model.EntActive, now, now.Add(7*24*time.Hour)).
+		Distinct("user_id").Count(&st.Expiring)
+	db.Raw(`SELECT COUNT(DISTINCT u.id) FROM users u WHERE NOT EXISTS
+		(SELECT 1 FROM user_entitlements e WHERE e.user_id = u.id AND e.status IN ('active','pending','exhausted')) AND EXISTS
+		(SELECT 1 FROM user_entitlements e2 WHERE e2.user_id = u.id AND e2.status = 'expired')`).Scan(&st.Expired)
 	lt := clock.Local(now)
 	start := clock.Date(lt.Year(), lt.Month(), lt.Day()-29)
 	var rows []struct {

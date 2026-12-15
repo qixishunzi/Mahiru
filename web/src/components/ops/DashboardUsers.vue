@@ -16,11 +16,11 @@ import { expiryText } from '@/components/users/userDisplay'
 const { t } = useI18n()
 const users = useAsync((signal) => resourceApi.list<User>('users', { page_size: 100 }, signal), { keepData: true })
 const stats = useAsync<UserStats | null>(() => usersApi.stats().catch(() => null), { keepData: true })
-// live, like the rest of the overview: every 3 seconds
+// refresh alongside the dashboard summary (live rates stream over SSE)
 usePolling(() => {
   void stats.reload()
   void users.reload()
-}, 3000)
+}, 15000)
 
 const rows = computed(() => {
   const online = stats.data.value?.online_users ?? {}
@@ -44,7 +44,7 @@ function quota(u: User, used: number) {
 </script>
 
 <template>
-  <section class="m-panel min-w-0 px-4 pb-3 pt-4">
+  <section class="m-panel min-w-0 p-5">
     <div class="mb-1 flex items-baseline justify-between gap-2">
       <h2 class="m-0 text-[14px] font-semibold">{{ t('dash.usersTitle') }}</h2>
       <span class="text-[12.5px] text-ink-3">{{ t('dash.usersOnline', { n: onlineCount, total: rows.length }) }}</span>
@@ -59,7 +59,7 @@ function quota(u: User, used: number) {
       @retry="users.run"
     >
       <ul class="m-0 max-h-[460px] list-none divide-y divide-line overflow-y-auto p-0">
-        <li v-for="r in rows" :key="r.u.id" class="py-2.5">
+        <li v-for="r in rows" :key="r.u.id" class="py-3">
           <div class="flex items-center gap-2">
             <RouterLink :to="{ name: 'users', query: { user: r.u.id } }" class="m-link min-w-0 truncate text-[13.5px] font-medium">{{ r.u.username }}</RouterLink>
             <OnlinePopover v-if="r.online" :online="r.online" />

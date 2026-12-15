@@ -397,6 +397,7 @@ onMounted(async () => {
             class="mt-3"
             size="small"
             :bordered="false"
+            :class="{ 'm-no-thead': isMobile }"
             :columns="isMobile ? stackColumns(sessionColumns) : sessionColumns"
             :data="sessions.data.value ?? []"
             :row-key="(s: AdminSession) => s.id"

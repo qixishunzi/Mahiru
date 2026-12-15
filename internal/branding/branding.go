@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -28,6 +29,24 @@ import (
 
 //go:embed default.png
 var defaultIcon []byte
+
+var (
+	defaultContentType = http.DetectContentType(defaultIcon)
+	defaultETag        = `"icon-0"`
+)
+
+type cachedIcon struct {
+	path        string
+	version     int64
+	etag        string
+	contentType string
+	data        []byte
+}
+
+var (
+	iconMu    sync.RWMutex
+	iconCache *cachedIcon
+)
 
 // MaxBytes is the largest icon accepted.
 const MaxBytes = 1 << 20
@@ -48,23 +67,59 @@ func Register(d *deps.Deps) {
 
 func serve(c *gin.Context, d *deps.Deps) {
 	v := d.Settings.Site().IconVersion
-	data := defaultIcon
-	if v != 0 {
-		if b, err := os.ReadFile(path(d)); err == nil && allowed[http.DetectContentType(b)] {
-			data = b
-		} else {
-			v = 0
-		}
-	}
-	etag := `"icon-` + strconv.FormatInt(v, 10) + `"`
-	c.Header("ETag", etag)
 	c.Header("Cache-Control", "public, max-age=300")
 	c.Header("X-Content-Type-Options", "nosniff")
-	if c.GetHeader("If-None-Match") == etag {
-		c.Status(http.StatusNotModified)
+	if v == 0 {
+		c.Header("ETag", defaultETag)
+		if c.GetHeader("If-None-Match") == defaultETag {
+			c.AbortWithStatus(http.StatusNotModified)
+			return
+		}
+		c.Data(http.StatusOK, defaultContentType, defaultIcon)
 		return
 	}
-	c.Data(http.StatusOK, http.DetectContentType(data), data)
+	p := path(d)
+	iconMu.RLock()
+	ic := iconCache
+	iconMu.RUnlock()
+	if ic != nil && ic.path == p && ic.version == v {
+		c.Header("ETag", ic.etag)
+		if c.GetHeader("If-None-Match") == ic.etag {
+			c.AbortWithStatus(http.StatusNotModified)
+			return
+		}
+		c.Data(http.StatusOK, ic.contentType, ic.data)
+		return
+	}
+	expectedETag := `"icon-` + strconv.FormatInt(v, 10) + `"`
+	if c.GetHeader("If-None-Match") == expectedETag {
+		c.Header("ETag", expectedETag)
+		c.AbortWithStatus(http.StatusNotModified)
+		return
+	}
+	entry := &cachedIcon{
+		path:        p,
+		version:     v,
+		etag:        defaultETag,
+		contentType: defaultContentType,
+		data:        defaultIcon,
+	}
+	if b, err := os.ReadFile(p); err == nil {
+		if ct := http.DetectContentType(b); allowed[ct] {
+			entry.etag = expectedETag
+			entry.contentType = ct
+			entry.data = b
+		}
+	}
+	iconMu.Lock()
+	iconCache = entry
+	iconMu.Unlock()
+	c.Header("ETag", entry.etag)
+	if c.GetHeader("If-None-Match") == entry.etag {
+		c.AbortWithStatus(http.StatusNotModified)
+		return
+	}
+	c.Data(http.StatusOK, entry.contentType, entry.data)
 }
 
 func upload(c *gin.Context, d *deps.Deps) error {
@@ -125,12 +180,30 @@ func fromURL(c *gin.Context, d *deps.Deps) error {
 }
 
 func save(c *gin.Context, d *deps.Deps, data []byte, summary string) error {
-	if err := writeAtomic(path(d), data); err != nil {
+	p := path(d)
+	if err := writeAtomic(p, data); err != nil {
 		return err
 	}
 	site := d.Settings.Site()
-	site.IconVersion = time.Now().UnixMilli()
+	v := time.Now().UnixMilli()
+	if v <= site.IconVersion {
+		v = site.IconVersion + 1
+	}
+	site.IconVersion = v
 	err := d.Settings.SetSite(site)
+	iconMu.Lock()
+	if err == nil {
+		iconCache = &cachedIcon{
+			path:        p,
+			version:     v,
+			etag:        `"icon-` + strconv.FormatInt(v, 10) + `"`,
+			contentType: http.DetectContentType(data),
+			data:        bytes.Clone(data),
+		}
+	} else {
+		iconCache = nil
+	}
+	iconMu.Unlock()
 	audit.Record(c.Request.Context(), d.DB, audit.Entry{Action: "settings.icon", ResourceType: "settings", ResourceID: "site", Summary: summary, Err: err})
 	if err != nil {
 		return err
@@ -146,6 +219,9 @@ func reset(c *gin.Context, d *deps.Deps) error {
 	site := d.Settings.Site()
 	site.IconVersion = 0
 	err := d.Settings.SetSite(site)
+	iconMu.Lock()
+	iconCache = nil
+	iconMu.Unlock()
 	audit.Record(c.Request.Context(), d.DB, audit.Entry{Action: "settings.icon", ResourceType: "settings", ResourceID: "site", Summary: "恢复默认面板图标", Err: err})
 	if err != nil {
 		return err

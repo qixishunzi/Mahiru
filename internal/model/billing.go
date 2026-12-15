@@ -67,8 +67,8 @@ const (
 // UserEntitlement is a plan instance owned by a user.
 type UserEntitlement struct {
 	Base
-	UserID       string                     `gorm:"size:40;index" json:"user_id"`
-	PlanID       string                     `gorm:"size:40;index" json:"plan_id"`
+	UserID       string                     `gorm:"size:40;index;index:idx_ent_user_status,priority:1" json:"user_id"`
+	PlanID       string                     `gorm:"size:40;index;index:idx_ent_plan_status,priority:1" json:"plan_id"`
 	PlanVersion  int                        `json:"plan_version"`
 	Snapshot     JSON[PlanSnapshot]         `json:"snapshot"`
 	Priority     int                        `json:"priority"`
@@ -77,11 +77,11 @@ type UserEntitlement struct {
 	UsedUp       int64                      `json:"used_up"`
 	UsedDown     int64                      `json:"used_down"`
 	StartsAt     time.Time                  `json:"starts_at"`
-	ExpiresAt    *time.Time                 `gorm:"index" json:"expires_at"`
+	ExpiresAt    *time.Time                 `gorm:"index;index:idx_ent_status_exp,priority:2" json:"expires_at"`
 	Reset        JSON[ResetPolicy]          `json:"reset"`
 	NextResetAt  *time.Time                 `gorm:"index" json:"next_reset_at"`
 	LastResetAt  *time.Time                 `json:"last_reset_at"`
-	Status       string                     `gorm:"size:16;index" json:"status"`
+	Status       string                     `gorm:"size:16;index;index:idx_ent_user_status,priority:2;index:idx_ent_plan_status,priority:2;index:idx_ent_status_exp,priority:1" json:"status"`
 	Overrides    JSON[EntitlementOverrides] `json:"overrides"`
 	Remark       string                     `gorm:"size:512" json:"remark"`
 }
@@ -128,13 +128,13 @@ const (
 // note. Adjustments, resets and grants are one row each.
 type TrafficLedger struct {
 	ID            uint64    `gorm:"primaryKey;autoIncrement" json:"id"`
-	At            time.Time `gorm:"index;index:idx_ledger_user_at,priority:2" json:"at"`
+	At            time.Time `gorm:"index;index:idx_ledger_user_at,priority:2;index:idx_ledger_node_at,priority:2;index:idx_ledger_kind_at,priority:2" json:"at"`
 	UserID        string    `gorm:"size:40;index;index:idx_ledger_user_at,priority:1" json:"user_id"`
 	EntitlementID string    `gorm:"size:40;index" json:"entitlement_id"`
-	NodeID        string    `gorm:"size:40" json:"node_id"`
+	NodeID        string    `gorm:"size:40;index:idx_ledger_node_at,priority:1" json:"node_id"`
 	ServerID      string    `gorm:"size:40" json:"server_id"`
 	BatchID       string    `gorm:"size:128;index" json:"batch_id"`
-	Kind          string    `gorm:"size:16" json:"kind"`
+	Kind          string    `gorm:"size:16;index:idx_ledger_kind_at,priority:1" json:"kind"`
 	RawUp         int64     `json:"raw_up"`
 	RawDown       int64     `json:"raw_down"`
 	BilledUp      int64     `json:"billed_up"`
@@ -162,10 +162,10 @@ const (
 // TrafficAggregate is a time-bucketed counter.
 type TrafficAggregate struct {
 	ID     uint64    `gorm:"primaryKey;autoIncrement" json:"id"`
-	Bucket string    `gorm:"size:4;uniqueIndex:idx_agg" json:"bucket"` // hour | day
-	Dim    string    `gorm:"size:16;uniqueIndex:idx_agg" json:"dim"`
+	Bucket string    `gorm:"size:4;uniqueIndex:idx_agg;index:idx_agg_bdt,priority:1" json:"bucket"` // hour | day
+	Dim    string    `gorm:"size:16;uniqueIndex:idx_agg;index:idx_agg_bdt,priority:2" json:"dim"`
 	DimID  string    `gorm:"size:96;uniqueIndex:idx_agg" json:"dim_id"`
-	TS     time.Time `gorm:"uniqueIndex:idx_agg;index" json:"ts"`
+	TS     time.Time `gorm:"uniqueIndex:idx_agg;index;index:idx_agg_bdt,priority:3" json:"ts"`
 	Up     int64     `json:"up"`
 	Down   int64     `json:"down"`
 	Billed int64     `json:"billed"`
@@ -192,8 +192,8 @@ type TrafficMonitorRecord struct {
 // in one hour (UTC), as the node's server measured it (raw bytes).
 type TrafficIPRecord struct {
 	ID     uint64    `gorm:"primaryKey;autoIncrement" json:"id"`
-	Hour   time.Time `gorm:"uniqueIndex:idx_ipt;index" json:"hour"`
-	UserID string    `gorm:"size:40;uniqueIndex:idx_ipt;index" json:"user_id"`
+	Hour   time.Time `gorm:"uniqueIndex:idx_ipt;index;index:idx_ip_user_hour,priority:2" json:"hour"`
+	UserID string    `gorm:"size:40;uniqueIndex:idx_ipt;index;index:idx_ip_user_hour,priority:1" json:"user_id"`
 	NodeID string    `gorm:"size:40;uniqueIndex:idx_ipt" json:"node_id"`
 	IP     string    `gorm:"size:64;uniqueIndex:idx_ipt" json:"ip"`
 	Up     int64     `json:"up"`

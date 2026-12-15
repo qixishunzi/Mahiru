@@ -112,28 +112,33 @@ const overrides = computed<ResourceOverrides>(() => ({
       status: 'active',
     }),
   columnOrder: ['type', 'group_name'],
+  columns: {
+    name: { width: 180 },
+    type: { width: 104 },
+    group_name: { width: 120 },
+  },
   extraColumns: [
     { key: 'traffic', title: t('plan.columns.traffic'), width: 120, render: (r) => h('span', { class: 'num' }, trafficText(asPlan(r))) },
     { key: 'validity', title: t('plan.columns.validity'), width: 140, render: (r) => h('span', { class: 'num' }, validityText(asPlan(r))) },
     {
       key: 'reset',
       title: t('plan.columns.reset'),
-      minWidth: 150,
+      width: 180,
       render: (r) => h('span', { class: 'text-ink-2' }, describeReset(asPlan(r).reset as ResetPolicy, tr)),
     },
     {
       key: 'speed',
       title: t('plan.columns.speed'),
-      minWidth: 150,
+      width: 190,
       render: (r) => h('span', { class: 'num text-ink-2' }, speedText(asPlan(r))),
     },
     {
       key: 'ratio',
       title: t('plan.columns.ratio'),
-      width: 80,
+      width: 88,
       render: (r) => h('span', { class: 'num' }, formatRatio(asPlan(r).ratio_num, asPlan(r).ratio_den)),
     },
-    { key: 'status', title: t('fields.status'), width: 100, render: (r) => h(StatusTag, { value: asPlan(r).status, field: 'status' }) },
+    { key: 'status', title: t('fields.status'), width: 104, render: (r) => h(StatusTag, { value: asPlan(r).status, field: 'status' }) },
   ],
   rowActions: [{ key: 'sync', label: t('plan.sync'), icon: RefreshCw, perm: 'plans:write', handler: (row) => openSync(row) }],
   form: {

@@ -91,12 +91,17 @@ const tiles = computed<{ part: Part | 'iface'; help?: string }[]>(() => [
 </script>
 
 <template>
-  <div class="flex flex-col gap-3">
+  <div class="flex flex-col gap-4">
     <ReportRange v-model="range" />
     <AsyncState :loading="rep.loading.value && !data" :error="rep.error.value" @retry="rep.run">
       <template v-if="data && total">
-        <div class="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-          <div v-for="tile in tiles" :key="tile.part" class="m-panel flex min-w-0 flex-col gap-1 px-3.5 py-3">
+        <div class="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+          <div
+            v-for="tile in tiles"
+            :key="tile.part"
+            class="m-panel flex min-w-0 flex-col gap-1.5 px-4 py-3.5"
+            :class="tile.part === 'iface' ? 'col-span-2 lg:col-span-2' : ''"
+          >
             <span class="flex items-center gap-1.5 text-[12.5px] text-ink-3">
               <span v-if="tile.part !== 'iface'" class="h-2.5 w-2.5 flex-none rounded-sm" :style="{ background: partColor(ui.themeMode, tile.part) }" />
               <FieldLabel :text="tile.part === 'iface' ? t('rpt.ifaceRange') : t(`rpt.part.${tile.part}`)" :help="tile.help" />
@@ -106,15 +111,15 @@ const tiles = computed<{ part: Part | 'iface'; help?: string }[]>(() => [
               tile.part === 'iface' ? t('rpt.dailyAvg', { v: fmt(total.iface / days) }) : share(total[tile.part], total.iface)
             }}</span>
           </div>
-          <div class="m-panel flex min-w-0 flex-col gap-1 px-3.5 py-3">
+          <div class="m-panel flex min-w-0 flex-col gap-1.5 px-4 py-3.5">
             <span class="text-[12.5px] text-ink-3">{{ t('rpt.balance') }}</span>
             <span class="num text-[20px] font-semibold leading-tight text-ink">{{ quota.n ? fmt(quota.left) : '—' }}</span>
             <span class="text-[12px] text-ink-3">{{ quota.n ? t('rpt.balanceHint', { n: quota.n }) : t('rpt.noQuota') }}</span>
           </div>
         </div>
 
-        <section class="m-panel p-4">
-          <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <section class="m-panel p-5">
+          <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <span class="text-[14px] font-semibold text-ink">{{ t('rpt.daily') }}</span>
               <span class="ml-2 text-[12px] text-ink-3">{{ t('rpt.dailyHint') }}</span>
@@ -127,9 +132,9 @@ const tiles = computed<{ part: Part | 'iface'; help?: string }[]>(() => [
           <LazyChart v-if="dailyOption" :option="dailyOption" height="260px" />
         </section>
 
-        <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
-          <section class="m-panel p-4">
-            <div class="mb-2 text-[14px] font-semibold text-ink">{{ t('rpt.composition') }}</div>
+        <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <section class="m-panel p-5">
+            <div class="mb-3 text-[14px] font-semibold text-ink">{{ t('rpt.composition') }}</div>
             <div class="flex items-center gap-4">
               <div class="relative w-[150px] flex-none">
                 <LazyChart v-if="donut" :option="donut" height="150px" />
@@ -149,20 +154,20 @@ const tiles = computed<{ part: Part | 'iface'; help?: string }[]>(() => [
               </ul>
             </div>
           </section>
-          <section class="m-panel p-4">
-            <div class="mb-2 text-[14px] font-semibold text-ink">{{ t('rpt.topServers') }}</div>
+          <section class="m-panel p-5">
+            <div class="mb-3 text-[14px] font-semibold text-ink">{{ t('rpt.topServers') }}</div>
             <RankList :items="topServers.map((s) => ({ id: s.id, name: s.name, value: s.parts.iface }))" :total="total.iface" @pick="(id) => show(data!.servers.find((s) => s.id === id)!)" />
           </section>
         </div>
 
         <section class="m-panel overflow-hidden">
-          <div class="px-4 pt-4">
+          <div class="px-5 pt-5">
             <div class="text-[14px] font-semibold text-ink">{{ t('rpt.serverTable') }}</div>
             <div class="text-[12px] text-ink-3">{{ t('rpt.serverTableHint') }}</div>
           </div>
           <ul class="mt-2 divide-y divide-line">
             <li v-for="s in data.servers" :key="s.id">
-              <button type="button" class="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-surface-2" @click="show(s)">
+              <button type="button" class="flex w-full items-center gap-3 px-5 py-3 text-left hover:bg-surface-2" @click="show(s)">
                 <span class="min-w-0 flex-1">
                   <span class="block truncate text-[13px] font-medium text-ink">{{ s.name }}</span>
                   <span v-if="s.deleted" class="text-[11.5px] text-ink-3">{{ t('rpt.deleted') }}</span>

@@ -17,7 +17,7 @@ defineProps<{
   <component
     :is="to ? RouterLink : 'div'"
     :to="to"
-    class="m-stat group m-panel flex min-w-0 flex-col gap-1.5 px-4 py-3.5"
+    class="m-stat group m-panel flex min-w-0 flex-col gap-2 px-5 py-4"
     :class="to ? 'm-stat--link' : ''"
   >
     <div class="flex items-center justify-between gap-2">

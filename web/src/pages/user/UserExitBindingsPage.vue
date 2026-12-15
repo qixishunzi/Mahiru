@@ -162,6 +162,7 @@ const columns = computed<DataTableColumns<UserExitBinding>>(() => [
           <NDataTable
             size="small"
             :bordered="false"
+            :class="{ 'm-no-thead': isMobile }"
             :columns="isMobile ? stackColumns(columns) : columns"
             :data="exits.data.value ?? []"
             :row-key="(x: UserExitBinding) => x.id"

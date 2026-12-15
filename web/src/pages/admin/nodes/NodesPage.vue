@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, h, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { NInput, NSpin, NTag, NTooltip } from 'naive-ui'
@@ -14,12 +14,6 @@ import ResourcePage from '@/components/resource/ResourcePage.vue'
 import RefSelect from '@/components/resource/RefSelect.vue'
 import RefLink from '@/components/common/RefLink.vue'
 import StatusTag from '@/components/common/StatusTag.vue'
-import NodeShareDialog from '@/components/network/NodeShareDialog.vue'
-import NodeExitDialog from '@/components/network/NodeExitDialog.vue'
-import RelayNodeDialog from '@/components/network/RelayNodeDialog.vue'
-import NodeWizard from '@/components/network/NodeWizard.vue'
-import NodeDrawer from '@/components/network/NodeDrawer.vue'
-import NodeSpeedWorkbench from '@/components/network/NodeSpeedWorkbench.vue'
 import NodeCard from '@/components/network/NodeCard.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { isRunning, openWorkbench, workbench } from '@/components/network/useSpeedWorkbench'
@@ -27,6 +21,13 @@ import { countryFlag, protocolDetail, protocolName, ratioPair } from '@/componen
 import { isInboundNode, nodeFormOverrides } from '@/components/network/nodeForm'
 import { promptValue } from '@/components/network/prompt'
 import type { ResourceOverrides, ResourcePageContext } from '@/components/resource/types'
+
+const NodeShareDialog = defineAsyncComponent(() => import('@/components/network/NodeShareDialog.vue'))
+const NodeExitDialog = defineAsyncComponent(() => import('@/components/network/NodeExitDialog.vue'))
+const RelayNodeDialog = defineAsyncComponent(() => import('@/components/network/RelayNodeDialog.vue'))
+const NodeWizard = defineAsyncComponent(() => import('@/components/network/NodeWizard.vue'))
+const NodeDrawer = defineAsyncComponent(() => import('@/components/network/NodeDrawer.vue'))
+const NodeSpeedWorkbench = defineAsyncComponent(() => import('@/components/network/NodeSpeedWorkbench.vue'))
 
 // Nodes offered to users. "New node" is a wizard that also configures the
 // inbound (server, protocol, transport/security, port). URL parameters:
@@ -118,6 +119,18 @@ const drawerTab = computed(() => (typeof route.query.ntab === 'string' ? route.q
 const shareShow = ref(false)
 const subShow = ref(false)
 const current = shallowRef<Node | null>(null)
+const wizardMounted = ref(false)
+const drawerMounted = ref(false)
+const shareMounted = ref(false)
+const subMounted = ref(false)
+const relayMounted = ref(false)
+const workbenchMounted = ref(false)
+watch(wizardShow, (v) => { if (v) wizardMounted.value = true }, { immediate: true })
+watch(drawerId, (v) => { if (v) drawerMounted.value = true }, { immediate: true })
+watch(shareShow, (v) => { if (v) shareMounted.value = true })
+watch(subShow, (v) => { if (v) subMounted.value = true })
+watch(relayShow, (v) => { if (v) relayMounted.value = true })
+watch(() => workbench.show, (v) => { if (v) workbenchMounted.value = true }, { immediate: true })
 function open(kind: 'share' | 'sub', row: ResourceRow | Node) {
   current.value = row as Node
   if (kind === 'share') shareShow.value = true
@@ -208,7 +221,7 @@ function protocolCell(row: ResourceRow) {
   const sub = !!n.parent_node_id
   return h('span', { class: 'flex min-w-0 flex-col gap-0.5' }, [
     line,
-    h('span', { class: ['truncate text-[11.5px]', sub ? 'text-[#5b5bd6]' : 'text-[#0f8a8a]'], title: n.exit_name }, `${sub ? '↳' : '⇢'} ${n.exit_name}`),
+    h('span', { class: ['truncate text-[11.5px]', sub ? 'text-info' : 'text-ok'], title: n.exit_name }, `${sub ? '↳' : '⇢'} ${n.exit_name}`),
   ])
 }
 
@@ -239,11 +252,11 @@ const overrides = computed<ResourceOverrides>(() => ({
     name: { width: 250, render: nameCell },
     host: {
       title: t('node.address'),
-      width: 170,
+      width: 210,
       render: (row) => {
         const n = asNode(row)
         const c = n.connect
-        if (c) return h('span', { class: 'mono text-[12px]' }, c)
+        if (c) return h('span', { class: 'mono block truncate text-[12px]', title: c }, c)
         if (n.enabled !== false && (n.inbound_id || n.server_id)) {
           return h(
             NTooltip,
@@ -263,10 +276,10 @@ const overrides = computed<ResourceOverrides>(() => ({
       },
     },
     server_id: { width: 150 },
-    latency_ms: { width: 80, render: latencyCell },
-    enabled: { width: 76 },
+    latency_ms: { width: 96, render: latencyCell },
+    enabled: { width: 88 },
   },
-  extraColumns: [{ key: 'protocol', title: t('fields.protocol'), after: 'name', width: 140, render: protocolCell }],
+  extraColumns: [{ key: 'protocol', title: t('fields.protocol'), after: 'name', minWidth: 220, render: protocolCell }],
   toolbarActions: [
     { key: 'speed', label: t('nspd.title'), icon: Gauge, perm: 'speedtests:write', handler: () => openWorkbench() },
     { key: 'custom', label: t('nodew.customNode'), icon: Layers, perm: 'nodes:write', handler: (ctx) => ctx.openCreate({ type: 'relay' }) },
@@ -389,8 +402,9 @@ function reload() {
       </template>
     </ResourcePage>
 
-    <NodeWizard v-model:show="wizardShow" :server-id="wizardServer" :inbound-id="wizardInbound" @saved="reload" />
+    <NodeWizard v-if="wizardMounted" v-model:show="wizardShow" :server-id="wizardServer" :inbound-id="wizardInbound" @saved="reload" />
     <NodeDrawer
+      v-if="drawerMounted"
       :show="!!drawerId"
       :node-id="drawerId"
       :tab="drawerTab"
@@ -400,9 +414,9 @@ function reload() {
       @clone="cloneSafely"
       @changed="reload"
     />
-    <NodeShareDialog v-model:show="shareShow" :node="current" />
-    <NodeSpeedWorkbench />
-    <NodeExitDialog v-model:show="subShow" :node="current" @saved="reload" />
-    <RelayNodeDialog v-model:show="relayShow" :landing-id="relayLanding" @created="reload" />
+    <NodeShareDialog v-if="shareMounted" v-model:show="shareShow" :node="current" />
+    <NodeSpeedWorkbench v-if="workbenchMounted" />
+    <NodeExitDialog v-if="subMounted" v-model:show="subShow" :node="current" @saved="reload" />
+    <RelayNodeDialog v-if="relayMounted" v-model:show="relayShow" :landing-id="relayLanding" @created="reload" />
   </div>
 </template>

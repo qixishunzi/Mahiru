@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, h, ref, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NDropdown, NSelect } from 'naive-ui'
-import { ArrowRight, CircleAlert, Layers, Plus, Server, Trash2 } from '@lucide/vue'
+import { NButton, NDropdown, NSelect, type DropdownOption } from 'naive-ui'
+import { ArrowRight, CircleAlert, Layers, LogIn, LogOut, Plus, Repeat, Server, Trash2 } from '@lucide/vue'
 import type { ChainGraph, ChainNode, ChainNodeKind } from '@/api/types'
 import { addNodeToStage, canConnect, formToGraph, graphToForm, LAYER_GAP_X, NODE_GAP_Y, type ChainFormModel } from '@/utils/chainGraph'
 import { enumLabel } from '@/utils/labels'
@@ -71,11 +71,16 @@ function addStage() {
   if (added) emit('select', 'node', added.id)
 }
 
-function kindsFor(index: number): ChainNodeKind[] {
+const KIND_ICON: Record<ChainNodeKind, Component> = {
+  entry: LogIn,
+  relay: Repeat,
+  exit: LogOut,
+}
+
+function kindsFor(index: number): DropdownOption[] {
   const last = form.value.stages.length - 1
-  if (index === 0) return ['entry', 'relay']
-  if (index === last) return ['exit', 'relay']
-  return ['relay', 'exit']
+  const kinds: ChainNodeKind[] = index === 0 ? ['entry', 'relay'] : index === last ? ['exit', 'relay'] : ['relay', 'exit']
+  return kinds.map((k) => ({ key: k, label: enumLabel(k), icon: () => h(KIND_ICON[k], { size: 15 }) }))
 }
 
 const linkFrom = ref<string | null>(null)
@@ -128,7 +133,7 @@ function exitText(n: ChainNode): { res: string; id: string } | string {
           <NDropdown
             v-if="!readonly"
             trigger="click"
-            :options="kindsFor(si).map((k) => ({ key: k, label: enumLabel(k) }))"
+            :options="kindsFor(si)"
             @select="(k: ChainNodeKind) => addToStage(si, k)"
           >
             <NButton size="tiny" quaternary>

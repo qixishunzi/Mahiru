@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { NButton, NInput } from 'naive-ui'
@@ -8,18 +8,19 @@ import { useAuthStore } from '@/stores/auth'
 import { usePolling } from '@/composables/useAsync'
 import PageHeader from '@/components/common/PageHeader.vue'
 import AsyncState from '@/components/common/AsyncState.vue'
-import ResourcePage from '@/components/resource/ResourcePage.vue'
 import ViewTabs from '@/components/ops/ViewTabs.vue'
 import ServerCard from '@/components/servers/ServerCard.vue'
-import ServerDrawer from '@/components/servers/ServerDrawer.vue'
-import AddServerDialog from '@/components/servers/AddServerDialog.vue'
-import ServerTable from '@/components/servers/ServerTable.vue'
 import { useServerFleet } from '@/components/servers/useServerFleet'
 import ViewToggle from '@/components/common/ViewToggle.vue'
 import { useViewMode } from '@/composables/useViewMode'
 import { useHideAddresses } from '@/composables/useHideAddresses'
 import { countByStatus, filterCards, type StatusFilter } from '@/components/servers/serverCard'
-import AgentUpgradeDialog from '@/components/servers/AgentUpgradeDialog.vue'
+
+const ResourcePage = defineAsyncComponent(() => import('@/components/resource/ResourcePage.vue'))
+const ServerDrawer = defineAsyncComponent(() => import('@/components/servers/ServerDrawer.vue'))
+const AddServerDialog = defineAsyncComponent(() => import('@/components/servers/AddServerDialog.vue'))
+const ServerTable = defineAsyncComponent(() => import('@/components/servers/ServerTable.vue'))
+const AgentUpgradeDialog = defineAsyncComponent(() => import('@/components/servers/AgentUpgradeDialog.vue'))
 
 // Servers as live cards (former monitoring page); a card opens the server
 // drawer. `?server=<id>` (and `&stab=<tab>`) deep-link to a drawer.
@@ -42,7 +43,7 @@ const views = computed(() => [
   { name: 'servers', label: t('srv.tabServers') },
   { name: 'groups', label: t('srv.tabGroups') },
 ])
-const table = ref<InstanceType<typeof ServerTable> | null>(null)
+const table = ref<{ reload: () => void } | null>(null)
 function setView(v: string) {
   void router.replace({ query: v === 'servers' ? {} : { tab: v } })
 }
@@ -118,6 +119,18 @@ function onDrawerTab(v: string) {
 }
 
 const addShow = ref(false)
+const drawerMounted = ref(false)
+const upgradeMounted = ref(false)
+const addMounted = ref(false)
+watch(openId, (v) => {
+  if (v) drawerMounted.value = true
+}, { immediate: true })
+watch(upgradeShow, (v) => {
+  if (v) upgradeMounted.value = true
+})
+watch(addShow, (v) => {
+  if (v) addMounted.value = true
+})
 function onChanged() {
   void fleet.load()
   void table.value?.reload()
@@ -188,7 +201,7 @@ function onChanged() {
         path="/api/v1/admin/servers"
         @retry="fleet.load"
       >
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <ServerCard
             v-for="c in shown"
             :key="c.id"
@@ -206,6 +219,7 @@ function onChanged() {
     <ResourcePage v-else resource="server-groups" embedded />
 
     <ServerDrawer
+      v-if="drawerMounted"
       :show="!!openId"
       :server-id="openId"
       :tab="drawerTab"
@@ -213,7 +227,13 @@ function onChanged() {
       @update:tab="onDrawerTab"
       @changed="onChanged"
     />
-    <AgentUpgradeDialog v-model:show="upgradeShow" :cards="fleet.cards.value" :preselect="upgradePick" @finished="fleet.load" />
-    <AddServerDialog v-model:show="addShow" @created="onChanged" />
+    <AgentUpgradeDialog
+      v-if="upgradeMounted"
+      v-model:show="upgradeShow"
+      :cards="fleet.cards.value"
+      :preselect="upgradePick"
+      @finished="fleet.load"
+    />
+    <AddServerDialog v-if="addMounted" v-model:show="addShow" @created="onChanged" />
   </div>
 </template>

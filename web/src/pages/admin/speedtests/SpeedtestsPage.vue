@@ -110,7 +110,7 @@ watch(
 
 function targetCell(r: SpeedtestResult) {
   const res = speedTargetResource(r.target_kind)
-  return h('div', { class: 'flex min-w-0 flex-col leading-tight' }, [
+  return h('div', { class: 'flex min-w-0 flex-col gap-0.5 leading-snug' }, [
     res && r.target_id ? h(RefLink, { resource: res, id: r.target_id }) : h('span', { class: 'mono text-[12px]' }, r.target_id || '—'),
     h('span', { class: 'text-[11px] text-ink-3' }, speedTargetKindLabel(r.target_kind)),
   ])
@@ -126,46 +126,46 @@ const columns = computed<DataTableColumns<SpeedtestResult>>(() => {
     {
       key: 'server_id',
       title: t('task.server'),
-      width: 120,
+      width: 132,
       ellipsis: { tooltip: true },
       render: (r) => (r.server_id ? h(RefLink, { resource: 'servers', id: r.server_id }) : h('span', t('nspd.panelSource'))),
     },
-    { key: 'target', title: t('spd.target'), width: 140, render: targetCell },
+    { key: 'target', title: t('spd.target'), width: 152, render: targetCell },
     {
       key: 'ok',
       title: t('spd.ok'),
-      width: 78,
+      width: 96,
       render: (r) => h(StatusTag, { value: r.ok ? 'succeeded' : 'failed' }),
     },
-    { key: 'latency_ms', title: t('spd.latency'), width: 78, render: (r) => num(r.latency_ms, formatLatency) },
+    { key: 'latency_ms', title: t('spd.latency'), width: 88, render: (r) => num(r.latency_ms, formatLatency) },
   ]
   if (hasJitter.value) {
-    cols.push({ key: 'jitter_ms', title: t('spd.jitter'), width: 74, render: (r) => num(r.jitter_ms, formatLatency) })
+    cols.push({ key: 'jitter_ms', title: t('spd.jitter'), width: 82, render: (r) => num(r.jitter_ms, formatLatency) })
   }
   cols.push(
     {
       key: 'loss_pct',
       title: t('spd.loss'),
-      width: 70,
+      width: 78,
       render: (r) => h('span', { class: 'num' }, r.ok || r.loss_pct ? formatPercent(r.loss_pct) : '—'),
     },
-    { key: 'down_bps', title: t('spd.down'), width: 96, render: (r) => num(r.down_bps, formatBits) },
+    { key: 'down_bps', title: t('spd.down'), width: 104, render: (r) => num(r.down_bps, formatBits) },
   )
   if (hasUpload.value) {
-    cols.push({ key: 'up_bps', title: t('spd.up'), width: 96, render: (r) => num(r.up_bps ?? 0, formatBits) })
+    cols.push({ key: 'up_bps', title: t('spd.up'), width: 104, render: (r) => num(r.up_bps ?? 0, formatBits) })
   }
   cols.push(
     {
       key: 'egress_ip',
       title: t('spd.egress'),
-      width: 124,
+      width: 132,
       ellipsis: { tooltip: true },
       render: (r) => h('span', { class: 'mono text-[12px]' }, r.egress_ip || '—'),
     },
     {
       key: 'asn',
       title: t('spd.asn'),
-      width: 112,
+      width: 120,
       ellipsis: { tooltip: true },
       render: (r) => {
         const asn = r.asn || (r.detail?.asn != null ? String(r.detail.asn) : '')
@@ -173,13 +173,13 @@ const columns = computed<DataTableColumns<SpeedtestResult>>(() => {
         return h('span', { class: 'text-[12px]' }, [asn || '—', country ? ` · ${country}` : ''])
       },
     },
-    { key: 'at', title: t('spd.at'), width: 110, render: (r) => h(TimeText, { value: r.at }) },
+    { key: 'at', title: t('spd.at'), width: 120, render: (r) => h(TimeText, { value: r.at }) },
     {
       key: 'error',
       title: t('spd.error'),
       minWidth: 160,
       render: (r) =>
-        r.error ? h('span', { class: 'block max-w-[240px] truncate text-bad', title: r.error }, r.error) : h('span', { class: 'text-ink-3' }, '—'),
+        r.error ? h('span', { class: 'block truncate text-bad', title: r.error }, r.error) : h('span', { class: 'text-ink-3' }, '—'),
     },
   )
   return cols
@@ -198,7 +198,7 @@ const tasksPath = computed(() => (useResource.value ? '/api/v1/admin/speedtest-t
       </NButton>
     </PageHeader>
 
-    <div class="grid grid-cols-1 gap-4 xl:grid-cols-[340px_minmax(0,1fr)]">
+    <div class="grid grid-cols-1 gap-4 xl:grid-cols-[300px_minmax(0,1fr)]">
       <section class="m-panel min-w-0 self-start overflow-hidden">
         <div class="border-b border-line px-4 py-3 text-[13.5px] font-semibold">{{ t('spd.tasks') }}</div>
         <AsyncState
@@ -275,10 +275,11 @@ const tasksPath = computed(() => (useResource.value ? '/api/v1/admin/speedtest-t
           <NDataTable
             size="small"
             :bordered="false"
+            :class="{ 'm-no-thead': isMobile }"
             :columns="isMobile ? stackColumns(columns) : columns"
             :data="resultRows"
             :row-key="(r: SpeedtestResult) => r.id"
-            :scroll-x="isMobile ? undefined : 1120"
+            :scroll-x="isMobile ? undefined : 1220"
             table-layout="fixed"
             :max-height="560"
           />

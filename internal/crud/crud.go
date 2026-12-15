@@ -99,6 +99,7 @@ type Resource[T any] struct {
 	References   func(db *gorm.DB, id string) ([]httpx.Reference, error)
 	Scope        func(c *Ctx, q *gorm.DB) *gorm.DB
 	Present      func(c *Ctx, obj *T) any
+	PresentMany  func(c *Ctx, items []T) []any
 	Batch        map[string]func(c *Ctx, ids []string, payload json.RawMessage) (any, error)
 	Summary      func(obj *T) string
 }
@@ -350,9 +351,17 @@ func (e *engine[T]) list(c *gin.Context) error {
 	if err := q.Order(order).Offset((page - 1) * size).Limit(size).Find(&items).Error; err != nil {
 		return err
 	}
-	out := make([]any, len(items))
-	for i := range items {
-		out[i] = e.present(cx, &items[i])
+	var out []any
+	if e.r.PresentMany != nil {
+		out = e.r.PresentMany(cx, items)
+		if out == nil {
+			out = []any{}
+		}
+	} else {
+		out = make([]any, len(items))
+		for i := range items {
+			out[i] = e.present(cx, &items[i])
+		}
 	}
 	httpx.List(c, out, httpx.Meta{Page: page, PageSize: size, Total: total})
 	return nil

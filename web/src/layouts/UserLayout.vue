@@ -222,7 +222,7 @@ const siteName = computed(() => system.info?.name || t('app.brand'))
         </div>
       </header>
       <main class="flex-1">
-        <div class="mx-auto w-full max-w-[1120px] px-4 py-5 md:px-6 md:py-6">
+        <div class="mx-auto w-full max-w-[1280px] px-4 py-5 md:px-7 md:py-6">
           <RouterView v-slot="{ Component: page }">
             <component :is="page" :key="route.path" />
           </RouterView>

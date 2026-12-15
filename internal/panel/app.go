@@ -229,7 +229,7 @@ func (a *App) buildRouter() error {
 		}
 		c.JSON(200, gin.H{"status": "ready"})
 	})
-	api := e.Group("/api/v1", httpx.BodyLimit(8<<20))
+	api := e.Group("/api/v1", httpx.BodyLimit(8<<20), gzipMiddleware())
 	admin := api.Group("/admin", a.Auth.RequireAdmin())
 	user := api.Group("/user", a.Auth.RequireUser())
 	a.Engine = e

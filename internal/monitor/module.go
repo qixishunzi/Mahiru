@@ -142,42 +142,80 @@ func (m *module) summary(c *gin.Context) error {
 	db := m.d.DB
 	now := time.Now().UTC()
 	out := gin.H{}
-	cnt := func(q func() int64) int64 { return q() }
-	count := func(mdl any, where string, args ...any) int64 {
-		var n int64
-		q := db.Model(mdl)
-		if where != "" {
-			q = q.Where(where, args...)
-		}
-		q.Count(&n)
-		return n
+
+	// Collapse per-status COUNT(*) queries into single-pass conditional aggregations.
+	var uCnt struct {
+		Total    int64
+		Active   int64
+		Disabled int64
+		Banned   int64
 	}
-	// users: status + entitlement derived states
-	var expiredUsers, exhaustedUsers int64
-	db.Raw(`SELECT COUNT(DISTINCT u.id) FROM users u WHERE u.status = 'active' AND NOT EXISTS
-		(SELECT 1 FROM user_entitlements e WHERE e.user_id = u.id AND e.status IN ('active','pending')) AND EXISTS
-		(SELECT 1 FROM user_entitlements e2 WHERE e2.user_id = u.id AND e2.status = 'expired')`).Scan(&expiredUsers)
-	db.Raw(`SELECT COUNT(DISTINCT u.id) FROM users u WHERE u.status = 'active' AND NOT EXISTS
-		(SELECT 1 FROM user_entitlements e WHERE e.user_id = u.id AND e.status IN ('active','pending')) AND EXISTS
-		(SELECT 1 FROM user_entitlements e2 WHERE e2.user_id = u.id AND e2.status = 'exhausted')`).Scan(&exhaustedUsers)
-	out["users"] = gin.H{"total": count(&model.User{}, ""), "active": count(&model.User{}, "status = ?", "active"),
-		"disabled": count(&model.User{}, "status = ?", "disabled"), "banned": count(&model.User{}, "status = ?", "banned"),
-		"expired": expiredUsers, "exhausted": exhaustedUsers}
-	out["servers"] = gin.H{"total": count(&model.Server{}, ""), "online": count(&model.Server{}, "status = ?", "online"),
-		"offline": count(&model.Server{}, "status = ?", "offline"), "pending": count(&model.Server{}, "status = ?", "pending"),
-		"error":       count(&model.Server{}, "status = ? OR (last_apply_error <> '' AND last_apply_error IS NOT NULL)", "error"),
-		"maintenance": count(&model.Server{}, "maintenance = ?", true)}
-	out["nodes"] = gin.H{"total": count(&model.Node{}, ""), "available": count(&model.Node{}, "enabled = ? AND maintenance = ? AND health <> ?", true, false, "unhealthy"),
-		"unhealthy": count(&model.Node{}, "health = ?", "unhealthy"), "maintenance": count(&model.Node{}, "maintenance = ?", true)}
-	out["chains"] = gin.H{"total": count(&model.ForwardChain{}, ""), "active": count(&model.ForwardChain{}, "status = ?", model.ChainActive),
-		"failed": count(&model.ForwardChain{}, "status IN ?", []string{model.ChainPartialFail, model.ChainError})}
-	_ = cnt
-	// live rates from heartbeats (users' proxy traffic)
+	db.Model(&model.User{}).Select(`
+		COUNT(*) AS total,
+		COALESCE(SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END), 0) AS active,
+		COALESCE(SUM(CASE WHEN status = 'disabled' THEN 1 ELSE 0 END), 0) AS disabled,
+		COALESCE(SUM(CASE WHEN status = 'banned' THEN 1 ELSE 0 END), 0) AS banned
+	`).Scan(&uCnt)
+	var entState struct {
+		Expired   int64
+		Exhausted int64
+	}
+	db.Raw(`SELECT
+		COALESCE(SUM(CASE WHEN EXISTS (SELECT 1 FROM user_entitlements e2 WHERE e2.user_id = u.id AND e2.status = 'expired') THEN 1 ELSE 0 END), 0) AS expired,
+		COALESCE(SUM(CASE WHEN EXISTS (SELECT 1 FROM user_entitlements e2 WHERE e2.user_id = u.id AND e2.status = 'exhausted') THEN 1 ELSE 0 END), 0) AS exhausted
+		FROM users u WHERE u.status = 'active' AND NOT EXISTS
+		(SELECT 1 FROM user_entitlements e WHERE e.user_id = u.id AND e.status IN ('active','pending'))`).Scan(&entState)
+	out["users"] = gin.H{"total": uCnt.Total, "active": uCnt.Active, "disabled": uCnt.Disabled, "banned": uCnt.Banned,
+		"expired": entState.Expired, "exhausted": entState.Exhausted}
+
+	var nCnt struct {
+		Total       int64
+		Available   int64
+		Unhealthy   int64
+		Maintenance int64
+	}
+	db.Model(&model.Node{}).Select(`
+		COUNT(*) AS total,
+		COALESCE(SUM(CASE WHEN enabled = ? AND maintenance = ? AND health <> 'unhealthy' THEN 1 ELSE 0 END), 0) AS available,
+		COALESCE(SUM(CASE WHEN health = 'unhealthy' THEN 1 ELSE 0 END), 0) AS unhealthy,
+		COALESCE(SUM(CASE WHEN maintenance = ? THEN 1 ELSE 0 END), 0) AS maintenance
+	`, true, false, true).Scan(&nCnt)
+	out["nodes"] = gin.H{"total": nCnt.Total, "available": nCnt.Available, "unhealthy": nCnt.Unhealthy, "maintenance": nCnt.Maintenance}
+
+	var cCnt struct {
+		Total  int64
+		Active int64
+		Failed int64
+	}
+	db.Model(&model.ForwardChain{}).Select(`
+		COUNT(*) AS total,
+		COALESCE(SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), 0) AS active,
+		COALESCE(SUM(CASE WHEN status IN (?, ?) THEN 1 ELSE 0 END), 0) AS failed
+	`, model.ChainActive, model.ChainPartialFail, model.ChainError).Scan(&cCnt)
+	out["chains"] = gin.H{"total": cCnt.Total, "active": cCnt.Active, "failed": cCnt.Failed}
+
+	// Single servers query feeds server counts, resources, live rates, server_quota and online.
 	var servers []model.Server
-	db.Select("id", "name", "status", "last_metrics").Order("name").Find(&servers)
+	db.Select("id", "name", "status", "maintenance", "last_apply_error", "monthly_quota_bytes", "quota_used_bytes", "quota_mode", "quota_reset_day", "last_metrics").
+		Order("name").Find(&servers)
+	var srvOnline, srvOffline, srvPending, srvErr, srvMaint int64
 	var rateUp, rateDown int64
 	var resources []gin.H
 	for _, s := range servers {
+		switch s.Status {
+		case model.ServerOnline:
+			srvOnline++
+		case model.ServerOffline:
+			srvOffline++
+		case model.ServerPending:
+			srvPending++
+		}
+		if s.Status == model.ServerError || s.LastApplyError != "" {
+			srvErr++
+		}
+		if s.Maintenance {
+			srvMaint++
+		}
 		lm := s.LastMetrics.V
 		r := gin.H{"server_id": s.ID, "name": s.Name, "status": s.Status}
 		if lm != nil && s.Status == model.ServerOnline {
@@ -212,6 +250,8 @@ func (m *module) summary(c *gin.Context) error {
 		}
 		resources = append(resources, r)
 	}
+	out["servers"] = gin.H{"total": int64(len(servers)), "online": srvOnline, "offline": srvOffline, "pending": srvPending,
+		"error": srvErr, "maintenance": srvMaint}
 	out["resources"] = resources
 	dayStart, monthStart := clock.DayStart(now), clock.MonthStart(now) // the panel's calendar (site time zone)
 	today := m.sumAgg("day", model.DimTotal, "all", dayStart, now.Add(time.Hour))
@@ -228,27 +268,30 @@ func (m *module) summary(c *gin.Context) error {
 	}
 	out["traffic"] = gin.H{"rate_up": rateUp, "rate_down": rateDown, "today_up": today.Up, "today_down": today.Down,
 		"month_up": month.Up, "month_down": month.Down, "total_up": total.Up, "total_down": total.Down}
-	from := now.Add(-24 * time.Hour)
-	if r := c.Query("range"); r == "7d" {
-		from = now.Add(-7 * 24 * time.Hour)
-	} else if r == "30d" {
-		from = now.Add(-30 * 24 * time.Hour)
+	lite := c.Query("lite") == "1" || strings.EqualFold(c.Query("lite"), "true")
+	if !lite {
+		from := now.Add(-24 * time.Hour)
+		if r := c.Query("range"); r == "7d" {
+			from = now.Add(-7 * 24 * time.Hour)
+		} else if r == "30d" {
+			from = now.Add(-30 * 24 * time.Hour)
+		}
+		top := gin.H{}
+		for key, dim := range map[string]string{"users": model.DimUser, "nodes": model.DimNode, "servers": model.DimServer,
+			"outbounds": model.DimOutbound, "chains": model.DimChain} {
+			top[key] = m.topRows(dim, from, now, 10)
+		}
+		out["top"] = top
+		totals := gin.H{}
+		for key, dim := range map[string]string{"users": model.DimUser, "nodes": model.DimNode, "servers": model.DimServer,
+			"outbounds": model.DimOutbound, "chains": model.DimChain} {
+			totals[key] = dimTotal(db, dim, from, now)
+		}
+		out["top_totals"] = totals
 	}
-	top := gin.H{}
-	for key, dim := range map[string]string{"users": model.DimUser, "nodes": model.DimNode, "servers": model.DimServer,
-		"outbounds": model.DimOutbound, "chains": model.DimChain} {
-		top[key] = m.topRows(dim, from, now, 10)
-	}
-	out["top"] = top
-	totals := gin.H{}
-	for key, dim := range map[string]string{"users": model.DimUser, "nodes": model.DimNode, "servers": model.DimServer,
-		"outbounds": model.DimOutbound, "chains": model.DimChain} {
-		totals[key] = dimTotal(db, dim, from, now)
-	}
-	out["top_totals"] = totals
 	out["daily"] = dailyTraffic(db, now, 30)
-	out["server_quota"] = serverQuotas(db, now)
-	online := onlineUsers(db)
+	out["server_quota"] = serverQuotasFrom(servers, now)
+	online := onlineUsersFrom(servers)
 	devices := 0
 	for _, n := range online {
 		devices += n
@@ -272,9 +315,11 @@ func (m *module) summary(c *gin.Context) error {
 		expiring = append(expiring, gin.H{"kind": "entitlement", "id": e.ID, "user_id": e.UserID, "name": e.Snapshot.V.Name, "expire_at": e.ExpiresAt})
 	}
 	out["expiring"] = expiring
-	var tasks []model.AgentTask
-	db.Order("created_at desc").Limit(10).Find(&tasks)
-	out["recent_tasks"] = tasks
+	if !lite {
+		var tasks []model.AgentTask
+		db.Order("created_at desc").Limit(10).Find(&tasks)
+		out["recent_tasks"] = tasks
+	}
 	var evs []model.AlertEvent
 	db.Order("fired_at desc").Limit(10).Find(&evs)
 	out["recent_events"] = evs
@@ -493,7 +538,7 @@ func (m *module) export(c *gin.Context) error {
 
 func (m *module) topology(c *gin.Context) error {
 	var servers []model.Server
-	m.d.DB.Select("id", "name", "status", "region", "last_metrics").Find(&servers)
+	m.d.DB.Select("id", "name", "status", "region", "comm_address", "public_ipv4", "public_ipv6", "last_metrics").Find(&servers)
 	var nodes []gin.H
 	for _, s := range servers {
 		n := gin.H{"id": s.ID, "kind": "server", "name": s.Name, "status": s.Status, "region": s.Region}
@@ -519,9 +564,7 @@ func (m *module) topology(c *gin.Context) error {
 	}
 	addrToServer := map[string]string{}
 	for _, s := range servers {
-		var full model.Server
-		m.d.DB.Select("id", "comm_address", "public_ipv4", "public_ipv6").Where("id = ?", s.ID).Take(&full)
-		for _, a := range []string{full.CommAddress, full.PublicIPv4, full.PublicIPv6} {
+		for _, a := range []string{s.CommAddress, s.PublicIPv4, s.PublicIPv6} {
 			if a != "" {
 				addrToServer[a] = s.ID
 			}

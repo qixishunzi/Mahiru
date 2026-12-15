@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { deepMerge, messages, type MessageTree } from '../index'
+import { deepMerge, ensureLocale, i18n, type Locale, type MessageTree } from '../index'
+import zhCN from '../locales/zh-CN'
+import en from '../locales/en'
+
+const messages: Record<Locale, MessageTree> = { 'zh-CN': zhCN, en }
 
 function keys(tree: MessageTree, prefix = ''): string[] {
   const out: string[] = []
@@ -63,5 +67,12 @@ describe('locale messages', () => {
     expect(out).toEqual({ x: { y: '1', z: '2' }, w: { v: '3' } })
     ;(out.w as MessageTree).v = 'changed'
     expect((src.w as MessageTree).v).toBe('3')
+  })
+
+  it('ensureLocale registers requested locale messages on i18n', async () => {
+    await ensureLocale('zh-CN')
+    await ensureLocale('en')
+    expect(i18n.global.te('app.brand', 'zh-CN')).toBe(true)
+    expect(i18n.global.te('app.brand', 'en')).toBe(true)
   })
 })

@@ -29,9 +29,9 @@ function expiryCell(s: Server) {
   if (!s.expire_at) return h('span', { class: 'text-ink-3' }, '—')
   const d = daysUntil(s.expire_at)
   const tone = d === null ? 'text-ink-2' : d < 0 ? 'text-bad' : d <= 7 ? 'text-warn' : 'text-ink-2'
-  return h('div', { class: 'flex flex-col leading-tight' }, [
+  return h('div', { class: 'flex flex-col gap-0.5 leading-snug' }, [
     h(TimeText, { value: s.expire_at, mode: 'date' }),
-    d !== null ? h('span', { class: ['text-[11.5px]', tone] }, d < 0 ? t('srv.expiredAgo', { n: -d }) : t('srv.expireIn', { n: d })) : null,
+    d !== null ? h('span', { class: ['whitespace-nowrap text-[11.5px]', tone] }, d < 0 ? t('srv.expiredAgo', { n: -d }) : t('srv.expireIn', { n: d })) : null,
   ])
 }
 
@@ -39,12 +39,12 @@ function quotaCell(s: Server) {
   const used = s.quota_used_bytes ?? 0
   const total = s.monthly_quota_bytes ?? 0
   if (!total) {
-    return h('div', { class: 'flex flex-col leading-tight' }, [
+    return h('div', { class: 'flex flex-col gap-0.5 leading-snug' }, [
       h('span', { class: 'num' }, formatBytes(used)),
       h('span', { class: 'text-[11.5px] text-ink-3' }, t('srv.noQuota')),
     ])
   }
-  return h('div', { class: 'flex min-w-[140px] flex-col gap-0.5' }, [
+  return h('div', { class: 'flex min-w-[140px] flex-col gap-1' }, [
     h(MeterBar, { value: (used / total) * 100 }),
     h('span', { class: 'num text-[11.5px] text-ink-3' }, t('srv.quotaOf', { used: formatBytes(used), total: formatBytes(total) })),
   ])
@@ -67,19 +67,19 @@ const overrides = computed<ResourceOverrides>(() => ({
   rowLink: (row) => drawerLink(row.id),
   columns: {
     name: {
+      width: 200,
       render: (row) => {
         const s = asServer(row)
-        return h('div', { class: 'flex min-w-0 flex-col' }, [
-          h('span', { class: 'flex min-w-0 items-center gap-1.5' }, [
-            h(RouterLink, { to: drawerLink(s.id), class: 'm-link truncate font-medium' }, () => s.name || s.id),
-            s.maintenance ? h(NTag, { size: 'tiny', type: 'warning', bordered: false }, () => t('srv.maintenanceBadge')) : null,
-          ]),
-          h('span', { class: 'mono truncate text-[11px] text-ink-3' }, s.id),
+        const label = s.name || s.id
+        return h('span', { class: 'flex min-w-0 items-center gap-1.5' }, [
+          h(RouterLink, { to: drawerLink(s.id), class: 'm-link truncate font-medium', title: label }, () => label),
+          s.maintenance ? h(NTag, { size: 'tiny', type: 'warning', bordered: false }, () => t('srv.maintenanceBadge')) : null,
         ])
       },
     },
     status: { width: 110, render: (row) => h(StatusTag, { value: asServer(row).status, field: 'status' }) },
     region: {
+      width: 120,
       render: (row) => {
         const s = asServer(row)
         if (!s.region && !s.country_code) return h('span', { class: 'text-ink-3' }, '—')
@@ -92,13 +92,14 @@ const overrides = computed<ResourceOverrides>(() => ({
       },
     },
     public_ipv4: {
+      width: 170,
       render: (row) => {
         const s = asServer(row)
         if (!s.public_ipv4 && !s.public_ipv6) return h('span', { class: 'text-ink-3' }, '—')
-        return h('div', { class: 'flex flex-col leading-tight' }, [
+        return h('div', { class: 'flex flex-col gap-0.5 leading-snug' }, [
           s.public_ipv4 ? h('span', { class: 'mono text-[12.5px]' }, s.public_ipv4) : null,
           s.public_ipv6
-            ? h('span', { class: 'mono max-w-[180px] truncate text-[11px] text-ink-3', title: s.public_ipv6 }, s.public_ipv6)
+            ? h('span', { class: 'mono max-w-[160px] truncate text-[11px] text-ink-3', title: s.public_ipv6 }, s.public_ipv6)
             : null,
         ])
       },
@@ -120,7 +121,8 @@ const overrides = computed<ResourceOverrides>(() => ({
       },
     },
     quota_used_bytes: { title: t('srv.quota'), width: 180, render: (row) => quotaCell(asServer(row)) },
-    expire_at: { width: 130, render: (row) => expiryCell(asServer(row)) },
+    expire_at: { width: 136, render: (row) => expiryCell(asServer(row)) },
+    group_id: { width: 130 },
   },
   batchActions: [
     { key: 'maintenance_on', label: t('srv.maintenanceOn') },

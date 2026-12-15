@@ -3,6 +3,8 @@ package panel
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"fmt"
 	"io/fs"
 	"mime"
 	"net/http"
@@ -25,10 +27,25 @@ func (a *App) mountSPA() {
 	if err != nil {
 		return
 	}
+	a.Engine.NoRoute(spaHandler(dist))
+}
+
+func spaHandler(dist fs.FS) gin.HandlerFunc {
 	index, idxErr := fs.ReadFile(dist, "index.html")
+	var indexETag string
+	var indexGzip []byte
+	if idxErr == nil {
+		sum := sha256.Sum256(index)
+		indexETag = fmt.Sprintf(`W/"%x"`, sum[:8])
+		var buf bytes.Buffer
+		zw, _ := gzip.NewWriterLevel(&buf, gzip.DefaultCompression)
+		if _, err := zw.Write(index); err == nil && zw.Close() == nil && buf.Len() < len(index) {
+			indexGzip = buf.Bytes()
+		}
+	}
 	fileServer := http.FileServer(http.FS(dist))
 	gz := &gzipAssets{fsys: dist}
-	a.Engine.NoRoute(func(c *gin.Context) {
+	return func(c *gin.Context) {
 		p := c.Request.URL.Path
 		if strings.HasPrefix(p, "/api/") {
 			c.JSON(404, gin.H{"error": gin.H{"code": "not_found", "message": "endpoint not found"}})
@@ -62,8 +79,38 @@ func (a *App) mountSPA() {
 			return
 		}
 		c.Header("Cache-Control", "no-cache")
+		c.Header("ETag", indexETag)
+		c.Header("Vary", "Accept-Encoding")
+		if etagMatches(c.GetHeader("If-None-Match"), indexETag) {
+			c.Status(http.StatusNotModified)
+			return
+		}
+		if len(indexGzip) > 0 && acceptsGzip(c.Request) {
+			c.Header("Content-Encoding", "gzip")
+			c.Header("Content-Length", strconv.Itoa(len(indexGzip)))
+			c.Data(200, "text/html; charset=utf-8", indexGzip)
+			return
+		}
+		c.Header("Content-Length", strconv.Itoa(len(index)))
 		c.Data(200, "text/html; charset=utf-8", index)
-	})
+	}
+}
+
+func etagMatches(ifNoneMatch, etag string) bool {
+	if ifNoneMatch == "" || etag == "" {
+		return false
+	}
+	target := strings.TrimPrefix(etag, "W/")
+	for _, part := range strings.Split(ifNoneMatch, ",") {
+		tag := strings.TrimSpace(part)
+		if tag == "*" {
+			return true
+		}
+		if strings.TrimPrefix(tag, "W/") == target {
+			return true
+		}
+	}
+	return false
 }
 
 func acceptsGzip(r *http.Request) bool {
@@ -86,32 +133,35 @@ func contentType(name string) string {
 }
 
 // gzipAssets compresses each text asset once, on first request (the embedded
-// files never change while the panel runs).
+// files never change while the panel runs). Per-asset sync.Once prevents a
+// thundering herd when many requests hit the same asset on cold start.
 type gzipAssets struct {
 	fsys  fs.FS
-	cache sync.Map // name -> []byte (nil: not worth compressing)
+	cache sync.Map // name -> *gzipEntry
+}
+
+type gzipEntry struct {
+	once sync.Once
+	data []byte // nil: not worth compressing
 }
 
 func (g *gzipAssets) get(name string) ([]byte, bool) {
 	if !compressible[path.Ext(name)] {
 		return nil, false
 	}
-	if v, ok := g.cache.Load(name); ok {
-		b, _ := v.([]byte)
-		return b, b != nil
-	}
-	raw, err := fs.ReadFile(g.fsys, name)
-	if err != nil || len(raw) < 1024 {
-		g.cache.Store(name, []byte(nil))
-		return nil, false
-	}
-	var buf bytes.Buffer
-	zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
-	if _, err := zw.Write(raw); err != nil || zw.Close() != nil || buf.Len() >= len(raw) {
-		g.cache.Store(name, []byte(nil))
-		return nil, false
-	}
-	b := buf.Bytes()
-	g.cache.Store(name, b)
-	return b, true
+	v, _ := g.cache.LoadOrStore(name, &gzipEntry{})
+	entry := v.(*gzipEntry)
+	entry.once.Do(func() {
+		raw, err := fs.ReadFile(g.fsys, name)
+		if err != nil || len(raw) < 1024 {
+			return
+		}
+		var buf bytes.Buffer
+		zw, _ := gzip.NewWriterLevel(&buf, gzip.DefaultCompression)
+		if _, err := zw.Write(raw); err != nil || zw.Close() != nil || buf.Len() >= len(raw) {
+			return
+		}
+		entry.data = buf.Bytes()
+	})
+	return entry.data, entry.data != nil
 }

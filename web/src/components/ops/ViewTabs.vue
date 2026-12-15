@@ -2,16 +2,23 @@
 import { NTab, NTabs } from 'naive-ui'
 
 // Page-level view switcher (query-synced by the parent) rendered above tables.
-defineProps<{ modelValue: string; tabs: { name: string; label: string }[] }>()
+withDefaults(
+  defineProps<{
+    modelValue: string
+    tabs: { name: string; label: string }[]
+    type?: 'line' | 'segment'
+  }>(),
+  { type: 'line' },
+)
 defineEmits<{ 'update:modelValue': [string] }>()
 </script>
 
 <template>
   <NTabs
     :value="modelValue"
-    type="line"
+    :type="type"
     size="small"
-    class="mb-3"
+    :class="type === 'segment' ? 'm-sub-tabs mb-4' : 'mb-3'"
     :tabs-padding="0"
     @update:value="(v: string) => $emit('update:modelValue', v)"
   >

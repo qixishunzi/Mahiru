@@ -89,8 +89,8 @@ function latencyClass(ms: number): string {
       @retry="state.run"
     >
       <div v-if="!filtered.length" class="m-panel py-10 text-center text-[13px] text-ink-3">{{ t('uc.nodes.noMatch') }}</div>
-      <ul v-else class="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 xl:grid-cols-3">
-        <li v-for="n in filtered" :key="n.id" class="m-panel flex flex-col gap-3 p-4" :class="n.maintenance ? 'opacity-70' : ''">
+      <ul v-else class="m-0 grid list-none grid-cols-1 gap-4 p-0 sm:grid-cols-2 lg:grid-cols-3">
+        <li v-for="n in filtered" :key="n.id" class="m-panel flex flex-col gap-3.5 p-5" :class="n.maintenance ? 'opacity-70' : ''">
           <div class="flex items-start justify-between gap-2">
             <div class="flex min-w-0 items-center gap-2">
               <span v-if="flagEmoji(n.country_code)" class="text-[18px] leading-none" aria-hidden="true">{{ flagEmoji(n.country_code) }}</span>

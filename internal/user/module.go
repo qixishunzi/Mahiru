@@ -38,7 +38,8 @@ func Register(d *deps.Deps) {
 	crud.Register(d.Admin, d.CRUD(), &crud.Resource[model.User]{
 		Name: "users", Perm: "users", NoCreate: true,
 		// list cards show the user's active plans and traffic at a glance
-		Present: func(c *crud.Ctx, u *model.User) any { return presentUser(c.DB, u) },
+		Present:     func(c *crud.Ctx, u *model.User) any { return presentUser(c.DB, u) },
+		PresentMany: func(c *crud.Ctx, items []model.User) []any { return presentUsers(c.DB, items) },
 		// ?state=online|over|near|expiring|expired: the users page's summary chips
 		Scope: func(c *crud.Ctx, q *gorm.DB) *gorm.DB {
 			if st := c.Gin.Query("state"); st != "" && c.Gin.Request.Method == "GET" {
@@ -91,7 +92,8 @@ func Register(d *deps.Deps) {
 	crud.Register(d.Admin, d.CRUD(), &crud.Resource[model.Plan]{
 		Name: "plans", Perm: "plans", DefaultSort: "sort asc",
 		// users_count: users who currently hold the plan (shown on plan cards)
-		Present: func(c *crud.Ctx, p *model.Plan) any { return presentPlan(c.DB, p) },
+		Present:     func(c *crud.Ctx, p *model.Plan) any { return presentPlan(c.DB, p) },
+		PresentMany: func(c *crud.Ctx, items []model.Plan) []any { return presentPlans(c.DB, items) },
 		Fields: []crud.Field{
 			{Name: "name", Type: crud.TString, Required: true, List: true, Search: true, Sort: true, Group: "basic"},
 			{Name: "description", Type: crud.TText, Group: "basic"},
@@ -689,11 +691,16 @@ func (m *module) resetSubscription(c *gin.Context) error {
 
 func (m *module) userNodes(c *gin.Context) error {
 	uid := c.Param("id")
-	snap, err := access.Load(m.d.DB, time.Now().UTC())
+	snap, err := access.LoadForUser(m.d.DB, uid, time.Now().UTC())
 	if err != nil {
 		return err
 	}
 	grants := snap.UserNodes(uid)
+	nodeIDs := make([]string, 0, len(grants))
+	for nid := range grants {
+		nodeIDs = append(nodeIDs, nid)
+	}
+	cache := node.PreloadUserBuildCache(m.d.DB, snap, uid, nodeIDs)
 	type row struct {
 		Node     *model.Node `json:"node"`
 		Identity string      `json:"identity"`
@@ -701,10 +708,10 @@ func (m *module) userNodes(c *gin.Context) error {
 		Error    string      `json:"error,omitempty"`
 	}
 	var out []row
-	for nid := range grants {
+	for _, nid := range nodeIDs {
 		n := snap.Nodes[nid]
 		r := row{Node: n, Identity: access.Identity(uid, nid)}
-		if spec, name, err := node.BuildForUser(m.d.DB, nid, uid); err != nil {
+		if spec, name, err := node.BuildForUserWithSnapshot(m.d.DB, snap, uid, nid, cache); err != nil {
 			r.Error = err.Error()
 		} else if node.ShareURI != nil {
 			r.ShareURI, _ = node.ShareURI(name, spec)
@@ -825,6 +832,65 @@ func presentUser(db *gorm.DB, u *model.User) any {
 	return out
 }
 
+func presentUsers(db *gorm.DB, items []model.User) []any {
+	if len(items) == 0 {
+		return []any{}
+	}
+	ids := make([]string, len(items))
+	for i := range items {
+		ids[i] = items[i].ID
+	}
+	var ents []model.UserEntitlement
+	db.Select("id", "user_id", "snapshot", "priority", "traffic_limit", "unlimited", "used_up", "used_down", "expires_at", "created_at").
+		Where("user_id IN ? AND status = ?", ids, model.EntActive).Order("priority, created_at").Find(&ents)
+	entsByUser := map[string][]*model.UserEntitlement{}
+	for i := range ents {
+		e := &ents[i]
+		entsByUser[e.UserID] = append(entsByUser[e.UserID], e)
+	}
+	month := clock.MonthStart(time.Now())
+	type trafficRow struct {
+		DimID string
+		Up    int64
+		Down  int64
+	}
+	var tRows []trafficRow
+	db.Model(&model.TrafficAggregate{}).
+		Where("bucket = ? AND dim = ? AND dim_id IN ? AND ts >= ?", "day", model.DimUser, ids, month).
+		Select("dim_id, COALESCE(SUM(up),0) AS up, COALESCE(SUM(down),0) AS down").
+		Group("dim_id").
+		Scan(&tRows)
+	trafficByUser := make(map[string]trafficRow, len(tRows))
+	for _, r := range tRows {
+		trafficByUser[r.DimID] = r
+	}
+	online := monitor.OnlineDetail(db)
+	out := make([]any, len(items))
+	for i := range items {
+		u := &items[i]
+		s := userSummary{User: u, Plans: []string{}}
+		for _, e := range entsByUser[u.ID] {
+			s.Plans = append(s.Plans, e.Snapshot.V.Name)
+			s.TrafficUsed += e.Used()
+			switch {
+			case s.TrafficLimit < 0:
+			case e.Unlimited:
+				s.TrafficLimit = -1
+			default:
+				s.TrafficLimit += e.TrafficLimit
+			}
+			if e.ExpiresAt != nil && (s.ExpiresAt == nil || e.ExpiresAt.Before(*s.ExpiresAt)) {
+				s.ExpiresAt = e.ExpiresAt
+			}
+		}
+		tr := trafficByUser[u.ID]
+		s.MonthUp, s.MonthDown = tr.Up, tr.Down
+		s.Online = online[u.ID]
+		out[i] = s
+	}
+	return out
+}
+
 // planSummary is a plan with how many users currently hold it (active or
 // used-up entitlements, counted once per user).
 type planSummary struct {
@@ -836,6 +902,34 @@ func presentPlan(db *gorm.DB, p *model.Plan) any {
 	out := planSummary{Plan: p}
 	db.Model(&model.UserEntitlement{}).Where("plan_id = ? AND status IN ?", p.ID, []string{model.EntActive, model.EntExhausted}).
 		Distinct("user_id").Count(&out.UsersCount)
+	return out
+}
+
+func presentPlans(db *gorm.DB, items []model.Plan) []any {
+	if len(items) == 0 {
+		return []any{}
+	}
+	ids := make([]string, len(items))
+	for i := range items {
+		ids[i] = items[i].ID
+	}
+	var rows []struct {
+		PlanID string
+		Count  int64
+	}
+	db.Model(&model.UserEntitlement{}).
+		Where("plan_id IN ? AND status IN ?", ids, []string{model.EntActive, model.EntExhausted}).
+		Select("plan_id, COUNT(DISTINCT user_id) AS count").
+		Group("plan_id").
+		Scan(&rows)
+	counts := make(map[string]int64, len(rows))
+	for _, r := range rows {
+		counts[r.PlanID] = r.Count
+	}
+	out := make([]any, len(items))
+	for i := range items {
+		out[i] = planSummary{Plan: &items[i], UsersCount: counts[items[i].ID]}
+	}
 	return out
 }
 

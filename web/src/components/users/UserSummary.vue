@@ -26,28 +26,28 @@ const chips = computed(() => {
 
 <template>
   <div class="mb-4 flex flex-col gap-3">
-    <div v-if="st" class="grid grid-cols-2 gap-2 sm:gap-3 md:grid-cols-3 xl:grid-cols-5">
-      <div class="m-panel flex flex-col gap-0.5 px-3 py-2 sm:gap-1 sm:px-4 sm:py-3">
+    <div v-if="st" class="grid grid-cols-2 gap-3.5 md:grid-cols-3 xl:grid-cols-5">
+      <div class="m-panel flex flex-col gap-1 px-4 py-3.5">
         <span class="text-[12.5px] text-ink-3">{{ t('usr.sum.total') }}</span>
         <span class="num text-[17px] font-semibold sm:text-[20px]">{{ formatNumber(st.total) }}</span>
         <span class="text-[12px] text-ink-3">{{ t('usr.sum.multiPlan', { n: st.multi_plan }) }}</span>
       </div>
-      <div class="m-panel flex flex-col gap-0.5 px-3 py-2 sm:gap-1 sm:px-4 sm:py-3">
+      <div class="m-panel flex flex-col gap-1 px-4 py-3.5">
         <span class="text-[12.5px] text-ink-3">{{ t('usr.sum.activeToday') }}</span>
         <span class="num text-[17px] font-semibold sm:text-[20px]">{{ formatNumber(st.active_today) }}</span>
         <span class="text-[12px] text-ink-3">{{ t('usr.sum.onlineNow', { n: st.online }) }}</span>
       </div>
-      <div class="m-panel flex flex-col gap-0.5 px-3 py-2 sm:gap-1 sm:px-4 sm:py-3">
+      <div class="m-panel flex flex-col gap-1 px-4 py-3.5">
         <span class="text-[12.5px] text-ink-3">{{ t('usr.sum.average') }}</span>
         <span class="num text-[17px] font-semibold sm:text-[20px]">{{ formatBytes(st.month_average) }}</span>
         <span class="text-[12px] text-ink-3">{{ t('usr.sum.thisMonth') }}</span>
       </div>
-      <div class="m-panel flex flex-col gap-0.5 px-3 py-2 sm:gap-1 sm:px-4 sm:py-3">
+      <div class="m-panel flex flex-col gap-1 px-4 py-3.5">
         <span class="text-[12.5px] text-ink-3">{{ t('usr.sum.quota') }}</span>
         <span class="num text-[17px] font-semibold sm:text-[20px]" :class="st.over_quota ? 'text-bad' : ''">{{ st.over_quota }}</span>
         <span class="text-[12px]" :class="st.near_quota ? 'text-warn' : 'text-ink-3'">{{ t('usr.sum.near', { n: st.near_quota }) }}</span>
       </div>
-      <div class="m-panel col-span-2 flex flex-col gap-0.5 px-3 py-2 sm:gap-1 sm:px-4 sm:py-3 md:col-span-1">
+      <div class="m-panel col-span-2 flex flex-col gap-1 px-4 py-3.5 md:col-span-1">
         <span class="text-[12.5px] text-ink-3">{{ t('usr.sum.expiring') }}</span>
         <span class="num text-[17px] font-semibold sm:text-[20px]" :class="st.expiring ? 'text-warn' : ''">{{ st.expiring }}</span>
         <span class="text-[12px] text-ink-3">{{ t('usr.sum.expired', { n: st.expired }) }}</span>

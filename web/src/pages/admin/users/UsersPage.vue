@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, ref } from 'vue'
+import { computed, defineAsyncComponent, h, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { NTag } from 'naive-ui'
@@ -14,17 +14,18 @@ import { usePolling } from '@/composables/useAsync'
 import ResourcePage from '@/components/resource/ResourcePage.vue'
 import TimeText from '@/components/common/TimeText.vue'
 import type { ResourceOverrides } from '@/components/resource/types'
-import ResetPasswordDialog from '@/components/users/ResetPasswordDialog.vue'
-import CreateUserDialog from '@/components/users/CreateUserDialog.vue'
-import ImportUsersDialog from '@/components/users/ImportUsersDialog.vue'
-import PlanPickDialog from '@/components/users/PlanPickDialog.vue'
-import RenewDialog from '@/components/users/RenewDialog.vue'
-import UserLimitDialog from '@/components/users/UserLimitDialog.vue'
-import UserDrawer from '@/components/users/UserDrawer.vue'
 import UserCard from '@/components/users/UserCard.vue'
 import OnlinePopover from '@/components/users/OnlinePopover.vue'
 import UserSummary from '@/components/users/UserSummary.vue'
 import { expiryText } from '@/components/users/userDisplay'
+
+const ResetPasswordDialog = defineAsyncComponent(() => import('@/components/users/ResetPasswordDialog.vue'))
+const CreateUserDialog = defineAsyncComponent(() => import('@/components/users/CreateUserDialog.vue'))
+const ImportUsersDialog = defineAsyncComponent(() => import('@/components/users/ImportUsersDialog.vue'))
+const PlanPickDialog = defineAsyncComponent(() => import('@/components/users/PlanPickDialog.vue'))
+const RenewDialog = defineAsyncComponent(() => import('@/components/users/RenewDialog.vue'))
+const UserLimitDialog = defineAsyncComponent(() => import('@/components/users/UserLimitDialog.vue'))
+const UserDrawer = defineAsyncComponent(() => import('@/components/users/UserDrawer.vue'))
 
 const { t } = useI18n()
 const route = useRoute()
@@ -84,6 +85,18 @@ const limitUser = ref<User | null>(null)
 const renewShow = ref(false)
 const pwUser = ref<User | null>(null)
 
+const createMounted = ref(false)
+const importMounted = ref(false)
+const limitMounted = ref(false)
+const renewMounted = ref(false)
+const planPickMounted = ref(false)
+const drawerMounted = ref(false)
+watch(createShow, (v) => { if (v) createMounted.value = true })
+watch(importShow, (v) => { if (v) importMounted.value = true })
+watch(limitUser, (v) => { if (v) limitMounted.value = true })
+watch(renewShow, (v) => { if (v) renewMounted.value = true })
+watch(drawerId, (v) => { if (v) drawerMounted.value = true }, { immediate: true })
+
 async function onCreated(u: User) {
   await page.value?.reload()
   void loadStats()
@@ -102,6 +115,7 @@ async function exportCsv() {
 // "assign_plan" batch action: the payload comes from a plan picker.
 const planPick = ref<{ count: number; resolve: (v: { plan_id: string } | undefined) => void } | null>(null)
 function pickPlan(count: number): Promise<{ plan_id: string } | undefined> {
+  planPickMounted.value = true
   return new Promise((resolve) => {
     planPick.value = { count, resolve }
   })
@@ -121,6 +135,7 @@ const overrides = computed<ResourceOverrides>(() => ({
   rowLink: (r) => ({ name: 'users', query: { ...route.query, user: r.id } }),
   columns: {
     username: {
+      width: 190,
       render: (r) => {
         const u = asUser(r)
         return h('span', { class: 'flex min-w-0 items-center gap-2' }, [
@@ -130,6 +145,7 @@ const overrides = computed<ResourceOverrides>(() => ({
             {
               href: '#',
               class: 'm-link truncate font-medium',
+              title: u.username,
               onClick: (e: MouseEvent) => {
                 e.preventDefault()
                 openUser(u.id)
@@ -141,6 +157,9 @@ const overrides = computed<ResourceOverrides>(() => ({
         ])
       },
     },
+    email: { width: 190 },
+    remark: { width: 160 },
+    status: { width: 100 },
   },
   toolbarActions: [
     { key: 'renew', label: t('usr.renew.action'), icon: CalendarPlus, perm: 'users:write', handler: () => (renewShow.value = true) },
@@ -159,20 +178,29 @@ const overrides = computed<ResourceOverrides>(() => ({
     {
       key: 'plans',
       title: t('usr.columns.plans'),
-      minWidth: 140,
-      render: (r) => h('span', { class: 'text-ink-2' }, (asUser(r).plans ?? []).join(' · ') || '—'),
+      width: 150,
+      render: (r) => {
+        const text = (asUser(r).plans ?? []).join(' · ')
+        return h('span', { class: 'block truncate text-ink-2', title: text || undefined }, text || '—')
+      },
     },
-    { key: 'quota', title: t('usr.columns.quota'), minWidth: 150, render: (r) => h('span', { class: 'num text-ink-2' }, quotaText(asUser(r))) },
+    {
+      key: 'quota',
+      title: t('usr.columns.quota'),
+      width: 170,
+      render: (r) => h('span', { class: 'num whitespace-nowrap text-ink-2' }, quotaText(asUser(r))),
+    },
     {
       key: 'month',
       title: t('usr.columns.month'),
-      minWidth: 150,
-      render: (r) => h('span', { class: 'num text-ink-2' }, `↑ ${formatBytes(asUser(r).month_up ?? 0)} · ↓ ${formatBytes(asUser(r).month_down ?? 0)}`),
+      width: 195,
+      render: (r) =>
+        h('span', { class: 'num whitespace-nowrap text-ink-2' }, `↑ ${formatBytes(asUser(r).month_up ?? 0)} · ↓ ${formatBytes(asUser(r).month_down ?? 0)}`),
     },
     {
       key: 'online',
       title: t('usr.columns.online'),
-      width: 90,
+      width: 100,
       render: (r) => {
         const o = onlineOf(r.id)
         return o ? h(OnlinePopover, { online: o }) : h('span', { class: 'text-ink-3' }, '—')
@@ -186,13 +214,13 @@ const overrides = computed<ResourceOverrides>(() => ({
         const u = asUser(r)
         if (!(u.plans ?? []).length) return h('span', { class: 'text-ink-3' }, '—')
         const e = expiryText(daysUntil(u.plan_expires_at), t)
-        return h('span', { class: e.tone }, e.text)
+        return h('span', { class: ['whitespace-nowrap', e.tone] }, e.text)
       },
     },
     {
       key: 'last_active_at',
       title: t('usr.columns.lastActive'),
-      width: 130,
+      width: 135,
       render: (r) => h(TimeText, { value: asUser(r).last_active_at }),
     },
   ],
@@ -232,17 +260,19 @@ const overrides = computed<ResourceOverrides>(() => ({
         <UserSummary :stats="stats" :state="state" @update:state="(v: string) => setQuery({ state: v || null })" />
       </template>
     </ResourcePage>
-    <CreateUserDialog v-model:show="createShow" @created="onCreated" />
-    <ImportUsersDialog v-model:show="importShow" @imported="reload" />
-    <UserLimitDialog :show="!!limitUser" :user="limitUser" @update:show="(v: boolean) => !v && (limitUser = null)" @saved="reload" />
-    <RenewDialog v-model:show="renewShow" @renewed="reload" />
+    <CreateUserDialog v-if="createMounted" v-model:show="createShow" @created="onCreated" />
+    <ImportUsersDialog v-if="importMounted" v-model:show="importShow" @imported="reload" />
+    <UserLimitDialog v-if="limitMounted" :show="!!limitUser" :user="limitUser" @update:show="(v: boolean) => !v && (limitUser = null)" @saved="reload" />
+    <RenewDialog v-if="renewMounted" v-model:show="renewShow" @renewed="reload" />
     <PlanPickDialog
+      v-if="planPickMounted"
       :show="!!planPick"
       :count="planPick?.count ?? 0"
       @update:show="(v: boolean) => !v && closePlanPick(undefined)"
       @pick="(id: string) => closePlanPick({ plan_id: id })"
     />
     <UserDrawer
+      v-if="drawerMounted"
       :show="!!drawerId"
       :user-id="drawerId"
       :tab="drawerTab"

@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { messages, type MessageTree } from '@/i18n'
+import type { Locale, MessageTree } from '@/i18n'
+import zhCN from '@/i18n/locales/zh-CN'
+import en from '@/i18n/locales/en'
 import { adminNav } from '@/layouts/nav'
 import { NODE_STEPS } from '@/components/network/nodeWizard'
+
+const messages: Record<Locale, MessageTree> = { 'zh-CN': zhCN, en }
 
 // Keys built at runtime (`nav.sections.${key}` …) that the static scan cannot see.
 function has(tree: MessageTree, key: string): boolean {

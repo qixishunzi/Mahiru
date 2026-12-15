@@ -255,21 +255,66 @@
 }
 
 /* tables: the first and last columns and the pager keep a margin from the panel edge */
+.n-data-table .n-data-table-th {
+  font-size: 12.5px;
+  letter-spacing: 0.01em;
+}
 .n-data-table .n-data-table-th:first-child,
 .n-data-table .n-data-table-td:first-child {
-  padding-left: 16px;
+  padding-left: 20px;
 }
 .n-data-table .n-data-table-th:last-child,
 .n-data-table .n-data-table-td:last-child {
-  padding-right: 16px;
+  padding-right: 20px;
 }
 .n-data-table .n-data-table__pagination {
-  padding: 0 16px 12px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--m-border);
 }
 /* fixed-layout tables: long content is cut at its column instead of overlapping the next one */
 .n-data-table-table[style*='fixed'] .n-data-table-td {
   overflow: hidden;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+}
+
+/* Number fields have no − / + steppers anywhere while keeping custom #suffix/#prefix (e.g. 天 / GB) and clear buttons */
+.n-input-number .n-input__suffix > .n-button,
+.n-input-number .n-input__prefix > .n-button {
+  display: none;
+}
+.n-input-number .n-input-number-suffix {
+  margin-right: 0;
+}
+.n-input-number .n-input-number-prefix {
+  margin-left: 0;
+}
+.n-input-number .n-input__suffix:has(> .n-button):not(:has(> :not(.n-button))) {
+  display: none;
+}
+
+/* nested segment tabs inside HubView pages: fit content cleanly instead of stretching 100% */
+.m-sub-tabs .n-tabs-rail {
+  display: inline-flex;
+  width: auto;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.m-sub-tabs .n-tabs-rail::-webkit-scrollbar {
+  display: none;
+}
+.m-sub-tabs .n-tabs-rail .n-tabs-tab-wrapper {
+  flex: none;
+}
+.m-sub-tabs .n-tabs-rail .n-tabs-tab {
+  padding-left: 14px;
+  padding-right: 14px;
+  white-space: nowrap;
+}
+
+/* avoid double vertical gaps when PageHeader sits inside a flex-col gap-* container */
+[class*='flex-col'][class*='gap-'] > .m-page-header {
+  margin-bottom: 0;
 }
 
 /* lists people scan row by row (nodes) get more air per row */

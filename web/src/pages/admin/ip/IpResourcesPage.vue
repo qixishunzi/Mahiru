@@ -79,12 +79,12 @@ const overrides: ResourceOverrides = {
       :overrides="overrides"
     >
       <template #above-table>
-        <ViewTabs :model-value="tab" :tabs="tabs" @update:model-value="setTab" />
+        <ViewTabs :model-value="tab" :tabs="tabs" type="segment" @update:model-value="setTab" />
       </template>
     </ResourcePage>
     <div v-else class="flex flex-col">
       <PageHeader :title="t('nav.items.ipResources')" />
-      <ViewTabs :model-value="tab" :tabs="tabs" @update:model-value="setTab" />
+      <ViewTabs :model-value="tab" :tabs="tabs" type="segment" @update:model-value="setTab" />
       <div class="mb-3 flex flex-wrap items-center gap-3">
         <div style="width: 280px; max-width: 100%">
           <RefSelect

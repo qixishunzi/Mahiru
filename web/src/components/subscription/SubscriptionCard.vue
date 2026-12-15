@@ -93,7 +93,7 @@ function openImport(key: string | number) {
 </script>
 
 <template>
-  <article class="m-panel flex min-w-0 flex-col gap-3 p-4 transition-shadow hover:shadow-[0_6px_20px_-10px_rgb(0_0_0/0.18)]">
+  <article class="m-panel flex min-w-0 flex-col gap-3.5 p-5 transition-shadow hover:shadow-[0_6px_20px_-10px_rgb(0_0_0/0.18)]">
     <header class="flex items-start gap-3">
       <button
         type="button"
@@ -113,7 +113,7 @@ function openImport(key: string | number) {
           <span class="truncate">{{ subtitle || t('uc.tpl.useDefault') }}</span>
         </div>
       </div>
-      <NDropdown trigger="click" :options="menu" placement="bottom-end" @select="(k: string) => emit('action', k)">
+      <NDropdown v-if="menu.length" trigger="click" :options="menu" placement="bottom-end" @select="(k: string) => emit('action', k)">
         <NButton quaternary size="small" :aria-label="t('common.more')">
           <template #icon><Ellipsis :size="16" /></template>
         </NButton>

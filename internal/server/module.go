@@ -84,20 +84,10 @@ func Register(d *deps.Deps) {
 		Present: func(c *crud.Ctx, s *model.Server) any {
 			var n int64
 			c.DB.Model(&model.Node{}).Where("server_id = ?", s.ID).Count(&n)
-			// agent_current: the agent runs exactly the binary the panel ships
-			// (versions alone cannot tell builds of one version apart); null
-			// when either checksum is unknown
-			var current *bool
-			if sum := AgentBinarySum(d.Cfg.Agent.BinaryDir, s.Arch); sum != "" && s.AgentSHA256 != "" {
-				v := sum == s.AgentSHA256
-				current = &v
-			}
-			return struct {
-				*model.Server
-				NodeCount    int64  `json:"node_count"`
-				AgentLatest  string `json:"agent_latest"`
-				AgentCurrent *bool  `json:"agent_current"`
-			}{s, n, agentLatest(d.Cfg.Agent.BinaryDir, s.Arch), current}
+			return presentServer(s, n, d.Cfg.Agent.BinaryDir)
+		},
+		PresentMany: func(c *crud.Ctx, items []model.Server) []any {
+			return presentServers(c.DB, items, d.Cfg.Agent.BinaryDir)
 		},
 		Fields: []crud.Field{
 			{Name: "name", Type: crud.TString, Required: true, List: true, Search: true, Sort: true, Group: "basic"},
@@ -674,6 +664,86 @@ func EnsureXray(db *gorm.DB, serverID string) (*model.CoreInstance, error) {
 		return nil, err
 	}
 	return &ci, nil
+}
+
+type serverView struct {
+	*model.Server
+	NodeCount    int64  `json:"node_count"`
+	AgentLatest  string `json:"agent_latest"`
+	AgentCurrent *bool  `json:"agent_current"`
+}
+
+func presentServer(s *model.Server, nodeCount int64, binaryDir string) serverView {
+	// agent_current: the agent runs exactly the binary the panel ships
+	// (versions alone cannot tell builds of one version apart); null
+	// when either checksum is unknown
+	var current *bool
+	if sum := AgentBinarySum(binaryDir, s.Arch); sum != "" && s.AgentSHA256 != "" {
+		v := sum == s.AgentSHA256
+		current = &v
+	}
+	return serverView{
+		Server:       s,
+		NodeCount:    nodeCount,
+		AgentLatest:  agentLatest(binaryDir, s.Arch),
+		AgentCurrent: current,
+	}
+}
+
+func presentServers(db *gorm.DB, items []model.Server, binaryDir string) []any {
+	if len(items) == 0 {
+		return []any{}
+	}
+	ids := make([]string, len(items))
+	for i := range items {
+		ids[i] = items[i].ID
+	}
+	var rows []struct {
+		ServerID string
+		Count    int64
+	}
+	db.Model(&model.Node{}).
+		Where("server_id IN ?", ids).
+		Select("server_id, COUNT(*) AS count").
+		Group("server_id").
+		Scan(&rows)
+	counts := make(map[string]int64, len(rows))
+	for _, r := range rows {
+		counts[r.ServerID] = r.Count
+	}
+	// Deduplicate agent binary sum / version lookups per architecture in this batch.
+	archSums := map[string]string{}
+	archLatest := map[string]string{}
+	out := make([]any, len(items))
+	for i := range items {
+		s := &items[i]
+		arch := s.Arch
+		if arch == "" {
+			arch = "amd64"
+		}
+		sum, ok := archSums[arch]
+		if !ok {
+			sum = AgentBinarySum(binaryDir, arch)
+			archSums[arch] = sum
+		}
+		latest, ok := archLatest[arch]
+		if !ok {
+			latest = agentLatest(binaryDir, arch)
+			archLatest[arch] = latest
+		}
+		var current *bool
+		if sum != "" && s.AgentSHA256 != "" {
+			v := sum == s.AgentSHA256
+			current = &v
+		}
+		out[i] = serverView{
+			Server:       s,
+			NodeCount:    counts[s.ID],
+			AgentLatest:  latest,
+			AgentCurrent: current,
+		}
+	}
+	return out
 }
 
 // agentLatest is the agent version the panel can install on arch ("" when it

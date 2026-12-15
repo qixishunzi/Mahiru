@@ -94,7 +94,7 @@ function exportCsv() {
 </script>
 
 <template>
-  <div class="flex flex-col gap-3">
+  <div class="flex flex-col gap-4">
     <UserPeriodBar
       :user-id="userId"
       :period="period"
@@ -115,8 +115,8 @@ function exportCsv() {
     <div v-if="!userId" class="m-panel px-4 py-12 text-center text-[13px] text-ink-3">{{ t('rpt.pickUserFirst') }}</div>
     <AsyncState v-else :loading="rep.loading.value && !d" :error="rep.error.value" @retry="rep.run">
       <template v-if="d">
-        <div class="grid grid-cols-3 gap-2.5">
-          <div v-for="k in ['up', 'down', 'total'] as const" :key="k" class="m-panel flex min-w-0 flex-col gap-1 px-3.5 py-3">
+        <div class="grid grid-cols-3 gap-3.5">
+          <div v-for="k in ['up', 'down', 'total'] as const" :key="k" class="m-panel flex min-w-0 flex-col gap-1.5 px-4 py-3.5">
             <span class="text-[12.5px] text-ink-3">{{ t(`rpt.${k}`) }}</span>
             <span class="num truncate text-[18px] font-semibold leading-tight text-ink sm:text-[20px]">{{
               fmt(k === 'up' ? d.up : k === 'down' ? d.down : total)
@@ -125,7 +125,7 @@ function exportCsv() {
         </div>
         <div class="text-[12px] text-ink-3">{{ t('rpt.rangeLine', { from: d.from, to: d.to }) }}</div>
 
-        <section v-if="plan" class="m-panel flex flex-col gap-3 p-4">
+        <section v-if="plan" class="m-panel flex flex-col gap-3.5 p-5">
           <div class="flex flex-wrap items-baseline gap-x-2">
             <span class="text-[14px] font-semibold text-ink">{{ plan.name }}</span>
             <span class="text-[12px] text-ink-3"
@@ -142,13 +142,13 @@ function exportCsv() {
             <template v-if="plan.daysLeft !== null"> · {{ t('rpt.daysLeft', { n: plan.daysLeft }) }}</template>
             <template v-if="plan.forecast !== null"> · {{ t('rpt.forecast', { avg: fmt(d.avg7), pct: `${Math.round(plan.forecast)}%` }) }}</template>
           </div>
-          <div class="grid grid-cols-2 gap-2.5">
-            <div class="rounded-md border border-line px-3 py-2">
+          <div class="grid grid-cols-2 gap-3.5">
+            <div class="rounded-md border border-line px-4 py-3">
               <div class="text-[12px] text-ink-3">{{ t('rpt.serversUsed') }}</div>
               <div class="num text-[18px] font-semibold text-ink">{{ d.servers.length }}</div>
               <div class="text-[11.5px] text-ink-3">{{ t('rpt.nodesN', { n: d.nodes.length }) }}</div>
             </div>
-            <div class="rounded-md border border-line px-3 py-2">
+            <div class="rounded-md border border-line px-4 py-3">
               <div class="text-[12px] text-ink-3">{{ t('rpt.avg7') }}</div>
               <div class="num text-[18px] font-semibold text-ink">{{ fmt(d.avg7) }}</div>
             </div>
@@ -157,8 +157,8 @@ function exportCsv() {
 
         <div v-if="!total" class="m-panel px-4 py-12 text-center text-[13px] text-ink-3">{{ t('rpt.noData') }}</div>
         <template v-else>
-          <section class="m-panel p-4">
-            <div class="mb-2 flex items-baseline gap-2">
+          <section class="m-panel p-5">
+            <div class="mb-3 flex items-baseline gap-2">
               <span class="text-[14px] font-semibold text-ink">{{ t('rpt.serverShare') }}</span>
               <span class="text-[12px] text-ink-3">{{ t('rpt.rangeTotal') }}</span>
             </div>
@@ -183,38 +183,38 @@ function exportCsv() {
             </div>
           </section>
 
-          <div class="grid grid-cols-3 gap-2.5">
-            <div class="m-panel px-3.5 py-3">
+          <div class="grid grid-cols-3 gap-3.5">
+            <div class="m-panel px-4 py-3.5">
               <div class="text-[12px] text-ink-3">{{ t('rpt.activeDays') }}</div>
               <div class="num text-[16px] font-semibold text-ink">{{ activeDays }} / {{ d.days.length }}</div>
             </div>
-            <div class="m-panel min-w-0 px-3.5 py-3">
+            <div class="m-panel min-w-0 px-4 py-3.5">
               <div class="text-[12px] text-ink-3">{{ t('rpt.peakDay') }}</div>
               <div class="num truncate text-[16px] font-semibold text-ink">{{ peak ? fmt(amount(peak)) : '—' }}</div>
               <div v-if="peak" class="num text-[11.5px] text-ink-3">{{ peak.day.slice(5) }}</div>
             </div>
-            <div class="m-panel px-3.5 py-3">
+            <div class="m-panel px-4 py-3.5">
               <div class="text-[12px] text-ink-3">{{ t('rpt.rangeAvg') }}</div>
               <div class="num text-[16px] font-semibold text-ink">{{ fmt(total / Math.max(d.days.length, 1)) }}</div>
             </div>
           </div>
 
-          <section class="m-panel p-4">
-            <div class="mb-2 text-[14px] font-semibold text-ink">{{ t('rpt.dailyUpDown') }}</div>
+          <section class="m-panel p-5">
+            <div class="mb-3 text-[14px] font-semibold text-ink">{{ t('rpt.dailyUpDown') }}</div>
             <LazyChart v-if="dailyOption" :option="dailyOption" height="220px" />
           </section>
 
-          <section class="m-panel p-4">
+          <section class="m-panel p-5">
             <div class="mb-0.5 text-[14px] font-semibold text-ink">{{ t('rpt.nodeRank') }}</div>
             <div class="mb-3 text-[12px] text-ink-3">{{ t('rpt.nodeRankHint') }}</div>
             <RankList :items="d.nodes.map((n) => ({ id: n.id, name: n.name || n.id, value: amount(n), sub: nodeServer[n.id] }))" :total="total" />
           </section>
 
-          <section class="m-panel p-4">
+          <section class="m-panel p-5">
             <div class="mb-0.5 text-[14px] font-semibold text-ink">{{ t('rpt.serverSummary') }}</div>
             <div class="mb-3 text-[12px] text-ink-3">{{ t('rpt.serverSummaryHint') }}</div>
-            <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <div v-for="s in d.servers" :key="s.id" class="rounded-md border border-line p-3">
+            <div class="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+              <div v-for="s in d.servers" :key="s.id" class="rounded-md border border-line p-3.5">
                 <div class="flex items-baseline gap-2">
                   <span class="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{{ s.name || s.id }}</span>
                   <span class="num text-[13px] font-semibold text-ink">{{ fmt(amount(s)) }}</span>

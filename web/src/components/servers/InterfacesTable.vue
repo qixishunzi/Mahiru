@@ -71,6 +71,7 @@ const columns = computed<DataTableColumns<ServerInterface>>(() => [
       <NDataTable
         size="small"
         :bordered="false"
+        :class="{ 'm-no-thead': isMobile }"
         :columns="isMobile ? stackColumns(columns) : columns"
         :data="state.data.value ?? []"
         :row-key="(r: ServerInterface) => r.id || r.name"

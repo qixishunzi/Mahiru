@@ -42,6 +42,7 @@ watch(
       reportError(e)
     }
   },
+  { immediate: true },
 )
 
 const nodeName = computed(() => new Map(nodes.value.map((n) => [n.id, `${countryFlag(n.country_code) ?? ''} ${n.name}`.trim()])))

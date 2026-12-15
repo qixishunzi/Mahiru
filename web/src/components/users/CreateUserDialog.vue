@@ -83,6 +83,7 @@ watch(
   ([s, tb]) => {
     if (s && tb === 'invite') void loadInvites()
   },
+  { immediate: true },
 )
 
 function validate(): boolean {

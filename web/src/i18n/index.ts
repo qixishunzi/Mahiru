@@ -1,8 +1,8 @@
 import { createI18n } from 'vue-i18n'
 
 // Messages are split into one module per area (common.ts, nav.ts, servers.ts…)
-// under locales/<locale>/. Every module default-exports an object whose
-// top-level keys are namespaces; modules are deep-merged at startup.
+// under locales/<locale>/ and rolled up per locale in locales/<locale>/index.ts
+// so only the active language is fetched at startup.
 // A unit test (i18n.spec.ts) asserts zh-CN and en expose identical keys.
 
 export type Locale = 'zh-CN' | 'en'
@@ -23,17 +23,6 @@ export function deepMerge(target: MessageTree, src: MessageTree): MessageTree {
     }
   }
   return target
-}
-
-function collect(mods: Record<string, { default: MessageTree }>): MessageTree {
-  const out: MessageTree = {}
-  for (const key of Object.keys(mods).sort()) deepMerge(out, mods[key]!.default)
-  return out
-}
-
-export const messages: Record<Locale, MessageTree> = {
-  'zh-CN': collect(import.meta.glob<{ default: MessageTree }>('./locales/zh-CN/*.ts', { eager: true })),
-  en: collect(import.meta.glob<{ default: MessageTree }>('./locales/en/*.ts', { eager: true })),
 }
 
 const STORAGE_KEY = 'mahiru.locale'
@@ -61,19 +50,56 @@ export const i18n = createI18n({
   legacy: false,
   locale: detectLocale(),
   fallbackLocale: 'en',
-  messages,
+  messages: { 'zh-CN': {}, en: {} } as Record<Locale, MessageTree>,
   missingWarn: false,
   fallbackWarn: false,
 })
 
-export function setLocale(l: Locale): void {
+const loadedLocales = new Set<Locale>()
+const inflightLocales = new Map<Locale, Promise<void>>()
+
+const localeLoaders: Record<Locale, () => Promise<{ default: MessageTree }>> = {
+  'zh-CN': () => import('./locales/zh-CN'),
+  en: () => import('./locales/en'),
+}
+
+/** Dynamically loads and registers a single locale chunk, caching it once loaded. */
+export async function ensureLocale(locale: Locale): Promise<void> {
+  if (loadedLocales.has(locale)) return
+  let pending = inflightLocales.get(locale)
+  if (!pending) {
+    pending = localeLoaders[locale]()
+      .then((mod) => {
+        i18n.global.setLocaleMessage(locale, mod.default)
+        loadedLocales.add(locale)
+      })
+      .finally(() => {
+        inflightLocales.delete(locale)
+      })
+    inflightLocales.set(locale, pending)
+  }
+  return pending
+}
+
+let localeSeq = 0
+
+export async function setLocale(l: Locale): Promise<void> {
+  const seq = ++localeSeq
+  await ensureLocale(l)
+  if (seq !== localeSeq) return
   i18n.global.locale.value = l
   persistLocale(l)
-  document.documentElement.lang = l
+  if (typeof document !== 'undefined') document.documentElement.lang = l
 }
 
 /** Translates `key` when it exists, otherwise returns `fallback`. */
 export function tOr(key: string, fallback: string): string {
   const g = i18n.global
   return g.te(key) || g.te(key, 'en') ? g.t(key) : fallback
+}
+
+// Under Vitest, preload both locales so synchronous unit tests (e.g. labels.spec.ts)
+// can call i18n.global.t without an extra setup step; dead-code-eliminated in prod builds.
+if (import.meta.env.MODE === 'test') {
+  await Promise.all([ensureLocale('zh-CN'), ensureLocale('en')])
 }

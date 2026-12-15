@@ -2,7 +2,7 @@
 import { computed, h, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NAlert, NButton, NDropdown, NTabPane, NTabs, type DropdownOption } from 'naive-ui'
-import { Ellipsis, Gauge, KeyRound, Plus } from '@lucide/vue'
+import { Ban, Ellipsis, Gauge, KeyRound, Plus, RotateCcw, RotateCw, ShieldCheck, UserCheck, UserX } from '@lucide/vue'
 import UserLimitDialog from './UserLimitDialog.vue'
 import type { ResourceMeta, ResourceRow, User } from '@/api/types'
 import type { EntitlementRow } from '@/api/users'
@@ -159,14 +159,14 @@ async function dangerAction(kind: 'resetSubscription' | 'rotateCredentials') {
 const moreOptions = computed<DropdownOption[]>(() => {
   const s = u.value?.status
   const opts: DropdownOption[] = [
-    { key: 'resetSubscription', label: t('usr.actions.resetSubscription') },
-    { key: 'rotateCredentials', label: t('usr.actions.rotateCredentials') },
+    { key: 'resetSubscription', label: t('usr.actions.resetSubscription'), icon: () => h(RotateCcw, { size: 15 }) },
+    { key: 'rotateCredentials', label: t('usr.actions.rotateCredentials'), icon: () => h(RotateCw, { size: 15 }) },
     { type: 'divider', key: 'd1' },
   ]
-  if (s === 'active') opts.push({ key: 'disable', label: t('usr.actions.disable') })
-  if (s === 'disabled') opts.push({ key: 'enable', label: t('usr.actions.enable') })
-  if (s === 'banned') opts.push({ key: 'unban', label: t('usr.actions.unban') })
-  else opts.push({ key: 'ban', label: t('usr.actions.ban'), props: { style: 'color: var(--m-danger)' } })
+  if (s === 'active') opts.push({ key: 'disable', label: t('usr.actions.disable'), icon: () => h(UserX, { size: 15 }) })
+  if (s === 'disabled') opts.push({ key: 'enable', label: t('usr.actions.enable'), icon: () => h(UserCheck, { size: 15 }) })
+  if (s === 'banned') opts.push({ key: 'unban', label: t('usr.actions.unban'), icon: () => h(ShieldCheck, { size: 15 }) })
+  else opts.push({ key: 'ban', label: t('usr.actions.ban'), icon: () => h(Ban, { size: 15 }), props: { style: 'color: var(--m-danger)' } })
   return opts
 })
 

@@ -261,6 +261,7 @@ const flag = computed(() => countryFlag(node.value?.country_code))
                 <NDataTable
                   size="small"
                   :bordered="false"
+                  :class="{ 'm-no-thead': isMobile }"
                   :columns="isMobile ? stackColumns(columns) : columns"
                   :data="history"
                   :row-key="(r: SpeedtestResult) => r.id"

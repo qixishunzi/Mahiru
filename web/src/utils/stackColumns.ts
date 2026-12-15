@@ -39,7 +39,7 @@ export function stackColumns<T>(columns: DataTableColumns<T>, opts: { primary?: 
       key: '__stack',
       title: primary ? titleOf(primary) : '',
       render: (row: T, i: number) =>
-        h('div', { class: 'flex min-w-0 flex-col gap-2 py-1' }, [
+        h('div', { class: 'flex min-w-0 flex-col gap-2.5 py-2' }, [
           primary ? h('div', { class: 'min-w-0 font-medium' }, [cell(primary, row, i)]) : null,
           rest.length
             ? h(

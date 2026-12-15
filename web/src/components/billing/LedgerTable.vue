@@ -134,9 +134,9 @@ function hourCell(at: string) {
   const d = parseDate(at)
   if (!d) return '—'
   const hm = (x: Date) => `${String(x.getHours()).padStart(2, '0')}:00`
-  return h('span', { class: 'num inline-flex flex-col leading-tight' }, [
-    h('span', formatDate(d)),
-    h('span', { class: 'text-[12px] text-ink-3' }, `${hm(d)}–${hm(new Date(d.getTime() + 3600_000))}`),
+  return h('span', { class: 'num inline-flex flex-col gap-0.5 leading-snug' }, [
+    h('span', { class: 'whitespace-nowrap' }, formatDate(d)),
+    h('span', { class: 'whitespace-nowrap text-[12px] text-ink-3' }, `${hm(d)}–${hm(new Date(d.getTime() + 3600_000))}`),
   ])
 }
 
@@ -264,6 +264,7 @@ defineExpose({ reload: load })
       remote
       size="small"
       :bordered="false"
+      :class="{ 'm-no-thead': isMobile }"
       :columns="isMobile ? stackColumns(columns) : columns"
       :data="rows"
       :loading="loading"
@@ -326,6 +327,7 @@ defineExpose({ reload: load })
         <NDataTable
           size="small"
           :bordered="false"
+          :class="{ 'm-no-thead': isMobile }"
           :columns="isMobile ? stackColumns(detailColumns) : detailColumns"
           :data="detailRows"
           :loading="detailLoading"

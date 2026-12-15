@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, onMounted, reactive, ref, shallowRef, watch, type VNodeChild } from 'vue'
+import { computed, defineAsyncComponent, h, onMounted, reactive, ref, shallowRef, watch, type VNodeChild } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter, RouterLink } from 'vue-router'
 import {
@@ -15,7 +15,7 @@ import {
   type DataTableSortState,
   type DropdownOption,
 } from 'naive-ui'
-import { Ellipsis, Plus, Search, SlidersHorizontal, X } from '@lucide/vue'
+import { ClipboardCopy, Ellipsis, Link2, Plus, Search, SlidersHorizontal, Trash2, X } from '@lucide/vue'
 import type { BatchResultItem, MetaField, ResourceMeta, ResourceRow } from '@/api/types'
 import { resourceApi } from '@/api/resources'
 import { useMetaStore } from '@/stores/meta'
@@ -32,11 +32,12 @@ import AppDialog from '@/components/common/AppDialog.vue'
 import AsyncState from '@/components/common/AsyncState.vue'
 import ViewToggle from '@/components/common/ViewToggle.vue'
 import RefSelect from './RefSelect.vue'
-import FieldInput from './FieldInput.vue'
-import ResourceForm from './ResourceForm.vue'
-import ReferencesDrawer from './ReferencesDrawer.vue'
 import { renderValue } from './renderValue'
-import type { FormMode, FormModel, ResourceOverrides, ResourcePageContext, RowAction } from './types'
+import type { ExtraColumn, FormMode, FormModel, ResourceOverrides, ResourcePageContext, RowAction } from './types'
+
+const FieldInput = defineAsyncComponent(() => import('./FieldInput.vue'))
+const ResourceForm = defineAsyncComponent(() => import('./ResourceForm.vue'))
+const ReferencesDrawer = defineAsyncComponent(() => import('./ReferencesDrawer.vue'))
 
 const props = withDefaults(
   defineProps<{
@@ -112,7 +113,14 @@ const filterFields = computed(() =>
 )
 const searchable = computed(() => !props.overrides?.hideSearch && (meta.value?.fields ?? []).some((f) => f.search))
 
-function readUrl() {
+const STANDARD_QUERY_KEYS = new Set(['q', 'page', 'page_size', 'sort', 'order', 'open', 'tab'])
+
+function hasExtraQueryParams(): boolean {
+  if (props.embedded) return false
+  return Object.keys(route.query).some((k) => !STANDARD_QUERY_KEYS.has(k) && typeof route.query[k] === 'string' && !!route.query[k])
+}
+
+function readBaseUrl() {
   if (props.embedded) return
   const q = route.query
   state.q = typeof q.q === 'string' ? q.q : ''
@@ -120,6 +128,11 @@ function readUrl() {
   if (Number(q.page_size) > 0) state.pageSize = Math.min(200, Number(q.page_size))
   state.sort = typeof q.sort === 'string' ? q.sort : ''
   state.order = q.order === 'asc' || q.order === 'desc' ? q.order : ''
+}
+
+function readFilterUrl() {
+  if (props.embedded) return
+  const q = route.query
   const f: Record<string, string> = {}
   for (const field of filterFields.value) {
     const v = q[field.name]
@@ -164,8 +177,8 @@ async function loadMeta() {
 // ---------------------------------------------------------------------------
 let seq = 0
 /** `silent`: a background refresh that shows no spinner and keeps the rows on failure. */
-async function load(silent = false) {
-  if (!meta.value) return
+async function load(silent = false, allowWithoutMeta = false) {
+  if (!meta.value && !allowWithoutMeta) return
   const my = ++seq
   if (!silent) {
     loading.value = true
@@ -251,11 +264,20 @@ const shownFilterFields = computed(() =>
 // drawer / form
 // ---------------------------------------------------------------------------
 const formShow = ref(false)
+const formMounted = ref(false)
 const formMode = ref<FormMode>('create')
 const formRow = shallowRef<ResourceRow | null>(null)
 const formDefaults = ref<FormModel>({})
 const refsShow = ref(false)
+const refsMounted = ref(false)
 const refsRow = shallowRef<ResourceRow | null>(null)
+
+watch(formShow, (v) => {
+  if (v) formMounted.value = true
+})
+watch(refsShow, (v) => {
+  if (v) refsMounted.value = true
+})
 
 const ctx: ResourcePageContext = {
   get meta() {
@@ -484,14 +506,24 @@ function rowActionsFor(row: ResourceRow): RowAction[] {
 function actionMenu(row: ResourceRow): DropdownOption[] {
   const opts: DropdownOption[] = []
   for (const a of rowActionsFor(row)) {
-    opts.push({ key: `x:${a.key}`, label: a.label, icon: a.icon ? () => h(a.icon!, { size: 15 }) : undefined })
+    opts.push({
+      key: `x:${a.key}`,
+      label: a.label,
+      icon: a.icon ? () => h(a.icon!, { size: 15 }) : undefined,
+      props: a.danger ? { style: 'color: var(--m-danger)' } : undefined,
+    })
   }
   if (opts.length) opts.push({ type: 'divider', key: 'd1' })
-  opts.push({ key: 'refs', label: t('resource.viewReferences') })
-  opts.push({ key: 'copy', label: t('resource.copyId') })
+  opts.push({ key: 'refs', label: t('resource.viewReferences'), icon: () => h(Link2, { size: 15 }) })
+  opts.push({ key: 'copy', label: t('resource.copyId'), icon: () => h(ClipboardCopy, { size: 15 }) })
   if (canDelete.value) {
     opts.push({ type: 'divider', key: 'd2' })
-    opts.push({ key: 'delete', label: t('common.delete'), props: { style: 'color: var(--m-danger)' } })
+    opts.push({
+      key: 'delete',
+      label: t('common.delete'),
+      icon: () => h(Trash2, { size: 15 }),
+      props: { style: 'color: var(--m-danger)' },
+    })
   }
   return opts
 }
@@ -537,14 +569,33 @@ function titleCell(row: ResourceRow): VNodeChild {
         )
       : h('span', { class: 'font-medium' }, label)
   // ids stay out of the list ("copy id" is in the row menu)
-  return h('span', { class: 'block min-w-0 truncate' }, [body])
+  return h('span', { class: 'block min-w-0 truncate', title: label }, [body])
+}
+
+function defaultColumnWidth(f: MetaField): number | undefined {
+  if (f.type === 'bool') return 88
+  if (f.type === 'enum' || f.name === 'status' || f.name === 'state' || f.name === 'health') return 100
+  if (f.type === 'int' || f.type === 'float' || f.type === 'bytes' || f.type === 'bps') return 108
+  if (f.type === 'datetime') return 152
+  if (f.type === 'ref') return 148
+  return undefined
+}
+
+function toExtraColumn(x: ExtraColumn) {
+  return {
+    key: x.key,
+    title: x.title,
+    width: x.width ?? (x.minWidth !== undefined ? undefined : 160),
+    minWidth: x.minWidth,
+    render: x.render,
+  }
 }
 
 const columns = computed<DataTableColumns<ResourceRow>>(() => {
   if (!meta.value) return []
   const cols: DataTableColumns<ResourceRow> = []
   // nothing is pinned on the left: wide tables scroll as a whole (the row actions stay on the right)
-  if (batchActions.value.length) cols.push({ type: 'selection' })
+  if (batchActions.value.length) cols.push({ type: 'selection', width: 44 })
   const tf = titleField.value
   if (tf) {
     cols.push({
@@ -552,7 +603,7 @@ const columns = computed<DataTableColumns<ResourceRow>>(() => {
       title: props.overrides?.columns?.[tf]?.title ?? fieldLabel(tf),
       // browsers ignore min-width on table columns, so pages with long names give the title a real width
       width: props.overrides?.columns?.[tf]?.width,
-      minWidth: 180,
+      minWidth: props.overrides?.columns?.[tf]?.minWidth ?? 180,
       sorter: meta.value.fields.find((f) => f.name === tf)?.sort ? true : undefined,
       sortOrder: state.sort === tf ? (state.order === 'asc' ? 'ascend' : 'descend') : false,
       render: props.overrides?.columns?.[tf]?.render ?? titleCell,
@@ -561,7 +612,7 @@ const columns = computed<DataTableColumns<ResourceRow>>(() => {
   const extras = props.overrides?.extraColumns ?? []
   const pushExtrasAfter = (name: string) => {
     for (const x of extras.filter((e) => e.after === name)) {
-      cols.push({ key: x.key, title: x.title, width: x.width ?? 160, render: x.render })
+      cols.push(toExtraColumn(x))
     }
   }
   if (tf) pushExtrasAfter(tf)
@@ -573,8 +624,8 @@ const columns = computed<DataTableColumns<ResourceRow>>(() => {
     cols.push({
       key: f.name,
       title: o?.title ?? fieldLabel(f.name),
-      width: o?.width ?? (f.type === 'bool' ? 90 : f.type === 'datetime' ? 140 : undefined),
-      minWidth: f.type === 'bool' ? undefined : 110,
+      width: o?.width ?? defaultColumnWidth(f),
+      minWidth: o?.minWidth ?? (f.type === 'bool' ? undefined : f.type === 'tags' ? 160 : 110),
       ellipsis: f.type === 'string' ? { tooltip: true } : undefined,
       sorter: f.sort ? true : undefined,
       sortOrder: state.sort === f.name ? (state.order === 'asc' ? 'ascend' : 'descend') : false,
@@ -587,19 +638,21 @@ const columns = computed<DataTableColumns<ResourceRow>>(() => {
     })
     pushExtrasAfter(f.name)
   }
-  for (const x of extras.filter((e) => !e.after)) cols.push({ key: x.key, title: x.title, width: x.width ?? 160, render: x.render })
+  for (const x of extras.filter((e) => !e.after)) cols.push(toExtraColumn(x))
   cols.push({
     key: '__actions',
     title: '',
-    width: canEdit.value ? 96 : 56,
+    width: canEdit.value ? 108 : 56,
     fixed: isMobile.value ? undefined : 'right',
     render: (row: ResourceRow) =>
       h('div', { class: 'flex items-center justify-end gap-1' }, [
-        canEdit.value ? h(NButton, { size: 'tiny', quaternary: true, onClick: () => openEdit(row) }, () => t('common.edit')) : null,
+        canEdit.value
+          ? h(NButton, { size: 'small', quaternary: true, class: '!px-2', onClick: () => openEdit(row) }, () => t('common.edit'))
+          : null,
         h(
           NDropdown,
           { trigger: 'click', options: actionMenu(row), placement: 'bottom-end', onSelect: (k: string) => onAction(row, k) },
-          () => h(NButton, { size: 'tiny', quaternary: true, 'aria-label': t('common.more') }, { icon: () => h(Ellipsis, { size: 15 }) }),
+          () => h(NButton, { size: 'small', quaternary: true, class: '!px-1.5', 'aria-label': t('common.more') }, { icon: () => h(Ellipsis, { size: 15 }) }),
         ),
       ]),
   })
@@ -612,7 +665,7 @@ const scrollX = computed(() =>
     720,
     columns.value.reduce((sum, c) => {
       const col = c as { type?: string; width?: number | string; minWidth?: number | string }
-      if (col.type === 'selection') return sum + 48
+      if (col.type === 'selection') return sum + 44
       return sum + (Number(col.width) || Number(col.minWidth) || 130)
     }, 0),
   ),
@@ -718,11 +771,27 @@ usePolling(() => {
   if (!formShow.value && !checked.value.length && !loading.value) void load(true)
 }, 30000)
 
+async function initLoad() {
+  state.filters = {}
+  readBaseUrl()
+  if (!hasExtraQueryParams()) {
+    await Promise.all([loadMeta(), load(false, true)])
+    if (!meta.value) {
+      rows.value = []
+      return
+    }
+    readFilterUrl()
+  } else {
+    await loadMeta()
+    if (!meta.value) return
+    readFilterUrl()
+    await load()
+  }
+}
+
 onMounted(async () => {
-  await loadMeta()
+  await initLoad()
   if (!meta.value) return
-  readUrl()
-  await load()
   await openFromQuery()
 })
 
@@ -732,9 +801,7 @@ watch(
     meta.value = null
     rows.value = []
     checked.value = []
-    await loadMeta()
-    readUrl()
-    await load()
+    await initLoad()
   },
 )
 
@@ -824,16 +891,19 @@ defineExpose({ reload, openCreate, openEdit, ctx })
 
       <slot name="above-table" :ctx="ctx" />
 
-      <div class="m-panel overflow-hidden">
+      <div :class="cardView ? '' : 'm-panel overflow-hidden'">
         <!-- toolbar -->
-        <div class="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2.5">
+        <div
+          class="flex flex-wrap items-center gap-2.5 px-4 py-3"
+          :class="cardView ? 'm-panel mb-4' : 'border-b border-line'"
+        >
           <NInput
             v-if="searchable"
             :value="state.q"
             size="small"
             clearable
             :placeholder="t('common.searchPlaceholder')"
-            style="width: 220px; max-width: 100%"
+            style="width: 240px; max-width: 100%"
             @update:value="onSearch"
           >
             <template #prefix><Search :size="14" class="text-ink-3" /></template>
@@ -927,14 +997,29 @@ defineExpose({ reload, openCreate, openEdit, ctx })
               {{ t('common.create') }}
             </NButton>
           </template>
-          <div v-if="cardView || phoneList" :class="cardView ? 'p-3' : 'pb-3'">
-            <div v-if="cardView" class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <div v-if="cardView">
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <CardCell v-for="r in rows" :key="r.id" :row="r" />
             </div>
-            <div v-else>
+            <div class="mt-4 flex justify-end">
+              <NPagination
+                :page="state.page"
+                :page-size="state.pageSize"
+                :item-count="total"
+                :page-sizes="[20, 50, 100, 200]"
+                show-size-picker
+                :simple="isMobile"
+                :prefix="({ itemCount }: { itemCount: number | undefined }) => t('common.total', { n: itemCount ?? 0 })"
+                @update:page="onPage"
+                @update:page-size="onPageSize"
+              />
+            </div>
+          </div>
+          <div v-else-if="phoneList" class="pb-3">
+            <div>
               <PhoneRow v-for="r in rows" :key="r.id" :row="r" />
             </div>
-            <div :class="['mt-3 flex justify-end', { 'px-3': !cardView }]">
+            <div class="mt-3 flex justify-end px-3">
               <NPagination
                 :page="state.page"
                 :page-size="state.pageSize"
@@ -972,6 +1057,7 @@ defineExpose({ reload, openCreate, openEdit, ctx })
       </div>
 
       <ResourceForm
+        v-if="formMounted"
         v-model:show="formShow"
         :resource="resource"
         :meta="meta"
@@ -981,7 +1067,13 @@ defineExpose({ reload, openCreate, openEdit, ctx })
         :overrides="overrides"
         @saved="onSaved"
       />
-      <ReferencesDrawer :id="refsRow?.id ?? null" v-model:show="refsShow" :resource="resource" :label="refsRow ? rowLabel(refsRow) : ''" />
+      <ReferencesDrawer
+        v-if="refsMounted"
+        :id="refsRow?.id ?? null"
+        v-model:show="refsShow"
+        :resource="resource"
+        :label="refsRow ? rowLabel(refsRow) : ''"
+      />
       <AppDialog v-model:show="batchUpdateShow" :title="t('resource.batchUpdate')" :width="480">
         <div class="flex flex-col gap-3">
           <div class="text-[12.5px] text-ink-3">{{ t('common.selected', { n: checked.length }) }}</div>
@@ -993,7 +1085,7 @@ defineExpose({ reload, openCreate, openEdit, ctx })
               @update:value="onBatchFieldChange"
             />
           </div>
-          <div v-if="batchFieldMeta">
+          <div v-if="batchUpdateShow && batchFieldMeta">
             <div class="mb-1 text-[13px]">{{ t('resource.batchUpdateValue') }}</div>
             <FieldInput v-model="batchValue" :field="batchFieldMeta" mode="edit" />
           </div>

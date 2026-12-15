@@ -92,4 +92,39 @@ func TestNodeListPresentation(t *testing.T) {
 		counts[2] != (ProtocolCount{"shadowsocks2022", 1}) {
 		t.Fatalf("counts: %+v %v", counts, err)
 	}
+
+	// Verify presentMany matches present across direct, custom-host, relay, outbound, landing-link and routing-policy nodes.
+	pol := model.RoutingPolicy{Name: "Split-AI"}
+	db.Create(&pol)
+	outDirect := model.Outbound{Name: "WARP-Exit", Tag: "o-warp", Kind: model.OutboundDirect}
+	db.Create(&outDirect)
+	outLanding := model.Outbound{Name: "Link-Out", Tag: "o-land", Kind: model.OutboundLanding, NodeID: &direct.ID}
+	db.Create(&outLanding)
+	nOut := model.Node{Name: "With Outbound", Type: model.NodeDirect, ServerID: &srv.ID, InboundID: &vless.ID, OutboundID: &outDirect.ID}
+	nLand := model.Node{Name: "With Landing", Type: model.NodeDirect, ServerID: &srv.ID, InboundID: &vless.ID, OutboundID: &outLanding.ID}
+	nPol := model.Node{Name: "With Policy", Type: model.NodeDirect, ServerID: &srv.ID, InboundID: &vless.ID, RoutingPolicyID: &pol.ID}
+	db.Create(&nOut)
+	db.Create(&nLand)
+	db.Create(&nPol)
+	db.Create(&model.Plan{Name: "Pro", Sort: 1, NodeIDs: model.J([]string{direct.ID, nPol.ID})})
+
+	var all []model.Node
+	db.Order("name asc").Find(&all)
+	batch := presentMany(c, all)
+	if len(batch) != len(all) {
+		t.Fatalf("presentMany len=%d, want %d", len(batch), len(all))
+	}
+	for i := range all {
+		want := present(c, &all[i]).(listed)
+		got := batch[i].(listed)
+		if got.Protocol != want.Protocol || got.Transport != want.Transport || got.Security != want.Security ||
+			got.Connect != want.Connect || got.ExitName != want.ExitName || len(got.Plans) != len(want.Plans) {
+			t.Fatalf("node %s mismatch:\n got=%+v\nwant=%+v", all[i].Name, got, want)
+		}
+		for j := range want.Plans {
+			if got.Plans[j] != want.Plans[j] {
+				t.Fatalf("node %s plan[%d] mismatch: got=%+v want=%+v", all[i].Name, j, got.Plans[j], want.Plans[j])
+			}
+		}
+	}
 }

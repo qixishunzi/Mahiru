@@ -3,7 +3,7 @@ import { computed, h, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { NButton, NDataTable, NInput, NSelect, NSwitch, NTag, type DataTableColumns } from 'naive-ui'
-import { Plus, Search, Star, Trash2 } from '@lucide/vue'
+import { Eye, Pencil, Plus, Search, Star, Trash2 } from '@lucide/vue'
 import type { SubscriptionTemplate } from '@/api/types'
 import { resourceApi } from '@/api/resources'
 import { templateApi, BLANK_TEMPLATES, type FileFormat, type FileFormatInfo } from '@/api/templates'
@@ -134,7 +134,7 @@ const columns = computed<DataTableColumns<SubscriptionTemplate>>(() => [
         {
           key: 'is_default',
           title: t('ftpl.isDefault'),
-          width: 60,
+          width: 76,
           render: (r: SubscriptionTemplate) =>
             h(
               NButton,
@@ -154,10 +154,17 @@ const columns = computed<DataTableColumns<SubscriptionTemplate>>(() => [
   {
     key: 'actions',
     title: '',
-    width: 96,
+    width: 116,
     render: (r) =>
-      h('span', { class: 'inline-flex gap-1' }, [
-        h(NButton, { size: 'tiny', secondary: true, onClick: () => openEditor(r.id) }, () => (canWrite.value ? t('ftpl.edit') : t('common.view'))),
+      h('span', { class: 'inline-flex items-center justify-end gap-1' }, [
+        h(
+          NButton,
+          { size: 'tiny', secondary: true, onClick: () => openEditor(r.id) },
+          {
+            icon: () => h(canWrite.value ? Pencil : Eye, { size: 13 }),
+            default: () => (canWrite.value ? t('ftpl.edit') : t('common.view')),
+          },
+        ),
         canWrite.value && !r.builtin
           ? h(
               NButton,
@@ -222,7 +229,7 @@ async function create() {
       </NButton>
     </PageHeader>
     <section class="m-panel overflow-hidden">
-      <div class="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2.5">
+      <div class="flex flex-wrap items-center gap-2.5 border-b border-line px-4 py-3">
         <NInput v-model:value="q" size="small" clearable :placeholder="t('common.searchPlaceholder')" style="width: 220px; max-width: 100%">
           <template #prefix><Search :size="14" class="text-ink-3" /></template>
         </NInput>
@@ -268,7 +275,10 @@ async function create() {
             <TimeText :value="r.updated_at" class="ml-auto text-[12px] text-ink-3" />
           </div>
           <div class="flex gap-2">
-            <NButton size="small" secondary class="flex-1" @click="openEditor(r.id)">{{ canWrite ? t('ftpl.edit') : t('common.view') }}</NButton>
+            <NButton size="small" secondary class="flex-1" @click="openEditor(r.id)">
+              <template #icon><component :is="canWrite ? Pencil : Eye" :size="14" /></template>
+              {{ canWrite ? t('ftpl.edit') : t('common.view') }}
+            </NButton>
             <NButton v-if="canWrite && !r.builtin" size="small" secondary type="error" :aria-label="t('ftpl.delete')" @click="remove(r)">
               <template #icon><Trash2 :size="15" /></template>
             </NButton>

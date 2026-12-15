@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, h, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NDropdown, NInput, NSwitch } from 'naive-ui'
-import { ArrowDownUp, EyeOff, GripVertical, Plus, Repeat, Search, X } from '@lucide/vue'
+import { NButton, NDropdown, NInput, NSwitch, type DropdownOption } from 'naive-ui'
+import { ArrowDownUp, Check, EyeOff, GripVertical, ListMinus, ListPlus, Plus, Repeat, Search, X } from '@lucide/vue'
 import type { SubConfigApi, SubGroup } from '@/api/subconfig'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { feedback, reportError } from '@/services/feedback'
@@ -141,9 +141,9 @@ const specials = computed(() => [...groups.value.map((g) => g.name), ...BUILTIN]
 function toAll(names: string[], on: boolean) {
   for (const g of groups.value) for (const n of names) (on ? add : remove)(g, n)
 }
-const nodeMenu = computed(() => [
-  { key: 'addAll', label: t('subcfg.addToAll') },
-  { key: 'removeAll', label: t('subcfg.removeFromAll') },
+const nodeMenu = computed<DropdownOption[]>(() => [
+  { key: 'addAll', label: t('subcfg.addToAll'), icon: () => h(ListPlus, { size: 15 }) },
+  { key: 'removeAll', label: t('subcfg.removeFromAll'), icon: () => h(ListMinus, { size: 15 }) },
 ])
 
 // ---- dragging (pointer events: mouse and touch alike) ----
@@ -307,7 +307,10 @@ async function save() {
             <template #icon><Plus :size="15" /></template>
             {{ t('subcfg.addGroup') }}
           </NButton>
-          <NButton size="small" type="primary" :loading="saving" :disabled="!!problems" @click="save">{{ t('subcfg.apply') }}</NButton>
+          <NButton size="small" type="primary" :loading="saving" :disabled="!!problems" @click="save">
+            <template #icon><Check :size="15" /></template>
+            {{ t('subcfg.apply') }}
+          </NButton>
           <NButton
             size="small"
             :type="hideAdded ? 'primary' : 'default'"

@@ -88,14 +88,15 @@ function connectAddr(r: UserForwardRule): string {
 }
 
 const columns = computed<DataTableColumns<UserForwardRule>>(() => [
-  { key: 'name', title: t('uc.self.forward.name'), minWidth: 140, render: (r) => h('span', { class: 'font-medium' }, r.name) },
-  { key: 'server', title: t('uc.self.forward.server'), minWidth: 120, render: (r) => r.server_name || '—' },
+  { key: 'name', title: t('uc.self.forward.name'), width: 160, ellipsis: { tooltip: true }, render: (r) => h('span', { class: 'font-medium' }, r.name) },
+  { key: 'server', title: t('uc.self.forward.server'), width: 140, ellipsis: { tooltip: true }, render: (r) => r.server_name || '—' },
   { key: 'listen', title: t('uc.self.forward.listen'), width: 200, render: (r) => h('span', { class: 'mono' }, connectAddr(r)) },
   { key: 'protocol', title: t('uc.self.forward.protocol'), width: 100, render: (r) => enumLabel(r.protocol) },
   {
     key: 'target',
     title: t('uc.self.forward.target'),
     minWidth: 160,
+    ellipsis: { tooltip: true },
     render: (r) => (r.targets ?? []).map((x) => (x.node_id ? nodeName(x.node_id) : `${x.address}:${x.port}`)).join(', ') || '—',
   },
   { key: 'enabled', title: t('fields.enabled'), width: 100, render: (r) => h(StatusTag, { value: r.enabled ? 'active' : 'disabled' }) },
@@ -138,10 +139,11 @@ const columns = computed<DataTableColumns<UserForwardRule>>(() => [
           <NDataTable
             size="small"
             :bordered="false"
+            :class="{ 'm-no-thead': isMobile }"
             :columns="isMobile ? stackColumns(columns) : columns"
             :data="rules.data.value ?? []"
             :row-key="(r: UserForwardRule) => r.id"
-            :scroll-x="isMobile ? undefined : 820"
+            :scroll-x="isMobile ? undefined : 1040"
             table-layout="fixed"
           />
         </AsyncState>
