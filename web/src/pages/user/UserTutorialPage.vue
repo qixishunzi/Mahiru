@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import { NButton, NCollapse, NCollapseItem, NTabPane, NTabs } from 'naive-ui'
 import { ArrowRight, Download, Link2, Plug } from '@lucide/vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { CLIENT_GUIDES, PLATFORMS, type Platform } from '@/components/user/clientLinks'
 
 const { t } = useI18n()
+const router = useRouter()
 
 function detectPlatform(): Platform {
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent : ''
@@ -31,12 +33,10 @@ const faqs = ['1', '2', '3', '4']
 <template>
   <div class="flex flex-col gap-6">
     <PageHeader :title="t('uc.tutorial.title')">
-      <RouterLink :to="{ name: 'user-subscriptions' }">
-        <NButton type="primary">
-          {{ t('uc.tutorial.goSubs') }}
-          <template #icon><ArrowRight :size="15" /></template>
-        </NButton>
-      </RouterLink>
+      <NButton type="primary" @click="router.push({ name: 'user-subscriptions' })">
+        {{ t('uc.tutorial.goSubs') }}
+        <template #icon><ArrowRight :size="15" /></template>
+      </NButton>
     </PageHeader>
 
     <ol class="m-0 grid list-none grid-cols-1 gap-3 p-0 md:grid-cols-3">

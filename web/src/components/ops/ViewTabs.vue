@@ -18,7 +18,7 @@ defineEmits<{ 'update:modelValue': [string] }>()
     :value="modelValue"
     :type="type"
     size="small"
-    :class="type === 'segment' ? 'm-sub-tabs mb-4' : 'mb-3'"
+    :class="type === 'segment' ? 'm-sub-tabs mb-4' : 'mb-5'"
     :tabs-padding="0"
     @update:value="(v: string) => $emit('update:modelValue', v)"
   >

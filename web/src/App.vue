@@ -9,12 +9,12 @@ import {
   NMessageProvider,
   NNotificationProvider,
   type GlobalTheme,
-  type NDateLocale,
-  type NLocale,
 } from 'naive-ui'
+import type { Locale } from '@/i18n'
 import { useUiStore } from '@/stores/ui'
 import { useSystemStore } from '@/stores/system'
 import { naiveOverrides } from '@/theme/naive'
+import { ensureDarkTheme, ensureNaiveLocale, peekDarkTheme, peekNaiveLocale, type NaiveLocalePair } from '@/theme/runtime'
 import FeedbackBridge from '@/components/common/FeedbackBridge.vue'
 
 const ui = useUiStore()
@@ -23,14 +23,15 @@ const route = useRoute()
 const { t, locale } = useI18n()
 
 // Lazy-load Naive UI dark theme only when dark mode is active so light-mode
-// startups never download dark theme component styles.
-const loadedDarkTheme = shallowRef<GlobalTheme | null>(null)
+// startups never download dark theme component styles; when dark mode is active
+// at startup, main.ts preloads it before mount so peekDarkTheme() hits synchronously.
+const loadedDarkTheme = shallowRef<GlobalTheme | null>(peekDarkTheme())
 watch(
   () => ui.isDark,
   (dark) => {
     if (dark && !loadedDarkTheme.value) {
-      void import('naive-ui/es/themes/dark').then((m) => {
-        loadedDarkTheme.value = m.darkTheme
+      void ensureDarkTheme().then((darkTheme) => {
+        loadedDarkTheme.value = darkTheme
       })
     }
   },
@@ -39,34 +40,22 @@ watch(
 const theme = computed(() => (ui.isDark ? loadedDarkTheme.value : null))
 const overrides = computed(() => naiveOverrides(ui.themeMode))
 
-// Lazy-load only the active Naive UI locale pair and cache once loaded.
-type NaiveLocalePair = { locale: NLocale; dateLocale: NDateLocale }
-const naiveLocaleCache = new Map<'zh-CN' | 'en', NaiveLocalePair>()
-const naivePair = shallowRef<NaiveLocalePair | null>(null)
-
-async function loadNaiveLocale(key: 'zh-CN' | 'en'): Promise<NaiveLocalePair> {
-  const cached = naiveLocaleCache.get(key)
-  if (cached) return cached
-  const [commonMod, dateMod] =
-    key === 'zh-CN'
-      ? await Promise.all([import('naive-ui/es/locales/common/zhCN'), import('naive-ui/es/locales/date/zhCN')])
-      : await Promise.all([import('naive-ui/es/locales/common/enUS'), import('naive-ui/es/locales/date/enUS')])
-  const pair: NaiveLocalePair = { locale: commonMod.default, dateLocale: dateMod.default }
-  naiveLocaleCache.set(key, pair)
-  return pair
-}
+// Lazy-load only the active Naive UI locale pair and cache once loaded; when
+// zh-CN is active at startup, main.ts preloads it before mount so first paint matches.
+const activeLocaleKey = (): Locale => (locale.value === 'zh-CN' ? 'zh-CN' : 'en')
+const naivePair = shallowRef<NaiveLocalePair | null>(peekNaiveLocale(activeLocaleKey()))
 
 watch(
   () => locale.value,
-  (loc) => {
-    const key = loc === 'zh-CN' ? 'zh-CN' : 'en'
-    const cached = naiveLocaleCache.get(key)
+  () => {
+    const key = activeLocaleKey()
+    const cached = peekNaiveLocale(key)
     if (cached) {
       naivePair.value = cached
       return
     }
-    void loadNaiveLocale(key).then((pair) => {
-      if ((locale.value === 'zh-CN' ? 'zh-CN' : 'en') === key) naivePair.value = pair
+    void ensureNaiveLocale(key).then((pair) => {
+      if (activeLocaleKey() === key) naivePair.value = pair
     })
   },
   { immediate: true },

@@ -377,9 +377,9 @@ const mobileColumns = computed<DataTableColumns<BackupRecord>>(() => [
 ])
 
 const columns = computed<DataTableColumns<BackupRecord>>(() => [
-  { key: 'created_at', title: t('fields.created_at'), width: 150, render: (b) => h(TimeText, { value: b.created_at, mode: 'both' }) },
-  { key: 'kind', title: t('fields.kind'), width: 80, render: (b) => enumLabel(b.kind) || '—' },
-  { key: 'status', title: t('fields.status'), width: 90, render: (b) => h('span', { title: b.error || undefined }, [h(StatusTag, { value: b.status })]) },
+  { key: 'created_at', title: t('fields.created_at'), width: 168, render: (b) => h(TimeText, { value: b.created_at, mode: 'both' }) },
+  { key: 'kind', title: t('fields.kind'), width: 96, render: (b) => enumLabel(b.kind) || '—' },
+  { key: 'status', title: t('fields.status'), width: 110, render: (b) => h('span', { title: b.error || undefined }, [h(StatusTag, { value: b.status })]) },
   { key: 'size', title: t('fields.size'), width: 90, render: (b) => h('span', { class: 'num' }, b.size ? formatBytes(b.size) : '—') },
   {
     key: 'storage',
@@ -490,7 +490,7 @@ function onPageSize(s: number) {
           :loading="list.loading.value"
           :row-key="(b: BackupRecord) => b.id"
           :pagination="pagination"
-          :scroll-x="isMobile ? undefined : 1040"
+          :scroll-x="isMobile ? undefined : 1060"
           table-layout="fixed"
           @update:page="onPage"
           @update:page-size="onPageSize"
@@ -500,7 +500,7 @@ function onPageSize(s: number) {
     </section>
 
     <section class="m-panel p-5">
-      <h2 class="m-0 mb-1 text-[15px] font-semibold">{{ t('bak.settingsTitle') }}</h2>
+      <h2 class="m-0 mb-4 text-[15px] font-semibold">{{ t('bak.settingsTitle') }}</h2>
       <BackupSettingsForm />
     </section>
 

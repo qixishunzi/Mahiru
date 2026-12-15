@@ -137,7 +137,7 @@ const columns = computed<DataTableColumns<SpeedtestResult>>(() => [
     minWidth: 130,
     render: (r) => (r.server_id ? h(RefLink, { resource: 'servers', id: r.server_id }) : h('span', t('nspd.panelSource'))),
   },
-  { key: 'ok', title: t('spd.ok'), width: 90, render: (r) => h(StatusTag, { value: r.ok ? 'succeeded' : 'failed' }) },
+  { key: 'ok', title: t('spd.ok'), width: 108, render: (r) => h(StatusTag, { value: r.ok ? 'succeeded' : 'failed' }) },
   {
     key: 'down_bps',
     title: t('nspd.speed'),
@@ -265,7 +265,7 @@ const flag = computed(() => countryFlag(node.value?.country_code))
                   :columns="isMobile ? stackColumns(columns) : columns"
                   :data="history"
                   :row-key="(r: SpeedtestResult) => r.id"
-                  :scroll-x="isMobile ? undefined : 880"
+                  :scroll-x="isMobile ? undefined : 900"
                   table-layout="fixed"
                   :max-height="480"
                 />

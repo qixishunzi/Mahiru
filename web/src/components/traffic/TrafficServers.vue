@@ -94,7 +94,7 @@ const tiles = computed<{ part: Part | 'iface'; help?: string }[]>(() => [
   <div class="flex flex-col gap-4">
     <ReportRange v-model="range" />
     <AsyncState :loading="rep.loading.value && !data" :error="rep.error.value" @retry="rep.run">
-      <template v-if="data && total">
+      <div v-if="data && total" class="flex flex-col gap-4">
         <div class="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
           <div
             v-for="tile in tiles"
@@ -185,7 +185,7 @@ const tiles = computed<{ part: Part | 'iface'; help?: string }[]>(() => [
             </li>
           </ul>
         </section>
-      </template>
+      </div>
     </AsyncState>
 
     <AppDialog v-model:show="openShow" :title="open?.name ?? ''" :width="760">

@@ -17,20 +17,22 @@ const inHub = inject(IN_HUB, false)
 </script>
 
 <template>
-  <template v-if="inHub && !back">
-    <header
-      v-if="$slots.default || $slots.meta"
-      class="m-page-header mb-4 flex flex-col gap-2 md:flex-row md:items-center md:justify-between"
-    >
-      <div class="min-w-0">
-        <slot name="meta" />
-      </div>
-      <div v-if="$slots.default" class="flex flex-wrap items-center gap-2">
-        <slot />
-      </div>
-    </header>
-  </template>
-  <header v-else class="m-page-header mb-5 flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+  <header
+    v-if="inHub && !back && ($slots.default || $slots.meta)"
+    class="m-page-header mb-4 flex flex-col gap-2 md:flex-row md:items-center"
+    :class="$slots.meta ? 'md:justify-between' : 'md:justify-end'"
+  >
+    <div v-if="$slots.meta" class="min-w-0">
+      <slot name="meta" />
+    </div>
+    <div v-if="$slots.default" class="flex flex-wrap items-center gap-2">
+      <slot />
+    </div>
+  </header>
+  <header
+    v-else-if="!(inHub && !back)"
+    class="m-page-header mb-5 flex flex-col gap-3 md:flex-row md:items-end md:justify-between"
+  >
     <div class="min-w-0">
       <RouterLink
         v-if="back"

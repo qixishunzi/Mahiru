@@ -9,10 +9,13 @@ import (
 // 流量统计方式: the direction a plan does not count is free; node and plan
 // ratios still apply to the counted one.
 func TestTrafficModes(t *testing.T) {
-	n := &model.Node{RatioUpNum: 1, RatioUpDen: 1, RatioDownNum: 2, RatioDownDen: 1}
+	n := &model.Node{BillingPoint: true, RatioUpNum: 1, RatioUpDen: 1, RatioDownNum: 2, RatioDownDen: 1}
 	u := &model.User{RatioNum: 1, RatioDen: 1}
 	ent := func(mode string) *model.UserEntitlement {
-		return &model.UserEntitlement{Snapshot: model.J(model.PlanSnapshot{RatioNum: 1, RatioDen: 1, TrafficMode: mode})}
+		return &model.UserEntitlement{
+			TrafficLimit: 1000,
+			Snapshot:     model.J(model.PlanSnapshot{RatioNum: 1, RatioDen: 1, TrafficMode: mode}),
+		}
 	}
 	for mode, want := range map[string][2]int64{"": {100, 2000}, "both": {100, 2000}, "up": {100, 0}, "down": {0, 2000}} {
 		up, down := BillingRatios(n, u, ent(mode))
@@ -20,10 +23,16 @@ func TestTrafficModes(t *testing.T) {
 			t.Errorf("mode %q: billed %v, want %v", mode, got, want)
 		}
 	}
-	// the budget an agent gets follows the counted direction only
-	g := &Grant{Entitlements: []*model.UserEntitlement{ent("up")}, Remaining: 1000}
-	if b := Budget(g, n, u, 1<<40); b != 1000 {
-		t.Fatalf("upload-only budget %d, want 1000 raw bytes", b)
+	// One-way billing modes return -1 for the agent's combined raw (up+down) budget
+	// so free-direction traffic never triggers a false local lockout; when Remaining
+	// hits 0 the budget is 0, and two-way billing uses the worst direction ratio.
+	gUp := &Grant{Entitlements: []*model.UserEntitlement{ent("up")}, Remaining: 1000}
+	if b := Budget(gUp, n, u, 1<<40); b != -1 {
+		t.Fatalf("upload-only budget %d, want -1", b)
+	}
+	gBoth := &Grant{Entitlements: []*model.UserEntitlement{ent("both")}, Remaining: 1000}
+	if b := Budget(gBoth, n, u, 1<<40); b != 500 {
+		t.Fatalf("both-direction budget %d, want 500 raw bytes", b)
 	}
 }
 

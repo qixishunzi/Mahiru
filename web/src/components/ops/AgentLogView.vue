@@ -34,24 +34,25 @@ const lines = computed(() => {
 
 <template>
   <div class="m-panel overflow-hidden">
-    <div class="flex flex-wrap items-center gap-2 px-4 py-2.5">
-      <div style="width: 200px">
+    <div class="flex flex-wrap items-center gap-2.5 border-b border-line px-4 py-3">
+      <div class="max-w-full" style="width: 200px">
         <RefSelect v-model="serverId" resource="servers" size="small" :placeholder="t('logs.pickServer')" />
       </div>
       <NRadioGroup v-model:value="source" size="small">
         <NRadioButton value="agent">{{ t('logs.sourceAgent') }}</NRadioButton>
         <NRadioButton value="xray">{{ t('logs.sourceXray') }}</NRadioButton>
       </NRadioGroup>
-      <NInput v-model:value="q" size="small" clearable :placeholder="t('logs.search')" style="width: 220px">
+      <NInput v-model:value="q" size="small" clearable :placeholder="t('logs.search')" class="max-w-full" style="width: 220px">
         <template #prefix><Search :size="14" class="text-ink-3" /></template>
       </NInput>
       <span v-if="serverId" class="ml-auto text-[12px] text-ink-3">{{ t('logs.entries', { n: lines.length }) }}</span>
     </div>
-    <div v-if="!serverId" class="border-t border-line px-4 py-16 text-center text-[13px] text-ink-3">{{ t('logs.pickServer') }}</div>
+    <div v-if="!serverId" class="px-4 py-16 text-center text-[13px] text-ink-3">{{ t('logs.pickServer') }}</div>
     <AsyncState
       v-else
       :loading="state.loading.value && !state.data.value"
       :error="state.data.value ? null : state.error.value"
+      :empty="!state.loading.value && !lines.length"
       :path="`/api/v1/admin/servers/${serverId}/logs?source=${source}`"
       @retry="state.run"
     >

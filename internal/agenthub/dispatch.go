@@ -90,23 +90,47 @@ func (h *Hub) dispatch(ctx context.Context, s *session, env agentproto.Envelope)
 			return
 		}
 		ack := agentproto.Ack{Ref: m.BatchID}
-		if h.H.Traffic == nil {
+		var postAck func()
+		switch {
+		case h.H.TrafficCommit != nil:
+			res, err := h.H.TrafficCommit(ctx, s.serverID, m)
+			if errors.Is(err, traffic.ErrForeignBatch) {
+				// left over from an earlier registration of this agent: it can
+				// never be booked, so it is acknowledged (dropped) instead of
+				// being resent ahead of every newer batch
+				slog.Warn("dropping a traffic batch of an earlier registration", "server_id", s.serverID, "batch", m.BatchID)
+				ack.Duplicate = true
+			} else if err != nil {
+				slog.Error("traffic ingest failed", "server_id", s.serverID, "batch", m.BatchID, "err", err)
+				ack.Error = "ingest failed; retry"
+			} else {
+				ack.Duplicate = res.Duplicate
+				postAck = res.Publish
+				// booked: its traffic is no longer pending
+				h.setPending(s.serverID, nil)
+			}
+		case h.H.Traffic != nil:
+			if dup, err := h.H.Traffic(ctx, s.serverID, m); errors.Is(err, traffic.ErrForeignBatch) {
+				slog.Warn("dropping a traffic batch of an earlier registration", "server_id", s.serverID, "batch", m.BatchID)
+				ack.Duplicate = true
+			} else if err != nil {
+				slog.Error("traffic ingest failed", "server_id", s.serverID, "batch", m.BatchID, "err", err)
+				ack.Error = "ingest failed; retry"
+			} else {
+				ack.Duplicate = dup
+				// booked: its traffic is no longer pending
+				h.setPending(s.serverID, nil)
+			}
+		default:
 			ack.Error = "traffic ingestion unavailable"
-		} else if dup, err := h.H.Traffic(ctx, s.serverID, m); errors.Is(err, traffic.ErrForeignBatch) {
-			// left over from an earlier registration of this agent: it can
-			// never be booked, so it is acknowledged (dropped) instead of
-			// being resent ahead of every newer batch
-			slog.Warn("dropping a traffic batch of an earlier registration", "server_id", s.serverID, "batch", m.BatchID)
-			ack.Duplicate = true
-		} else if err != nil {
-			slog.Error("traffic ingest failed", "server_id", s.serverID, "batch", m.BatchID, "err", err)
-			ack.Error = "ingest failed; retry"
-		} else {
-			ack.Duplicate = dup
-			// booked: its traffic is no longer pending
-			h.setPending(s.serverID, nil)
 		}
+		// Enqueue TypeAck BEFORE publishing traffic.billed / access.changed so on
+		// the ordered WebSocket stream the agent always processes TypeAck(B) before
+		// any TypeAccess triggered by B.
 		h.reply(s, agentproto.TypeAck, env.ID, ack)
+		if postAck != nil {
+			postAck()
+		}
 	case agentproto.TypeHealth:
 		var m agentproto.HealthReport
 		if env.Decode(&m) == nil {

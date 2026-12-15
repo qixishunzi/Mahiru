@@ -240,7 +240,7 @@ const (
 	builtinTemplatesVersionKey = "subscription.builtin_templates_version"
 	// builtinTemplatesVersion counts updates to bundled templates that should
 	// refresh untouched rows in existing installs.
-	builtinTemplatesVersion = 2
+	builtinTemplatesVersion = 3
 )
 
 // builtinV1Hashes are the LF-normalised SHA-256 digests of the original v1
@@ -255,6 +255,23 @@ var builtinV1Hashes = map[string]string{
 	"repcz-surge":                 "f7ffb9db33e54cd548e7234bf40bf6a7191ac528691339dd81447b2746279351",
 	"repcz-loon":                  "6401375011cdc38a4890df4c35b9b4647c125676e6b934a7f7073ae9f33306b4",
 	"repcz-quanx":                 "2efc0aa80c6903306cf03295e2890b41736bd9f579d910d1a8c5e61967db8716",
+}
+
+// builtinV2Hashes are the LF-normalised SHA-256 digests of v2 bundled
+// templates modified in v3, so existing installs refresh unedited v2 rows.
+var builtinV2Hashes = map[string]string{
+	"repcz-mihomo-regions": "5f8db4450067e9601e40503181b48ce4d5fc4dc73e02f125b772f151839f831e",
+	"repcz-singbox":        "9eb6864f7b7d191e982c238da3df620f559477e96220e987c8f1dab0749a4bcc",
+}
+
+func isKnownBuiltinHash(key, hash string) bool {
+	if h := builtinV1Hashes[key]; h != "" && hash == h {
+		return true
+	}
+	if h := builtinV2Hashes[key]; h != "" && hash == h {
+		return true
+	}
+	return false
 }
 
 func hashNormalized(s string) string {
@@ -326,13 +343,12 @@ func (s *Service) seedBuiltinTemplates() {
 			slog.Error("bundled template refresh", "key", b.Key, "err", err)
 			return
 		}
-		v1Hash := builtinV1Hashes[b.Key]
 		next := string(body)
 		for _, row := range rows {
 			if row.Content == next {
 				continue
 			}
-			if row.Version != 1 && (v1Hash == "" || hashNormalized(row.Content) != v1Hash) {
+			if row.Version != 1 && !isKnownBuiltinHash(b.Key, hashNormalized(row.Content)) {
 				continue
 			}
 			if err := s.d.DB.Model(&model.SubscriptionTemplate{}).Where("id = ?", row.ID).Update("content", next).Error; err != nil {

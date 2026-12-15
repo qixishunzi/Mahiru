@@ -65,7 +65,7 @@ async function save() {
     </div>
     <template #footer>
       <div class="flex w-full items-center gap-2">
-        <RouterLink :to="{ name: 'user-templates' }" class="m-link text-[13px]">{{ t('uc.tpl.manage') }}</RouterLink>
+        <RouterLink :to="{ name: 'user-templates' }" class="m-link text-[13px]" @click="show = false">{{ t('uc.tpl.manage') }}</RouterLink>
         <span class="flex-1" />
         <NButton @click="show = false">{{ t('common.cancel') }}</NButton>
         <NButton type="primary" :disabled="!subName.trim()" :loading="saving" @click="save">{{ t('common.save') }}</NButton>

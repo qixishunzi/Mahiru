@@ -505,6 +505,9 @@ func TestOnlineBudgetAndTrafficBilledRefresh(t *testing.T) {
 	if accOnly.Policy != bundle.Access.Policy || !reflect.DeepEqual(accOnly.Identities, bundle.Access.Identities) || !reflect.DeepEqual(accOnly.Limits, bundle.Access.Limits) {
 		t.Fatalf("BuildAccess diverged from Build:\nBuildAccess=%+v\nBuild=%+v", accOnly, bundle.Access)
 	}
+	if accOnly.Version <= bundle.Access.Version {
+		t.Fatalf("BuildAccess version %d must be strictly greater than Build version %d", accOnly.Version, bundle.Access.Version)
+	}
 
 	// Simulate billing 2 GiB on the user's entitlement and emitting traffic.billed.
 	const used = int64(2) << 30
@@ -537,4 +540,124 @@ func TestOnlineBudgetAndTrafficBilledRefresh(t *testing.T) {
 		time.Sleep(15 * time.Millisecond)
 	}
 	t.Fatal("timed out waiting for PushAccess after traffic.billed")
+}
+
+// Bug #1: Rebuild with unchanged digest updates the stored ConfigRevision.Bundle
+// so stale pre-fix Access is never retained in DB, Latest() always overlays fresh
+// Access, and Access.Version is strictly monotonic across back-to-back calls.
+func TestRebuildAndLatestNeverServeStaleAccess(t *testing.T) {
+	kr, _ := secret.NewKeyring(1, map[int][]byte{1: make([]byte, 32)})
+	secret.SetDefault(kr)
+	dir := t.TempDir()
+	db, err := database.Open(database.Options{Driver: "sqlite", DSN: filepath.Join(dir, "t.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s, _ := db.DB(); s.Close() })
+	if err := database.Migrate(db, dir); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := model.Server{Name: "s1", Status: model.ServerOnline}
+	db.Create(&srv)
+	ci := model.CoreInstance{ServerID: srv.ID, Kind: "xray", Name: "x", Enabled: true}
+	db.Create(&ci)
+	ib := model.Inbound{ServerID: srv.ID, CoreInstanceID: ci.ID, Tag: "in-vless", Name: "vless", Protocol: "vless", Listen: "0.0.0.0", Port: 443, Enabled: true}
+	db.Create(&ib)
+	n := model.Node{Name: "n1", Type: model.NodeDirect, ServerID: &srv.ID, InboundID: &ib.ID, Enabled: true, BillingPoint: true,
+		RatioUpNum: 1, RatioUpDen: 1, RatioDownNum: 1, RatioDownDen: 1}
+	db.Create(&n)
+	u := model.User{Username: "alice", Status: model.StatusActive, RatioNum: 1, RatioDen: 1}
+	db.Create(&u)
+	const quota = int64(50) << 30
+	exp := time.Now().UTC().Add(24 * time.Hour)
+	ent := model.UserEntitlement{
+		UserID: u.ID, PlanID: "pln_big", TrafficLimit: quota,
+		StartsAt: time.Now().UTC().Add(-time.Hour), ExpiresAt: &exp, Status: model.EntActive,
+		Snapshot: model.J(model.PlanSnapshot{NodeIDs: []string{n.ID}, RatioNum: 1, RatioDen: 1}),
+	}
+	db.Create(&ent)
+
+	st := settings.New(db)
+	site := st.Site()
+	site.OfflineBudgetBytes = 2 << 30
+	if err := st.SetSite(site); err != nil {
+		t.Fatal(err)
+	}
+
+	p := &recordPusher{}
+	b := New(db, st)
+	b.Pusher = p
+
+	// Initial rebuild stores revision 1.
+	rev1, changed, err := b.Rebuild(context.Background(), srv.ID, "init")
+	if err != nil || !changed || rev1.Revision != 1 {
+		t.Fatalf("initial Rebuild: rev=%+v changed=%v err=%v", rev1, changed, err)
+	}
+
+	// Simulate a pre-fix DB revision blob containing stale 1 GiB BudgetBytes and OfflineBudgetBytes=0.
+	staleBundle, err := Decode(rev1.Bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staleBundle.Access.Policy.OfflineBudgetBytes = 0
+	staleBundle.Access.Version = 12345
+	for i := range staleBundle.Access.Identities {
+		staleBundle.Access.Identities[i].BudgetBytes = 1 << 30
+	}
+	staleBlob, err := Encode(staleBundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.ConfigRevision{}).Where("server_id = ? AND revision = ?", srv.ID, rev1.Revision).Update("bundle", staleBlob).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 1) Even before any Rebuild, Latest() MUST overlay fresh Access rather than returning the stale blob.
+	latestBefore, err := b.Latest(srv.ID)
+	if err != nil || latestBefore == nil {
+		t.Fatalf("Latest before rebuild: %v %v", latestBefore, err)
+	}
+	if latestBefore.Access.Policy.OfflineBudgetBytes != 2<<30 {
+		t.Fatalf("Latest returned stale OfflineBudgetBytes=%d, want %d", latestBefore.Access.Policy.OfflineBudgetBytes, int64(2<<30))
+	}
+	if len(latestBefore.Access.Identities) != 1 || latestBefore.Access.Identities[0].BudgetBytes != quota {
+		t.Fatalf("Latest returned stale identities: %+v", latestBefore.Access.Identities)
+	}
+
+	// 2) Bill 5 GiB and call Rebuild: digest is unchanged, yet the stored DB revision blob MUST be refreshed!
+	const used = int64(5) << 30
+	if err := db.Model(&ent).Update("used_down", used).Error; err != nil {
+		t.Fatal(err)
+	}
+	rev2, changed, err := b.Rebuild(context.Background(), srv.ID, "refresh")
+	if err != nil || changed || rev2.Revision != 1 {
+		t.Fatalf("second Rebuild: rev=%+v changed=%v err=%v", rev2, changed, err)
+	}
+	storedAfter, err := b.Revision(srv.ID, rev1.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if storedAfter.Revision != rev1.Revision || storedAfter.Digest != rev1.Digest {
+		t.Fatalf("stored revision metadata changed: rev=%d digest=%s", storedAfter.Revision, storedAfter.Digest)
+	}
+	if storedAfter.Access.Policy.OfflineBudgetBytes != 2<<30 {
+		t.Fatalf("stored DB revision retained stale OfflineBudgetBytes=%d", storedAfter.Access.Policy.OfflineBudgetBytes)
+	}
+	if len(storedAfter.Access.Identities) != 1 || storedAfter.Access.Identities[0].BudgetBytes != quota-used {
+		t.Fatalf("stored DB revision retained stale BudgetBytes: %+v", storedAfter.Access.Identities)
+	}
+
+	// 3) Back-to-back BuildAccess calls must produce strictly monotonic Version values.
+	var prevVer int64
+	for i := 0; i < 10; i++ {
+		acc, err := b.BuildAccess(context.Background(), srv.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if acc.Version <= prevVer {
+			t.Fatalf("iter %d: non-monotonic Access.Version %d <= %d", i, acc.Version, prevVer)
+		}
+		prevVer = acc.Version
+	}
 }

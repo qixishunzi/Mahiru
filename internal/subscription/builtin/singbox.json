@@ -111,6 +111,7 @@
         "server": "local"
       },
       {
+        "clash_mode": "Global",
         "query_type": [
           "A",
           "AAAA"
@@ -118,6 +119,31 @@
         "action": "route",
         "server": "fakeip",
         "rewrite_ttl": 1
+      },
+      {
+        "rule_set": [
+          "AI",
+          "Telegram",
+          "Twitter",
+          "Google",
+          "Microsoft",
+          "Github",
+          "Proxy"
+        ],
+        "query_type": [
+          "A",
+          "AAAA"
+        ],
+        "action": "route",
+        "server": "fakeip",
+        "rewrite_ttl": 1
+      },
+      {
+        "rule_set": [
+          "ChinaDomain"
+        ],
+        "action": "route",
+        "server": "ali-doh"
       },
       {
         "action": "evaluate",
@@ -145,15 +171,30 @@
       },
       {
         "match_response": "ali",
+        "rule_set": [
+          "ChinaIP"
+        ],
         "response_rcode": "NOERROR",
         "action": "respond",
         "race": true
       },
       {
         "match_response": "tencent",
+        "rule_set": [
+          "ChinaIP"
+        ],
         "response_rcode": "NOERROR",
         "action": "respond",
         "race": true
+      },
+      {
+        "query_type": [
+          "A",
+          "AAAA"
+        ],
+        "action": "route",
+        "server": "fakeip",
+        "rewrite_ttl": 1
       }
     ],
     "reverse_mapping": true,

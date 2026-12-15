@@ -19,7 +19,7 @@ const props = withDefaults(
     /** Keep content visible while reloading (only show the spinner overlay). */
     overlay?: boolean
   }>(),
-  { loading: false, empty: false, compact: false, overlay: true },
+  { loading: false, empty: false, compact: false, overlay: false },
 )
 defineEmits<{ retry: [] }>()
 const { t } = useI18n()

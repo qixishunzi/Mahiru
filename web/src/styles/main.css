@@ -259,13 +259,23 @@
   font-size: 12.5px;
   letter-spacing: 0.01em;
 }
-.n-data-table .n-data-table-th:first-child,
-.n-data-table .n-data-table-td:first-child {
+.n-data-table .n-data-table-th:first-child:not(.n-data-table-th--selection):not(.n-data-table-th--expand),
+.n-data-table .n-data-table-td:first-child:not(.n-data-table-td--selection):not(.n-data-table-td--expand) {
   padding-left: 20px;
+}
+.n-data-table .n-data-table-table .n-data-table-th.n-data-table-th--selection,
+.n-data-table .n-data-table-table .n-data-table-td.n-data-table-td--selection,
+.n-data-table .n-data-table-table .n-data-table-th.n-data-table-th--expand,
+.n-data-table .n-data-table-table .n-data-table-td.n-data-table-td--expand {
+  padding-left: 14px;
+  padding-right: 6px;
 }
 .n-data-table .n-data-table-th:last-child,
 .n-data-table .n-data-table-td:last-child {
-  padding-right: 20px;
+  padding-right: 16px;
+}
+.n-data-table:not(.n-data-table--bordered) .n-data-table-tr:last-child .n-data-table-td {
+  border-bottom: 0;
 }
 .n-data-table .n-data-table__pagination {
   padding: 12px 20px;

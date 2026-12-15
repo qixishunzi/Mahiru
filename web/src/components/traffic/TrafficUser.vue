@@ -114,7 +114,7 @@ function exportCsv() {
 
     <div v-if="!userId" class="m-panel px-4 py-12 text-center text-[13px] text-ink-3">{{ t('rpt.pickUserFirst') }}</div>
     <AsyncState v-else :loading="rep.loading.value && !d" :error="rep.error.value" @retry="rep.run">
-      <template v-if="d">
+      <div v-if="d" class="flex flex-col gap-4">
         <div class="grid grid-cols-3 gap-3.5">
           <div v-for="k in ['up', 'down', 'total'] as const" :key="k" class="m-panel flex min-w-0 flex-col gap-1.5 px-4 py-3.5">
             <span class="text-[12.5px] text-ink-3">{{ t(`rpt.${k}`) }}</span>
@@ -236,7 +236,7 @@ function exportCsv() {
             <LedgerTable :user-id="userId" />
           </NCollapseItem>
         </NCollapse>
-      </template>
+      </div>
     </AsyncState>
   </div>
 </template>

@@ -81,7 +81,7 @@ const overrides = computed<ResourceOverrides>(() => ({
         ])
       },
     },
-    enabled: { width: 76 },
+    enabled: { width: 88 },
     managed: { width: 96, render: (row) => h('span', { class: 'text-ink-2' }, enumLabel(String(row.managed ?? 'manual'))) },
   },
   extraColumns: [

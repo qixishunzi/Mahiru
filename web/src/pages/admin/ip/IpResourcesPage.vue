@@ -43,9 +43,9 @@ const overrides: ResourceOverrides = {
       width: 300,
       render: (row) => {
         const a = asAddr(row)
-        return h('div', { class: 'flex min-w-0 flex-col leading-tight' }, [
-          h('span', { class: 'mono font-medium' }, a.address),
-          a.label ? h('span', { class: 'truncate text-[11.5px] text-ink-3' }, a.label) : null,
+        return h('div', { class: 'flex min-w-0 flex-col gap-0.5 leading-snug' }, [
+          h('div', { class: 'mono font-medium' }, a.address),
+          a.label ? h('div', { class: 'truncate text-[11.5px] text-ink-3' }, a.label) : null,
         ])
       },
     },

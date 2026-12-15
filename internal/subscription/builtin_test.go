@@ -143,6 +143,7 @@ func TestBuiltinTemplatesWithoutHongKong(t *testing.T) {
 			} `yaml:"tun"`
 			DNS struct {
 				RespectRules     bool     `yaml:"respect-rules"`
+				FakeIPFilter     []string `yaml:"fake-ip-filter"`
 				DirectNameserver []string `yaml:"direct-nameserver"`
 				Fallback         []string `yaml:"fallback"`
 			} `yaml:"dns"`
@@ -180,6 +181,11 @@ func TestBuiltinTemplatesWithoutHongKong(t *testing.T) {
 			}
 		}
 		if file == "mihomo-regions.yaml" {
+			for _, f := range doc.DNS.FakeIPFilter {
+				if f == "*" {
+					t.Errorf("mihomo-regions.yaml: dns.fake-ip-filter must not contain '*' (disables fake-ip)")
+				}
+			}
 			cBingIdx, rejectIdx := -1, -1
 			for i, r := range doc.Rules {
 				if r == "DOMAIN,c.bing.com,Microsoft" {
@@ -248,6 +254,50 @@ func TestBuiltinTemplatesWithoutHongKong(t *testing.T) {
 	}
 	checkCBingBeforeReject("dns.rules", sbDoc.DNS.Rules, "server", "fakeip")
 	checkCBingBeforeReject("route.rules", sbDoc.Route.Rules, "outbound", "Proxy")
+
+	// sing-box bundled template: domestic ali-doh/tx-doh DNS rules must precede the
+	// catch-all query_type:["A","AAAA"] -> fakeip rule so they are not dead code.
+	catchAllFakeIPIdx := -1
+	aliEvalIdx, txEvalIdx, chinaIPRespIdx, chinaDomIdx := -1, -1, -1, -1
+	for i, r := range sbDoc.DNS.Rules {
+		if srv, _ := r["server"].(string); srv == "fakeip" {
+			if _, hasDomain := r["domain"]; !hasDomain {
+				if _, hasRS := r["rule_set"]; !hasRS {
+					if _, hasMode := r["clash_mode"]; !hasMode {
+						if qt, ok := r["query_type"].([]any); ok && len(qt) > 0 && catchAllFakeIPIdx < 0 {
+							catchAllFakeIPIdx = i
+						}
+					}
+				}
+			}
+		}
+		if act, _ := r["action"].(string); act == "evaluate" {
+			if srv, _ := r["server"].(string); srv == "ali-doh" {
+				aliEvalIdx = i
+			}
+			if srv, _ := r["server"].(string); srv == "tx-doh" {
+				txEvalIdx = i
+			}
+		}
+		if sets, ok := r["rule_set"].([]any); ok {
+			for _, s := range sets {
+				if s == "ChinaDomain" && r["server"] == "ali-doh" {
+					chinaDomIdx = i
+				}
+				if s == "ChinaIP" && r["action"] == "respond" {
+					chinaIPRespIdx = i
+				}
+			}
+		}
+	}
+	if catchAllFakeIPIdx < 0 || aliEvalIdx < 0 || txEvalIdx < 0 || chinaDomIdx < 0 || chinaIPRespIdx < 0 {
+		t.Fatalf("singbox dns.rules missing expected domestic/fakeip rules: catchAll=%d ali=%d tx=%d chinaDom=%d chinaIP=%d",
+			catchAllFakeIPIdx, aliEvalIdx, txEvalIdx, chinaDomIdx, chinaIPRespIdx)
+	}
+	if chinaDomIdx >= catchAllFakeIPIdx || aliEvalIdx >= catchAllFakeIPIdx || txEvalIdx >= catchAllFakeIPIdx || chinaIPRespIdx >= catchAllFakeIPIdx {
+		t.Errorf("singbox dns.rules domestic rules (chinaDom=%d ali=%d tx=%d chinaIP=%d) must precede catch-all fakeip (%d)",
+			chinaDomIdx, aliEvalIdx, txEvalIdx, chinaIPRespIdx, catchAllFakeIPIdx)
+	}
 }
 
 func TestDefaultTemplateBingAndDNS(t *testing.T) {

@@ -227,10 +227,10 @@ const ownerResource = computed(() => {
               :key="c.id"
               class="flex items-center gap-2 border-b border-line px-3 py-2 text-[12.5px] last:border-b-0"
             >
-              <span class="flex w-28 flex-none flex-col leading-tight">
-                <span class="truncate font-medium">{{ c.name }}</span>
-                <span class="mono text-[11px] text-ink-3">{{ c.format }}</span>
-              </span>
+              <div class="flex w-28 flex-none flex-col gap-0.5 leading-snug">
+                <div class="truncate font-medium">{{ c.name }}</div>
+                <div class="mono text-[11px] text-ink-3">{{ c.format }}</div>
+              </div>
               <div class="min-w-0 flex-1"><CopyText :text="clientUrl(base, c.id)" truncate /></div>
               <NButton size="tiny" quaternary :aria-label="t('common.qrCode')" @click="qr = { text: clientUrl(base, c.id), title: c.name }">
                 <template #icon><QrCode :size="14" /></template>

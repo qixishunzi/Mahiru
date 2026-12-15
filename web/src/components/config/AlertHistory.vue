@@ -92,7 +92,7 @@ const mobileColumns = computed<DataTableColumns<AlertEvent>>(() => [
 ])
 
 const columns = computed<DataTableColumns<AlertEvent>>(() => [
-  { key: 'fired_at', title: t('fields.fired_at'), width: 150, render: (e) => h(TimeText, { value: e.fired_at, mode: 'both' }) },
+  { key: 'fired_at', title: t('fields.fired_at'), width: 168, render: (e) => h(TimeText, { value: e.fired_at, mode: 'both' }) },
   { key: 'severity', title: t('fields.severity'), width: 100, render: (e) => h(StatusTag, { value: e.severity }) },
   {
     key: 'subject',
@@ -112,14 +112,14 @@ const columns = computed<DataTableColumns<AlertEvent>>(() => [
     render: (e) => {
       const res = REF_RESOURCE[e.ref_kind]
       if (!e.ref_id) return h('span', { class: 'text-ink-3' }, '—')
-      return h('span', { class: 'flex flex-col leading-tight' }, [
-        res ? h(RefLink, { resource: res, id: e.ref_id }) : h('span', { class: 'mono text-[12px]' }, e.ref_id),
-        h('span', { class: 'text-[11px] text-ink-3' }, enumLabel(e.ref_kind) || e.ref_kind),
+      return h('div', { class: 'flex flex-col gap-0.5 leading-snug' }, [
+        h('div', null, [res ? h(RefLink, { resource: res, id: e.ref_id }) : h('span', { class: 'mono text-[12px]' }, e.ref_id)]),
+        h('div', { class: 'text-[11px] text-ink-3' }, enumLabel(e.ref_kind) || e.ref_kind),
       ])
     },
   },
   { key: 'status', title: t('fields.status'), width: 100, render: (e) => h(StatusTag, { value: e.status }) },
-  { key: 'count', title: t('fields.count'), width: 70, render: (e) => h('span', { class: 'num' }, String(e.count)) },
+  { key: 'count', title: t('fields.count'), width: 88, render: (e) => h('span', { class: 'num' }, String(e.count)) },
   { key: 'resolved_at', title: t('fields.resolved_at'), width: 120, render: (e) => h(TimeText, { value: e.resolved_at }) },
   { key: 'notified_at', title: t('fields.notified_at'), width: 120, render: (e) => h(TimeText, { value: e.notified_at }) },
   { key: 'rule_id', title: t('fields.rule_id'), width: 140, render: (e) => h(RefLink, { resource: 'alert-rules', id: e.rule_id }) },
@@ -154,7 +154,7 @@ const rows = computed(() => state.data.value?.items ?? [])
 
 <template>
   <div class="m-panel overflow-hidden">
-    <div class="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2.5">
+    <div class="flex flex-wrap items-center gap-2.5 border-b border-line px-4 py-3">
       <NSelect v-model:value="status" size="small" clearable :options="statusOptions" :placeholder="t('fields.status')" class="min-w-0 flex-1 sm:!w-[140px] sm:flex-none" />
       <NSelect v-model:value="severity" size="small" clearable :options="severityOptions" :placeholder="t('fields.severity')" class="min-w-0 flex-1 sm:!w-[140px] sm:flex-none" />
     </div>
@@ -177,7 +177,7 @@ const rows = computed(() => state.data.value?.items ?? [])
         :loading="state.loading.value"
         :row-key="(e: AlertEvent) => e.id"
         :pagination="pagination"
-        :scroll-x="isMobile ? undefined : 1180"
+        :scroll-x="isMobile ? undefined : 1220"
         table-layout="fixed"
         @update:page="onPage"
         @update:page-size="onPageSize"

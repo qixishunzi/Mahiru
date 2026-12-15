@@ -68,10 +68,10 @@ function layers(row: ResourceRow) {
 function versionCell(row: ResourceRow) {
   const c = asChain(row)
   const pending = c.deployed_version > 0 && c.version > c.deployed_version
-  return h('div', { class: 'num flex flex-col leading-tight' }, [
-    h('span', t('chain.list.versionCell', { v: c.version })),
+  return h('div', { class: 'num flex flex-col gap-0.5 leading-snug' }, [
+    h('div', t('chain.list.versionCell', { v: c.version })),
     h(
-      'span',
+      'div',
       { class: `text-[11.5px] ${pending ? 'text-warn' : 'text-ink-3'}` },
       c.deployed_version ? (pending ? t('chain.list.pendingDeploy') : t('chain.list.deployedCell', { v: c.deployed_version })) : t('chain.list.notDeployed'),
     ),

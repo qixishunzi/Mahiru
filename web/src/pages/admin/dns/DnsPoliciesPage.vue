@@ -44,9 +44,9 @@ const policyOverrides = computed<ResourceOverrides>(() => ({
     servers: {
       render: (row: ResourceRow) => {
         const list = serversOf(row.servers)
-        return h('span', { class: 'flex flex-col leading-tight' }, [
-          h('span', { class: 'num' }, t('dnsp.serversCount', { n: list.length })),
-          list.length ? h('span', { class: 'mono truncate text-[11px] text-ink-3' }, list.map((s) => s.tag).join(', ')) : null,
+        return h('div', { class: 'flex flex-col gap-0.5 leading-snug' }, [
+          h('div', { class: 'num' }, t('dnsp.serversCount', { n: list.length })),
+          list.length ? h('div', { class: 'mono truncate text-[11px] text-ink-3' }, list.map((s) => s.tag).join(', ')) : null,
         ])
       },
     },

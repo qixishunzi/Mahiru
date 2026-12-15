@@ -86,7 +86,7 @@ const overrides = computed<ResourceOverrides>(() => ({
   columnOrder: ['name', 'domains', 'source', 'not_after', 'status', 'auto_renew'],
   columns: {
     name: {
-      minWidth: 165,
+      minWidth: 155,
       render: (row: ResourceRow) => {
         const name = String(row.name || '')
         return h('div', { class: 'flex min-w-0 flex-col' }, [
@@ -106,15 +106,15 @@ const overrides = computed<ResourceOverrides>(() => ({
         ])
       },
     },
-    domains: { minWidth: 165 },
-    source: { width: 80 },
+    domains: { minWidth: 155 },
+    source: { width: 92 },
     not_after: {
-      width: 130,
+      width: 148,
       render: (row: ResourceRow) =>
         h(ExpiryText, { at: (row.not_after as string | null) ?? null, warnDays: Number(row.renew_before_days) || 30 }),
     },
-    status: { width: 88 },
-    auto_renew: { width: 84 },
+    status: { width: 102 },
+    auto_renew: { width: 88 },
     last_error: {
       render: (row: ResourceRow) =>
         row.last_error

@@ -37,9 +37,9 @@ const activeTab = computed({
 })
 
 function endpoint(server: string, addr: string, iface: string) {
-  return h('span', { class: 'inline-flex flex-col leading-tight' }, [
-    h(RefLink, { resource: 'servers', id: server || null }),
-    h('span', { class: 'mono text-[11.5px] text-ink-3' }, [addr, iface ? ` · ${iface}` : ''].join('') || '—'),
+  return h('div', { class: 'flex flex-col gap-0.5 leading-snug' }, [
+    h('div', null, [h(RefLink, { resource: 'servers', id: server || null })]),
+    h('div', { class: 'mono text-[11.5px] text-ink-3' }, [addr, iface ? ` · ${iface}` : ''].join('') || '—'),
   ])
 }
 
@@ -134,7 +134,7 @@ const peerOverrides = computed<ResourceOverrides>(() => ({
 <template>
   <div>
     <PageHeader :title="t('nav.items.privateLinks')" />
-    <NTabs v-model:value="activeTab" type="segment" size="small" animated class="m-sub-tabs">
+    <NTabs v-model:value="activeTab" type="segment" size="small" class="m-sub-tabs">
       <NTabPane v-if="showLinks" name="links" :tab="t('plink.tabs.links')">
         <div class="pt-3"><ResourcePage resource="private-links" embedded :overrides="linkOverrides" /></div>
       </NTabPane>

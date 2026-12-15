@@ -35,7 +35,7 @@ watchEffect(() => {
 
 <template>
   <div class="flex flex-col">
-    <PageHeader :title="t('nav.items.logs')" />
+    <PageHeader :title="t('nav.items.logs')" class="!mb-2.5" />
     <ViewTabs v-model="tab" :tabs="tabs" />
     <AuditLogTable v-if="tab === 'audit'" />
     <LoginLogTable v-else-if="tab === 'login'" />

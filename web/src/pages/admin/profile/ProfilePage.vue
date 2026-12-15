@@ -4,7 +4,7 @@ import { computed, h, nextTick, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { NAlert, NButton, NDataTable, NForm, NFormItem, NInput, NQrCode, type DataTableColumns } from 'naive-ui'
-import { ExternalLink, RefreshCw, Send } from '@lucide/vue'
+import { Download, ExternalLink, RefreshCw, Send, ShieldCheck } from '@lucide/vue'
 import { adminApi } from '@/api'
 import { isApiError } from '@/api/client'
 import { systemApi } from '@/api/system'
@@ -242,10 +242,8 @@ onMounted(async () => {
               :input-props="{ autocomplete: 'current-password' }"
             />
           </NFormItem>
-          <NFormItem :validation-status="pwErrors.new_password ? 'error' : undefined">
-            <template #label
-              ><FieldLabel :text="t('auth.newPassword')" :help="pwErrors.new_password ?? t('auth.passwordPolicy')"
-            /></template>
+          <NFormItem :validation-status="pwErrors.new_password ? 'error' : undefined" :feedback="pwErrors.new_password">
+            <template #label><FieldLabel :text="t('auth.newPassword')" :help="t('auth.passwordPolicy')" /></template>
             <NInput v-model:value="pw.next" type="password" show-password-on="click" :input-props="{ autocomplete: 'new-password' }" />
           </NFormItem>
           <NFormItem
@@ -253,7 +251,7 @@ onMounted(async () => {
             :validation-status="pwErrors.confirm ? 'error' : undefined"
             :feedback="pwErrors.confirm"
           >
-            <NInput v-model:value="pw.confirm" type="password" :input-props="{ autocomplete: 'new-password' }" />
+            <NInput v-model:value="pw.confirm" type="password" show-password-on="click" :input-props="{ autocomplete: 'new-password' }" />
           </NFormItem>
           <NButton type="primary" attr-type="submit" :loading="pwSaving">{{ t('auth.changePassword') }}</NButton>
         </NForm>
@@ -274,12 +272,18 @@ onMounted(async () => {
           <div class="mono grid grid-cols-2 gap-x-6 gap-y-1 text-[13px] sm:grid-cols-5">
             <span v-for="c in recovery" :key="c" class="select-all">{{ c }}</span>
           </div>
-          <NButton size="small" class="mt-3" @click="downloadRecovery">{{ t('auth.recoveryDownload') }}</NButton>
+          <NButton size="small" class="mt-3" @click="downloadRecovery">
+            <template #icon><Download :size="14" /></template>
+            {{ t('auth.recoveryDownload') }}
+          </NButton>
         </NAlert>
 
         <template v-if="me && !me.totp_enabled">
           <div v-if="!totpSetup">
-            <NButton type="primary" :loading="totpBusy" @click="startTotp">{{ t('auth.totpSetup') }}</NButton>
+            <NButton type="primary" :loading="totpBusy" @click="startTotp">
+              <template #icon><ShieldCheck :size="15" /></template>
+              {{ t('auth.totpSetup') }}
+            </NButton>
           </div>
           <div v-else class="flex flex-col gap-5 md:flex-row">
             <div class="flex-none rounded-lg border border-line bg-white p-3 self-start">
@@ -316,6 +320,7 @@ onMounted(async () => {
               <NInput
                 v-model:value="disableForm.password"
                 type="password"
+                show-password-on="click"
                 style="width: 220px"
                 :input-props="{ autocomplete: 'current-password' }"
               />
@@ -379,11 +384,14 @@ onMounted(async () => {
       </section>
 
       <section id="sessions" class="m-panel overflow-hidden xl:col-span-2">
-        <div class="flex items-center justify-between px-5 pt-5">
+        <div class="flex items-center justify-between border-b border-line px-5 pb-3 pt-5">
           <div>
             <h2 class="m-0 text-[15px] font-semibold">{{ t('auth.sessions') }}</h2>
           </div>
-          <NButton size="small" secondary :loading="sessions.loading.value" @click="sessions.run">{{ t('common.refresh') }}</NButton>
+          <NButton size="small" secondary :loading="sessions.loading.value" @click="sessions.run">
+            <template #icon><RefreshCw :size="14" /></template>
+            {{ t('common.refresh') }}
+          </NButton>
         </div>
         <AsyncState
           :loading="sessions.loading.value && !sessions.data.value"
@@ -394,7 +402,6 @@ onMounted(async () => {
           @retry="sessions.run"
         >
           <NDataTable
-            class="mt-3"
             size="small"
             :bordered="false"
             :class="{ 'm-no-thead': isMobile }"

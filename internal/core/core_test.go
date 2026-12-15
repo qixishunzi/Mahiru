@@ -89,6 +89,23 @@ func TestXrayVLESSRealityVision(t *testing.T) {
 	if get(m, "api") != nil || get(m, "stats") == nil || get(m, "policy", "levels", "0", "statsUserDownlink") != true {
 		t.Fatalf("embedded core: stats without an API port expected: api=%v stats=%v", get(m, "api"), get(m, "stats"))
 	}
+	if get(m, "policy", "levels", "0", "handshake") != float64(8) ||
+		get(m, "policy", "levels", "0", "connIdle") != float64(300) ||
+		get(m, "policy", "levels", "0", "uplinkOnly") != float64(5) ||
+		get(m, "policy", "levels", "0", "downlinkOnly") != float64(10) {
+		t.Fatalf("policy.levels.0 timeouts wrong: %v", get(m, "policy", "levels", "0"))
+	}
+	var blockOK bool
+	for _, o := range m["outbounds"].([]any) {
+		if get(o, "tag") == "block" {
+			if get(o, "settings", "firewall", 0, "action") == "block" && get(o, "settings", "firewall", 0, "delay") == float64(0) {
+				blockOK = true
+			}
+		}
+	}
+	if !blockOK {
+		t.Fatalf("block outbound missing delay=0: %v", m["outbounds"])
+	}
 	ib := get(m, "inbounds", 0)
 	if get(ib, "protocol") != "vless" || get(ib, "listen") != "::" {
 		t.Fatalf("bad inbound %v", ib)
@@ -515,5 +532,37 @@ func TestXrayDNSPolicyDetourStrategyHostsAndRuleSets(t *testing.T) {
 	if get(r0, "outboundTag") != "landing" || !strings.Contains(string(mustJSON(t, get(r0, "inboundTag"))), "remote-tcp") ||
 		!strings.Contains(string(mustJSON(t, get(r0, "inboundTag"))), "dns-out") {
 		t.Fatalf("missing DNS detour routing rule: %v", get(m, "routing", "rules"))
+	}
+}
+
+// Validates that Xray accepts policy.levels.0 timeouts, OutboundBlock delay:0,
+// and node-scoped inboundTag-only rules without user enumeration.
+func TestXrayPolicyTimeoutsBlockDelayAndInboundTagRule(t *testing.T) {
+	inb := inbound("vless", "raw", "none", nil)
+	in := &CompileInput{
+		Instance:  model.CoreInstance{Kind: "xray"},
+		Inbounds:  []InboundInput{{Inbound: inb, Users: users()}},
+		Outbounds: []OutboundInput{{Tag: "direct", Kind: model.OutboundDirect}, {Tag: "block", Kind: model.OutboundBlock}, {Tag: "landing", Kind: model.OutboundProxy, Proxy: &model.ProxySpec{Protocol: "socks", Server: "10.0.0.2", Port: 1080}}},
+		Rules:     []Rule{{Name: "node:n1", Match: model.RouteMatch{InboundTags: []string{inb.Tag}}, OutboundTag: "landing"}},
+		FinalTag:  "direct",
+	}
+	a, err := Get("xray")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := a.Compile(in)
+	if err != nil {
+		t.Fatalf("compile failed: %v", err)
+	}
+	if err := xrayrt.Validate(out.Config); err != nil {
+		t.Fatalf("Xray rejected compiled config: %v\n%s", err, out.Config)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(out.Config, &m); err != nil {
+		t.Fatal(err)
+	}
+	r0 := get(m, "routing", "rules", 0)
+	if get(r0, "inboundTag", 0) != inb.Tag || get(r0, "user") != nil || get(r0, "outboundTag") != "landing" {
+		t.Fatalf("unexpected inboundTag node rule: %v", r0)
 	}
 }

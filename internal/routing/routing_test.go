@@ -342,3 +342,101 @@ func TestOutboundLoopViaFallbackID(t *testing.T) {
 		t.Fatal("expected outbound loop through FallbackID to be detected")
 	}
 }
+
+// Bug #2: Node-scoped policies and node exit outbounds use inboundTag instead of
+// enumerating every user identity when the inbound is strictly dedicated 1:1 to
+// that node; user exits still take priority, and shared inbounds keep user matching.
+func TestDedicatedInboundUsesInboundTagInsteadOfUserEnumeration(t *testing.T) {
+	nodes := map[string]*model.Node{
+		"nod_ded_out":    {Base: model.Base{ID: "nod_ded_out"}, Name: "ded-out", InboundID: model.Ptr("inb_ded_out"), OutboundID: model.Ptr("out_land"), Enabled: true},
+		"nod_ded_pol":    {Base: model.Base{ID: "nod_ded_pol"}, Name: "ded-pol", InboundID: model.Ptr("inb_ded_pol"), Enabled: true},
+		"nod_ded_ref":    {Base: model.Base{ID: "nod_ded_ref"}, Name: "ded-ref", InboundID: model.Ptr("inb_ded_ref"), RoutingPolicyID: model.Ptr("rtp_ref"), Enabled: true},
+		"nod_shared_a":   {Base: model.Base{ID: "nod_shared_a"}, Name: "shared-a", InboundID: model.Ptr("inb_shared"), OutboundID: model.Ptr("out_land"), Enabled: true},
+		"nod_shared_b":   {Base: model.Base{ID: "nod_shared_b"}, Name: "shared-b", InboundID: model.Ptr("inb_shared"), Enabled: true},
+		"nod_with_links": {Base: model.Base{ID: "nod_with_links"}, Name: "with-links", InboundID: model.Ptr("inb_links"), OutboundID: model.Ptr("out_land"), Enabled: true},
+	}
+	ids := []IdentityRef{
+		{Identity: "u.usr_a.nod_ded_out", UserID: "usr_a", NodeID: "nod_ded_out", InboundID: "inb_ded_out"},
+		{Identity: "u.usr_b.nod_ded_out", UserID: "usr_b", NodeID: "nod_ded_out", InboundID: "inb_ded_out"},
+		{Identity: "u.usr_a.nod_ded_pol", UserID: "usr_a", NodeID: "nod_ded_pol", InboundID: "inb_ded_pol"},
+		{Identity: "u.usr_a.nod_ded_ref", UserID: "usr_a", NodeID: "nod_ded_ref", InboundID: "inb_ded_ref"},
+		{Identity: "u.usr_a.nod_shared_a", UserID: "usr_a", NodeID: "nod_shared_a", InboundID: "inb_shared"},
+		{Identity: "u.usr_a.nod_shared_b", UserID: "usr_a", NodeID: "nod_shared_b", InboundID: "inb_shared"},
+		{Identity: "u.usr_a.nod_with_links", UserID: "usr_a", NodeID: "nod_with_links", InboundID: "inb_links"},
+	}
+	polNode := Policy{
+		Policy: model.RoutingPolicy{Base: model.Base{ID: "rtp_node"}, Name: "node-pol", Scope: model.ScopeNode, ScopeID: model.Ptr("nod_ded_pol"), Enabled: true, Inherit: true},
+		Rules:  []model.RoutingRule{rule("r_ai", "node-ai", 1, model.RouteMatch{DomainSuffix: []string{"openai.com"}}, model.RouteAction{Type: "outbound", OutboundID: "out_ai"})},
+	}
+	polRef := Policy{
+		Policy: model.RoutingPolicy{Base: model.Base{ID: "rtp_ref"}, Name: "ref-pol", Scope: model.ScopeServer, ScopeID: model.Ptr("srv_other"), Enabled: true, Inherit: true},
+		Rules:  []model.RoutingRule{rule("r_media", "ref-media", 1, model.RouteMatch{DomainSuffix: []string{"media.example"}}, model.RouteAction{Type: "outbound", OutboundID: "out_media"})},
+	}
+	env := &Env{
+		ServerID: "srv_1", CoreID: "cor_1",
+		Inbounds: []InboundRef{
+			{ID: "inb_ded_out", Tags: []string{"in-ded-out", "in-ded-out-1"}},
+			{ID: "inb_ded_pol", Tags: []string{"in-ded-pol"}},
+			{ID: "inb_ded_ref", Tags: []string{"in-ded-ref"}},
+			{ID: "inb_shared", Tags: []string{"in-shared"}},
+			{ID: "inb_links", Tags: []string{"in-links"}, Shared: true},
+		},
+		Identities: ids, Nodes: nodes, AllNodes: nodes, Outbounds: outbounds(),
+		Policies: []Policy{polNode, polRef},
+		Exits: []model.UserExitBinding{
+			{Base: model.Base{ID: "uex_b"}, SubjectKind: "user", SubjectID: "usr_b", Name: "b-exit", ExitKind: "egress_ip", EgressIP: "203.0.113.9", Scope: "all", Enabled: true},
+		},
+	}
+
+	res := Compile(env)
+	if len(res.Issues) > 0 {
+		t.Fatalf("unexpected issues: %+v", res.Issues)
+	}
+	byName := map[string]core.Rule{}
+	for _, r := range res.Rules {
+		byName[r.Name] = r
+	}
+
+	// Dedicated node outbound uses inboundTag (including extra listen tags) with empty Identities.
+	rDedOut := byName["node:ded-out"]
+	if len(rDedOut.Identities) != 0 || len(rDedOut.Match.InboundTags) != 2 || rDedOut.Match.InboundTags[0] != "in-ded-out" || rDedOut.Match.InboundTags[1] != "in-ded-out-1" {
+		t.Fatalf("dedicated node outbound should use inboundTag without user list: %+v", rDedOut)
+	}
+	// Dedicated ScopeNode policy uses inboundTag with empty Identities.
+	rDedPol := byName["node-ai"]
+	if len(rDedPol.Identities) != 0 || len(rDedPol.Match.InboundTags) != 1 || rDedPol.Match.InboundTags[0] != "in-ded-pol" {
+		t.Fatalf("dedicated ScopeNode rule should use inboundTag without user list: %+v", rDedPol)
+	}
+	// Dedicated node.routing_policy_id uses inboundTag with empty Identities.
+	rDedRef := byName["ref-media"]
+	if len(rDedRef.Identities) != 0 || len(rDedRef.Match.InboundTags) != 1 || rDedRef.Match.InboundTags[0] != "in-ded-ref" {
+		t.Fatalf("dedicated node.routing_policy_id rule should use inboundTag without user list: %+v", rDedRef)
+	}
+	// Shared inbound (two nodes sharing inb_shared) falls back to Identities (user list).
+	rShared := byName["node:shared-a"]
+	if len(rShared.Match.InboundTags) != 0 || len(rShared.Identities) != 1 || rShared.Identities[0] != "u.usr_a.nod_shared_a" {
+		t.Fatalf("shared inbound must keep user identity matching: %+v", rShared)
+	}
+	// Inbound shared with landing links (Shared: true) falls back to Identities.
+	rLinks := byName["node:with-links"]
+	if len(rLinks.Match.InboundTags) != 0 || len(rLinks.Identities) != 1 || rLinks.Identities[0] != "u.usr_a.nod_with_links" {
+		t.Fatalf("landing-link shared inbound must keep user identity matching: %+v", rLinks)
+	}
+
+	// Precedence: user exit override still beats dedicated node inboundTag rule!
+	if got := sim(t, res, SimInput{Identity: "u.usr_b.nod_ded_out", InboundTag: "in-ded-out", Domain: "example.com"}); got != "egress-"+shortHash("203.0.113.9") {
+		t.Fatalf("user exit must override dedicated node outbound: got %s", got)
+	}
+	if got := sim(t, res, SimInput{Identity: "u.usr_a.nod_ded_out", InboundTag: "in-ded-out", Domain: "example.com"}); got != "landing-us" {
+		t.Fatalf("normal user on dedicated node must hit node outbound via inboundTag: got %s", got)
+	}
+	if got := sim(t, res, SimInput{Identity: "u.usr_a.nod_ded_pol", InboundTag: "in-ded-pol", Domain: "api.openai.com"}); got != "landing-ai" {
+		t.Fatalf("dedicated ScopeNode rule must match via inboundTag: got %s", got)
+	}
+	if got := sim(t, res, SimInput{Identity: "u.usr_a.nod_ded_ref", InboundTag: "in-ded-ref", Domain: "cdn.media.example"}); got != "landing-media" {
+		t.Fatalf("dedicated node.routing_policy_id rule must match via inboundTag: got %s", got)
+	}
+	if got := sim(t, res, SimInput{Identity: "u.usr_a.nod_shared_b", InboundTag: "in-shared", Domain: "example.com"}); got != "direct" {
+		t.Fatalf("other node on shared inbound must stay direct: got %s", got)
+	}
+}

@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NAlert, NButton, NTag } from 'naive-ui'
-import { ExternalLink, RefreshCw } from '@lucide/vue'
+import { Download, ExternalLink, RefreshCw, RotateCw } from '@lucide/vue'
 import { panelUpdateApi, type PanelUpdateInfo } from '@/api/ops'
 import { useAuthStore } from '@/stores/auth'
 import { confirmDialog, feedback, reportError } from '@/services/feedback'
@@ -154,6 +154,10 @@ const updated = computed(
             :disabled="running || !updater?.installed"
             @click="start"
           >
+            <template #icon>
+              <Download v-if="info.available" :size="14" />
+              <RotateCw v-else :size="14" />
+            </template>
             {{ info.available ? t('pupd.update', { version: info.latest.version }) : t('pupd.reinstall') }}
           </NButton>
         </div>
@@ -176,7 +180,10 @@ const updated = computed(
       <CodeBlock :code="updater?.log || t('pupd.waiting')" max-height="360px" wrap />
       <div v-if="updated" class="mt-3 flex items-center justify-between gap-2 text-[12.5px]">
         <span class="text-ok">{{ t('pupd.done', { version: info?.current ?? '' }) }}</span>
-        <NButton size="small" type="primary" @click="reloadPage">{{ t('pupd.reload') }}</NButton>
+        <NButton size="small" type="primary" @click="reloadPage">
+          <template #icon><RefreshCw :size="14" /></template>
+          {{ t('pupd.reload') }}
+        </NButton>
       </div>
     </section>
 

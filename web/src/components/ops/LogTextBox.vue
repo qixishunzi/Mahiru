@@ -41,6 +41,5 @@ watch(
   font-family: var(--font-mono);
   background: var(--m-surface-2);
   color: var(--m-text);
-  border-top: 1px solid var(--m-border);
 }
 </style>

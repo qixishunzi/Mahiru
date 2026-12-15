@@ -408,7 +408,8 @@ func (m *module) resync(c *gin.Context) error {
 		return httpx.Wrap(422, "compile_failed", redact.String(err.Error()), err)
 	}
 	if !changed {
-		// force re-delivery of the current revision
+		// force re-delivery of the current revision; Latest overlays fresh Access
+		// with a strictly monotonic Version so it never clobbers fresher state.
 		if b, err := m.d.Desired.Latest(s.ID); err == nil && b != nil {
 			m.d.Hub.PushDesired(s.ID, b)
 		}

@@ -32,8 +32,8 @@ const userRange = ref<DayRange>(presetRange('30d'))
 <template>
   <div>
     <PageHeader :title="t('nav.items.traffic')" />
-    <div class="mb-3">
-      <NRadioGroup v-model:value="tab" class="flex-none">
+    <div class="mb-4">
+      <NRadioGroup v-model:value="tab" size="small" class="flex-none">
         <NRadioButton v-for="v in TABS" :key="v" :value="v">{{ t(`rpt.tab.${v}`) }}</NRadioButton>
       </NRadioGroup>
     </div>

@@ -61,7 +61,7 @@ const facts = computed(() => {
     tabindex="0"
     class="m-panel flex w-full cursor-pointer flex-col gap-3 p-4 text-left transition-colors hover:border-line-strong"
     @click="$emit('open')"
-    @keydown.enter="$emit('open')"
+    @keydown.enter.self="$emit('open')"
   >
     <div class="flex items-start justify-between gap-2">
       <div class="min-w-0">

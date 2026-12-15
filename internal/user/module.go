@@ -143,7 +143,7 @@ func Register(d *deps.Deps) {
 			if !p.Unlimited && p.Type != model.PlanUnlimited && p.TrafficBytes <= 0 && p.Type != model.PlanTime {
 				return httpx.InvalidField("traffic_bytes", "set a traffic quota or mark the plan unlimited")
 			}
-			if p.Type == model.PlanUnlimited {
+			if p.Type == model.PlanUnlimited || (p.Type == model.PlanTime && p.TrafficBytes <= 0) {
 				p.Unlimited = true
 			}
 			switch p.Reset.V.Kind {

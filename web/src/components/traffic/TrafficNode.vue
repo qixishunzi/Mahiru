@@ -63,7 +63,7 @@ const dailyOption = computed(() => {
     </div>
     <div v-if="!nodeId" class="m-panel px-4 py-12 text-center text-[13px] text-ink-3">{{ t('rpt.pickNodeFirst') }}</div>
     <AsyncState v-else :loading="rep.loading.value && !d" :error="rep.error.value" @retry="rep.run">
-      <template v-if="d">
+      <div v-if="d" class="flex flex-col gap-3">
         <div class="grid grid-cols-3 gap-2.5">
           <div v-for="k in ['up', 'down', 'total'] as const" :key="k" class="m-panel flex min-w-0 flex-col gap-1 px-3.5 py-3">
             <span class="text-[12.5px] text-ink-3">{{ t(`rpt.${k}`) }}</span>
@@ -81,7 +81,7 @@ const dailyOption = computed(() => {
           <div class="mb-3 text-[14px] font-semibold text-ink">{{ t('rpt.nodeUsers') }}</div>
           <RankList :items="d.users.map((u) => ({ id: u.id, name: u.name || u.id, value: amount(u) }))" :total="amount(d)" />
         </section>
-      </template>
+      </div>
     </AsyncState>
   </div>
 </template>

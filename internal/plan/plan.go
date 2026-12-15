@@ -15,9 +15,13 @@ import (
 	"mahiru/internal/model"
 )
 
+func isUnlimitedPlan(p *model.Plan) bool {
+	return p.Unlimited || p.Type == model.PlanUnlimited || (p.Type == model.PlanTime && p.TrafficBytes <= 0)
+}
+
 // Snapshot freezes a plan's terms.
 func Snapshot(p *model.Plan) model.PlanSnapshot {
-	return model.PlanSnapshot{Name: p.Name, Type: p.Type, TrafficBytes: p.TrafficBytes, Unlimited: p.Unlimited || p.Type == model.PlanUnlimited,
+	return model.PlanSnapshot{Name: p.Name, Type: p.Type, TrafficBytes: p.TrafficBytes, Unlimited: isUnlimitedPlan(p),
 		SpeedUpBps: p.SpeedUpBps, SpeedDownBps: p.SpeedDownBps, DeviceLimit: p.DeviceLimit, ConnLimit: p.ConnLimit,
 		NodeIDs: p.NodeIDs.V, NodeGroupIDs: p.NodeGroupIDs.V, Permissions: p.Permissions.V, RatioNum: p.RatioNum, RatioDen: p.RatioDen,
 		TemplateID: model.Deref(p.TemplateID), NodeLimits: p.NodeLimits.V, TrafficMode: p.TrafficMode, AutoLimits: p.AutoLimits.V}
@@ -95,7 +99,7 @@ func Assign(tx *gorm.DB, userID string, p *model.Plan, in AssignInput) (*model.U
 		start = in.StartsAt.UTC()
 	}
 	e := &model.UserEntitlement{UserID: userID, PlanID: p.ID, PlanVersion: p.Version, Snapshot: model.J(Snapshot(p)),
-		TrafficLimit: p.TrafficBytes, Unlimited: p.Unlimited || p.Type == model.PlanUnlimited, StartsAt: start,
+		TrafficLimit: p.TrafficBytes, Unlimited: isUnlimitedPlan(p), StartsAt: start,
 		Reset: p.Reset, Status: model.EntActive, Remark: in.Remark}
 	switch {
 	case p.Permanent || p.Type == model.PlanPermanent:
@@ -192,7 +196,7 @@ func Reset(tx *gorm.DB, e *model.UserEntitlement, now time.Time, actor, note str
 
 // assignNote is the ledger note of a new assignment, for people to read.
 func assignNote(p *model.Plan) string {
-	if p.Unlimited || p.Type == model.PlanUnlimited {
+	if isUnlimitedPlan(p) {
 		return "分配套餐 " + p.Name + "（不限流量）"
 	}
 	return "分配套餐 " + p.Name + "（流量 " + HumanBytes(p.TrafficBytes) + "）"

@@ -71,7 +71,7 @@ const hopOverrides = computed<ResourceOverrides>(() => ({
 <template>
   <div>
     <PageHeader :title="t('nav.items.proxyChains')" />
-    <NTabs v-model:value="tab" type="segment" size="small" animated class="m-sub-tabs">
+    <NTabs v-model:value="tab" type="segment" size="small" class="m-sub-tabs">
       <NTabPane name="server" :tab="t('chain.proxy.serverSide')">
         <div class="pt-3">
           <ResourcePage resource="outbounds" embedded :fixed-query="{ kind: 'landing' }" :overrides="landingOverrides" />

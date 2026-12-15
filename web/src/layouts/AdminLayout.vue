@@ -13,6 +13,7 @@ import {
   type MenuOption,
 } from 'naive-ui'
 import {
+  Check,
   Languages,
   LogOut,
   Menu as MenuIcon,
@@ -85,7 +86,13 @@ watch(
   },
 )
 
-const localeOptions = computed<DropdownOption[]>(() => LOCALES.map((l) => ({ key: l.value, label: l.label })))
+const localeOptions = computed<DropdownOption[]>(() =>
+  LOCALES.map((l) => ({
+    key: l.value,
+    label: l.label,
+    icon: ui.locale === l.value ? () => h(Check, { size: 14, class: 'text-brand' }) : undefined,
+  })),
+)
 
 const avatarSrc = computed(() => adminSelfAvatarUrl(auth.me?.avatar_version))
 
@@ -136,7 +143,10 @@ async function onUser(key: string) {
       class="m-sider sticky top-0 h-screen flex-none overflow-y-auto overflow-x-hidden border-r border-line bg-surface transition-[width] duration-200"
       :style="{ width: ui.siderCollapsed ? '64px' : '232px' }"
     >
-      <div class="flex h-14 items-center gap-2.5 border-b border-line px-4">
+      <div
+        class="flex h-14 items-center gap-2.5 border-b border-line"
+        :class="ui.siderCollapsed ? 'justify-center px-0' : 'px-4'"
+      >
         <BrandMark :size="26" />
         <div v-if="!ui.siderCollapsed" class="min-w-0">
           <div class="truncate text-[15px] font-semibold tracking-tight text-ink">{{ system.info?.name || t('app.brand') }}</div>
@@ -158,7 +168,10 @@ async function onUser(key: string) {
       <NDrawerContent body-content-class="!p-0" :native-scrollbar="false">
         <div class="flex h-14 items-center gap-2.5 border-b border-line px-4">
           <BrandMark :size="26" />
-          <div class="text-[15px] font-semibold text-ink">{{ system.info?.name || t('app.brand') }}</div>
+          <div class="min-w-0">
+            <div class="truncate text-[15px] font-semibold tracking-tight text-ink">{{ system.info?.name || t('app.brand') }}</div>
+            <div class="m-eyebrow !text-[10px] leading-none">{{ t('app.adminConsole') }}</div>
+          </div>
         </div>
         <NMenu :options="menuOptions" :value="activeKey" :indent="16" class="py-2" />
       </NDrawerContent>

@@ -134,9 +134,9 @@ function hourCell(at: string) {
   const d = parseDate(at)
   if (!d) return '—'
   const hm = (x: Date) => `${String(x.getHours()).padStart(2, '0')}:00`
-  return h('span', { class: 'num inline-flex flex-col gap-0.5 leading-snug' }, [
-    h('span', { class: 'whitespace-nowrap' }, formatDate(d)),
-    h('span', { class: 'whitespace-nowrap text-[12px] text-ink-3' }, `${hm(d)}–${hm(new Date(d.getTime() + 3600_000))}`),
+  return h('div', { class: 'num flex flex-col gap-0.5 leading-snug' }, [
+    h('div', { class: 'whitespace-nowrap' }, formatDate(d)),
+    h('div', { class: 'whitespace-nowrap text-[12px] text-ink-3' }, `${hm(d)}–${hm(new Date(d.getTime() + 3600_000))}`),
   ])
 }
 
@@ -147,11 +147,11 @@ const detailTitle = computed(() =>
 const columns = computed<DataTableColumns<TrafficLedger>>(() => {
   const cols: DataTableColumns<TrafficLedger> = [
     // usage rows hold an hour's aggregated traffic: date and hour range; others: exact moment
-    { key: 'at', title: t('fields.at'), width: 132, render: (r) => (r.kind === 'usage' ? hourCell(r.at) : h(TimeText, { value: r.at, mode: 'both' })) },
+    { key: 'at', title: t('fields.at'), width: 168, render: (r) => (r.kind === 'usage' ? hourCell(r.at) : h(TimeText, { value: r.at, mode: 'both' })) },
     {
       key: 'kind',
       title: t('fields.kind'),
-      width: 72,
+      width: 92,
       render: (r) => h(NTag, { size: 'small', bordered: false, type: KIND_TONE[r.kind] ?? 'default' }, () => enumLabel(r.kind)),
     },
   ]
@@ -271,7 +271,7 @@ defineExpose({ reload: load })
       :row-key="(r: TrafficLedger) => `${r.kind}-${r.id}-${r.at}-${r.user_id}`"
       :row-props="rowProps"
       :pagination="pagination"
-      :scroll-x="isMobile ? undefined : 860"
+      :scroll-x="isMobile ? undefined : userId ? 920 : 1020"
       table-layout="fixed"
       @update:page="
         (p: number) => {

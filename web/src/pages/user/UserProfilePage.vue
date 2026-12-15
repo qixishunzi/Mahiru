@@ -108,10 +108,8 @@ const botHandle = computed(() => (bind.value?.bot_name ? `@${bind.value.bot_name
               :input-props="{ autocomplete: 'current-password' }"
             />
           </NFormItem>
-          <NFormItem :validation-status="pwErrors.new_password ? 'error' : undefined">
-            <template #label
-              ><FieldLabel :text="t('auth.newPassword')" :help="pwErrors.new_password ?? t('auth.passwordPolicy')"
-            /></template>
+          <NFormItem :validation-status="pwErrors.new_password ? 'error' : undefined" :feedback="pwErrors.new_password">
+            <template #label><FieldLabel :text="t('auth.newPassword')" :help="t('auth.passwordPolicy')" /></template>
             <NInput v-model:value="pw.next" type="password" show-password-on="click" :input-props="{ autocomplete: 'new-password' }" />
           </NFormItem>
           <NFormItem
@@ -119,7 +117,7 @@ const botHandle = computed(() => (bind.value?.bot_name ? `@${bind.value.bot_name
             :validation-status="pwErrors.confirm ? 'error' : undefined"
             :feedback="pwErrors.confirm"
           >
-            <NInput v-model:value="pw.confirm" type="password" :input-props="{ autocomplete: 'new-password' }" />
+            <NInput v-model:value="pw.confirm" type="password" show-password-on="click" :input-props="{ autocomplete: 'new-password' }" />
           </NFormItem>
           <NButton type="primary" attr-type="submit" :loading="pwSaving">{{ t('auth.changePassword') }}</NButton>
         </NForm>

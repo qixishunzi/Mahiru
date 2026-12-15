@@ -59,7 +59,14 @@ func (x xrayAdapter) Compile(in *CompileInput) (*Output, error) {
 	// Xray runs inside the agent: counters are read in-process (no API port).
 	cfg["stats"] = obj{}
 	cfg["policy"] = obj{
-		"levels": obj{"0": obj{"statsUserUplink": true, "statsUserDownlink": true}},
+		"levels": obj{"0": obj{
+			"handshake":         8,
+			"connIdle":          300,
+			"uplinkOnly":        5,
+			"downlinkOnly":      10,
+			"statsUserUplink":   true,
+			"statsUserDownlink": true,
+		}},
 		"system": obj{"statsInboundUplink": true, "statsInboundDownlink": true, "statsOutboundUplink": true, "statsOutboundDownlink": true},
 	}
 	var inbounds []any
@@ -605,8 +612,9 @@ func (x xrayAdapter) outbound(o OutboundInput, tags map[string]bool) (obj, error
 	case model.OutboundBlock:
 		// "blackhole" is deprecated upstream: a freedom outbound whose first
 		// firewall rule blocks everything behaves the same.
+		// delay 0: close immediately instead of holding connections open for 30-90 s.
 		ob["protocol"] = "freedom"
-		ob["settings"] = obj{"firewall": []any{obj{"action": "block"}}}
+		ob["settings"] = obj{"firewall": []any{obj{"action": "block", "delay": 0}}}
 		return ob, nil
 	case model.OutboundDNS:
 		ob["protocol"] = "dns"

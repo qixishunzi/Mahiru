@@ -228,9 +228,9 @@ function protocolCell(row: ResourceRow) {
 function latencyCell(row: ResourceRow) {
   const n = asNode(row)
   const stored = n.health_at || n.latency_ms > 0 ? formatLatency(n.latency_ms) : '—'
-  return h('span', { class: 'flex flex-col leading-tight' }, [
-    h('span', { class: 'num' }, stored),
-    isRunning(n.id) ? h(NSpin, { size: 12, class: 'mt-0.5 self-start' }) : null,
+  return h('div', { class: 'flex flex-col gap-0.5 leading-snug' }, [
+    h('div', { class: 'num' }, stored),
+    isRunning(n.id) ? h(NSpin, { size: 12, class: 'self-start' }) : null,
   ])
 }
 

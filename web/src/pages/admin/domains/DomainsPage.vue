@@ -87,7 +87,7 @@ const recordOverrides = computed<ResourceOverrides>(() => ({
 <template>
   <div>
     <PageHeader :title="t('dom.title')" />
-    <NTabs v-model:value="tab" type="segment" size="small" animated class="m-sub-tabs">
+    <NTabs v-model:value="tab" type="segment" size="small" class="m-sub-tabs">
       <NTabPane name="domains" :tab="t('dom.tabDomains')" display-directive="if">
         <div class="pt-3">
           <ResourcePage resource="domains" embedded :overrides="domainOverrides" />
@@ -107,7 +107,7 @@ const recordOverrides = computed<ResourceOverrides>(() => ({
               />
             </div>
           </div>
-          <ResourcePage :key="domainFilter" resource="dns-records" embedded :fixed-query="recordQuery" :overrides="recordOverrides" />
+          <ResourcePage resource="dns-records" embedded :fixed-query="recordQuery" :overrides="recordOverrides" />
         </div>
       </NTabPane>
     </NTabs>

@@ -85,7 +85,7 @@ const historyColumns = computed<DataTableColumns<SpeedtestResult>>(() => [
     minWidth: 130,
     render: (r) => (r.server_id ? h(RefLink, { resource: 'servers', id: r.server_id }) : h('span', t('nspd.panelSource'))),
   },
-  { key: 'ok', title: t('spd.ok'), width: 84, render: (r) => h(StatusTag, { value: r.ok ? 'succeeded' : 'failed' }) },
+  { key: 'ok', title: t('spd.ok'), width: 108, render: (r) => h(StatusTag, { value: r.ok ? 'succeeded' : 'failed' }) },
   {
     key: 'down_bps',
     title: t('nspd.speed'),
@@ -219,10 +219,10 @@ const columns = computed<DataTableColumns<Node>>(() => [
     ellipsis: { tooltip: true },
     render: (n) => {
       const flag = countryFlag(n.country_code)
-      return h('span', { class: 'flex min-w-0 flex-col leading-tight' }, [
-        h('span', { class: 'truncate font-medium' }, `${flag ? flag + ' ' : ''}${n.name}`),
+      return h('div', { class: 'flex min-w-0 flex-col gap-0.5 leading-snug' }, [
+        h('div', { class: 'truncate font-medium' }, `${flag ? flag + ' ' : ''}${n.name}`),
         h(
-          'span',
+          'div',
           { class: 'truncate text-[12px] text-ink-3' },
           [n.protocol ? protocolName(n.protocol) : '', serverName.value.get(n.server_id ?? '')].filter(Boolean).join(' · '),
         ),
@@ -343,6 +343,7 @@ function reopen() {
       :data="rows"
       :row-key="(n: Node) => n.id"
       :loading="loading && !nodes.length"
+      :bordered="false"
       size="small"
       :max-height="520"
       :scroll-x="680"
@@ -384,7 +385,7 @@ function reopen() {
         :columns="isMobile ? stackColumns(historyColumns) : historyColumns"
         :data="historyRows"
         :row-key="(r: SpeedtestResult) => r.id"
-        :scroll-x="isMobile ? undefined : 880"
+        :scroll-x="isMobile ? undefined : 900"
         table-layout="fixed"
         :max-height="460"
       />

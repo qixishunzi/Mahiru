@@ -44,8 +44,9 @@ type IdentityRef struct {
 
 // InboundRef describes an inbound on the core.
 type InboundRef struct {
-	ID   string
-	Tags []string
+	ID     string
+	Tags   []string
+	Shared bool // true when non-node traffic (e.g. landing links) also enters this inbound
 }
 
 // Policy bundles a policy with its rules.
@@ -105,18 +106,56 @@ func OutboundTag(o *model.Outbound) string {
 }
 
 type compiler struct {
-	env       *Env
-	res       *Result
-	used      map[string]bool
-	synthTags map[string]bool
-	inTags    map[string][]string // inbound id -> tags
+	env          *Env
+	res          *Result
+	used         map[string]bool
+	synthTags    map[string]bool
+	inTags       map[string][]string        // inbound id -> tags
+	inShared     map[string]bool            // inbound id -> shared with non-node traffic
+	inboundNodes map[string]map[string]bool // inbound id -> terminating node ids
 }
 
 // Compile produces the ordered rules for env.
 func Compile(env *Env) *Result {
-	c := &compiler{env: env, res: &Result{FinalTag: "direct"}, used: map[string]bool{}, synthTags: map[string]bool{}, inTags: map[string][]string{}}
+	c := &compiler{
+		env:          env,
+		res:          &Result{FinalTag: "direct"},
+		used:         map[string]bool{},
+		synthTags:    map[string]bool{},
+		inTags:       map[string][]string{},
+		inShared:     map[string]bool{},
+		inboundNodes: map[string]map[string]bool{},
+	}
 	for _, ib := range env.Inbounds {
 		c.inTags[ib.ID] = ib.Tags
+		if ib.Shared {
+			c.inShared[ib.ID] = true
+		}
+	}
+	addInboundNode := func(nid, ibID string) {
+		if nid == "" || ibID == "" {
+			return
+		}
+		if c.inboundNodes[ibID] == nil {
+			c.inboundNodes[ibID] = map[string]bool{}
+		}
+		c.inboundNodes[ibID][nid] = true
+	}
+	for nid, n := range env.Nodes {
+		addInboundNode(nid, c.resolveInbound(n))
+	}
+	for nid, n := range env.AllNodes {
+		if n == nil || !n.Enabled || n.Type == model.NodeExternal {
+			continue
+		}
+		if ibID := c.resolveInbound(n); len(c.inTags[ibID]) > 0 {
+			addInboundNode(nid, ibID)
+		}
+	}
+	for _, r := range env.Identities {
+		if r.InboundID != "" {
+			addInboundNode(r.NodeID, r.InboundID)
+		}
 	}
 	type scoped struct {
 		order      int
@@ -143,8 +182,13 @@ func Compile(env *Env) *Result {
 			s.inbound = c.inTags[sid]
 			s.applies = len(s.inbound) > 0
 		case model.ScopeNode:
-			s.identities = c.identitiesWhere(func(r IdentityRef) bool { return r.NodeID == sid })
-			s.applies = c.nodeHere(sid) && len(s.identities) > 0
+			if tags := c.dedicatedNodeInbound(sid); len(tags) > 0 {
+				s.inbound = tags
+				s.applies = c.nodeHere(sid)
+			} else {
+				s.identities = c.identitiesWhere(func(r IdentityRef) bool { return r.NodeID == sid })
+				s.applies = c.nodeHere(sid) && len(s.identities) > 0
+			}
 		case model.ScopePlan:
 			s.identities = c.identitiesWhere(func(r IdentityRef) bool { return contains(r.PlanIDs, sid) })
 			s.applies = len(s.identities) > 0
@@ -162,15 +206,22 @@ func Compile(env *Env) *Result {
 		}
 	}
 	// node policies referenced directly from nodes (node.routing_policy_id)
-	for _, n := range env.Nodes {
+	var nodeIDs []string
+	for id := range env.Nodes {
+		nodeIDs = append(nodeIDs, id)
+	}
+	sort.Strings(nodeIDs)
+	for _, nid := range nodeIDs {
+		n := env.Nodes[nid]
 		_, pid := c.exitOf(n)
 		if pid == "" {
 			continue
 		}
 		for _, p := range env.Policies {
 			if p.Policy.ID == pid && p.Policy.Enabled && p.Policy.Scope != model.ScopeNode {
-				ids := c.identitiesWhere(func(r IdentityRef) bool { return r.NodeID == n.ID })
-				if len(ids) > 0 {
+				if tags := c.dedicatedNodeInbound(n.ID); len(tags) > 0 {
+					list = append(list, scoped{order: ScopeOrder[model.ScopeNode], policy: p, inbound: tags, applies: true})
+				} else if ids := c.identitiesWhere(func(r IdentityRef) bool { return r.NodeID == n.ID }); len(ids) > 0 {
 					list = append(list, scoped{order: ScopeOrder[model.ScopeNode], policy: p, identities: ids, applies: true})
 				}
 			}
@@ -234,6 +285,49 @@ func (c *compiler) nodeHere(id string) bool {
 	return ok
 }
 
+func (c *compiler) resolveInbound(n *model.Node) string {
+	cur := n
+	for i := 0; i < 8 && cur != nil; i++ {
+		if id := model.Deref(cur.InboundID); id != "" {
+			return id
+		}
+		next := model.Deref(cur.TargetNodeID)
+		if next == "" {
+			return ""
+		}
+		if nxt := c.env.Nodes[next]; nxt != nil {
+			cur = nxt
+		} else if c.env.AllNodes != nil {
+			cur = c.env.AllNodes[next]
+		} else {
+			return ""
+		}
+	}
+	return ""
+}
+
+// dedicatedNodeInbound returns the inbound tags for nodeID when that inbound
+// is strictly dedicated to nodeID (no other node or landing link shares it).
+func (c *compiler) dedicatedNodeInbound(nodeID string) []string {
+	n := c.env.Nodes[nodeID]
+	if n == nil {
+		return nil
+	}
+	ibID := c.resolveInbound(n)
+	if ibID == "" || c.inShared[ibID] {
+		return nil
+	}
+	tags := c.inTags[ibID]
+	if len(tags) == 0 {
+		return nil
+	}
+	nodes := c.inboundNodes[ibID]
+	if len(nodes) != 1 || !nodes[nodeID] {
+		return nil
+	}
+	return tags
+}
+
 // exitOf is where a node's users leave: its own outbound or routing policy,
 // or else those of the node it relays to (target_node_id), so users who
 // reach a routed sub-node through a relay or forward chain still leave
@@ -266,9 +360,13 @@ func (c *compiler) emitNodeOutbounds() {
 		if oid == "" {
 			continue
 		}
-		idents := c.identitiesWhere(func(r IdentityRef) bool { return r.NodeID == n.ID })
-		if len(idents) == 0 {
-			continue
+		inTags := c.dedicatedNodeInbound(n.ID)
+		var idents []string
+		if len(inTags) == 0 {
+			idents = c.identitiesWhere(func(r IdentityRef) bool { return r.NodeID == n.ID })
+			if len(idents) == 0 {
+				continue
+			}
 		}
 		act := model.RouteAction{Type: "outbound", OutboundID: oid}
 		r, ok := c.action(act, "", "")
@@ -276,7 +374,11 @@ func (c *compiler) emitNodeOutbounds() {
 			continue
 		}
 		r.Name = "node:" + n.Name
-		r.Identities = idents
+		if len(inTags) > 0 {
+			r.Match.InboundTags = inTags
+		} else {
+			r.Identities = idents
+		}
 		c.res.Rules = append(c.res.Rules, r)
 		c.res.Origins = append(c.res.Origins, Origin{Name: r.Name, Scope: model.ScopeNode})
 	}
@@ -525,8 +627,8 @@ func (c *compiler) emitPolicy(p Policy, identities, inboundTags []string) {
 	})
 	scope := p.Policy.Scope
 	restrict := func(r *core.Rule) {
-		if scope == model.ScopeInbound {
-			r.Match.InboundTags = inboundTags
+		if len(inboundTags) > 0 {
+			r.Match.InboundTags = intersectOrSet(r.Match.InboundTags, inboundTags)
 		}
 		if len(identities) > 0 {
 			r.Identities = intersectOrSet(r.Identities, identities)
@@ -591,6 +693,9 @@ func (c *compiler) emitPolicy(p Policy, identities, inboundTags []string) {
 			r.Match.RuleSets = append(r.Match.RuleSets, tags...)
 		}
 		restrict(&r)
+		if len(inboundTags) > 0 && len(r.Match.InboundTags) == 0 {
+			continue
+		}
 		if len(identities) > 0 && len(r.Identities) == 0 {
 			continue
 		}
@@ -598,7 +703,7 @@ func (c *compiler) emitPolicy(p Policy, identities, inboundTags []string) {
 		c.res.Origins = append(c.res.Origins, Origin{PolicyID: p.Policy.ID, RuleID: rr.ID, Name: r.Name, Scope: scope})
 	}
 	def := p.Policy.DefaultAction.V
-	if scope == model.ScopeGlobal {
+	if scope == model.ScopeGlobal && len(identities) == 0 && len(inboundTags) == 0 {
 		if def.Type != "" {
 			if def.Type == "block" {
 				c.res.FinalBlock = true

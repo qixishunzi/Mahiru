@@ -15,7 +15,7 @@ const tab = useQueryParam('tab', 'site')
 <template>
   <div>
     <PageHeader :title="t('sett.title')" />
-    <NTabs v-model:value="tab" type="segment" size="small" animated class="m-sub-tabs">
+    <NTabs v-model:value="tab" type="segment" size="small" class="m-sub-tabs">
       <NTabPane name="site" :tab="t('sett.tabSite')" display-directive="if">
         <div class="pt-4">
           <SiteSettingsForm />

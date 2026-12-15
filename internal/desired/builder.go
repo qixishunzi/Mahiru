@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -29,6 +30,25 @@ import (
 	"mahiru/internal/settings"
 	"mahiru/pkg/secret"
 )
+
+var lastAccessVersion atomic.Int64
+
+// nextAccessVersion returns a strictly monotonic Access.Version (UnixNano,
+// advancing by at least 1 even when called multiple times within the same
+// clock tick).
+func nextAccessVersion(now time.Time) int64 {
+	ns := now.UnixNano()
+	for {
+		prev := lastAccessVersion.Load()
+		next := ns
+		if next <= prev {
+			next = prev + 1
+		}
+		if lastAccessVersion.CompareAndSwap(prev, next) {
+			return next
+		}
+	}
+}
 
 // Pusher delivers state to agents (implemented by the agent hub).
 type Pusher interface {
@@ -233,7 +253,7 @@ func buildAccessWithSnap(db *gorm.DB, snap *access.Snapshot, site settings.Site,
 	sort.Slice(acc.Identities, func(i, j int) bool {
 		return acc.Identities[i].Identity < acc.Identities[j].Identity
 	})
-	acc.Version = now.UnixMilli()
+	acc.Version = nextAccessVersion(now)
 	return acc, nil
 }
 
@@ -320,7 +340,21 @@ func (b *Builder) Rebuild(ctx context.Context, serverID, reason string) (*model.
 		return nil, false, err
 	}
 	if srv.DesiredDigest == bundle.Digest {
-		// configuration unchanged; still refresh access budgets
+		// configuration unchanged; still persist fresh access into the current
+		// revision blob so stored revisions never retain stale pre-fix Access
+		if srv.DesiredRevision > 0 {
+			bundle.Revision = srv.DesiredRevision
+			bundle.Digest = srv.DesiredDigest
+			blob, err := Encode(bundle)
+			if err != nil {
+				return nil, false, err
+			}
+			if err := b.DB.Model(&model.ConfigRevision{}).
+				Where("server_id = ? AND revision = ?", serverID, srv.DesiredRevision).
+				Update("bundle", blob).Error; err != nil {
+				return nil, false, err
+			}
+		}
 		if b.Pusher != nil {
 			b.Pusher.PushAccess(serverID, &bundle.Access)
 		}
@@ -414,7 +448,9 @@ func Decode(blob []byte) (*agentproto.Bundle, error) {
 	return &b, nil
 }
 
-// Latest returns the latest desired bundle of a server (nil if none).
+// Latest returns the latest desired bundle of a server (nil if none),
+// overlaying fresh access state so stale budgets, limits or offline policy are
+// never delivered on reconnect or resync.
 func (b *Builder) Latest(serverID string) (*agentproto.Bundle, error) {
 	var srv model.Server
 	if err := b.DB.Select("id", "desired_revision").Where("id = ?", serverID).Take(&srv).Error; err != nil {
@@ -427,7 +463,16 @@ func (b *Builder) Latest(serverID string) (*agentproto.Bundle, error) {
 	if err := b.DB.Where("server_id = ? AND revision = ?", serverID, srv.DesiredRevision).Take(&rev).Error; err != nil {
 		return nil, err
 	}
-	return Decode(rev.Bundle)
+	bundle, err := Decode(rev.Bundle)
+	if err != nil {
+		return nil, err
+	}
+	acc, err := b.BuildAccess(context.Background(), serverID)
+	if err != nil {
+		return nil, err
+	}
+	bundle.Access = *acc
+	return bundle, nil
 }
 
 // Revision returns a stored bundle.
@@ -593,7 +638,7 @@ func (b *Builder) Build(ctx context.Context, serverID string) (*agentproto.Bundl
 	sort.Slice(bundle.Access.Identities, func(i, j int) bool {
 		return bundle.Access.Identities[i].Identity < bundle.Access.Identities[j].Identity
 	})
-	bundle.Access.Version = bc.now.UnixMilli()
+	bundle.Access.Version = nextAccessVersion(bc.now)
 	bundle.Digest = bundle.ComputeDigest()
 	return bundle, bc.warnings, nil
 }
@@ -680,12 +725,14 @@ func (bc *buildCtx) compileCore(ci model.CoreInstance, inbounds []model.Inbound,
 		bc.db.Where("landing_inbound_id IN ? AND enabled = ?", ids, true).Find(&links)
 	}
 	linkCreds := map[string][]model.LinkCredential{}
+	landingLinkInbounds := map[string]bool{}
 	for _, l := range links {
 		if lid := model.Deref(l.LinkCredentialID); lid != "" {
 			var lc model.LinkCredential
 			if bc.db.Where("id = ?", lid).Take(&lc).Error == nil {
 				ib := model.Deref(l.LandingInboundID)
 				linkCreds[ib] = append(linkCreds[ib], lc)
+				landingLinkInbounds[ib] = true
 			}
 		}
 	}
@@ -736,7 +783,7 @@ func (bc *buildCtx) compileCore(ci model.CoreInstance, inbounds []model.Inbound,
 		for i := range ib.ExtraListen.V {
 			tags = append(tags, fmt.Sprintf("%s-%d", ib.Tag, i+1))
 		}
-		inRefs = append(inRefs, routing.InboundRef{ID: ib.ID, Tags: tags})
+		inRefs = append(inRefs, routing.InboundRef{ID: ib.ID, Tags: tags, Shared: landingLinkInbounds[ib.ID]})
 		in.Inbounds = append(in.Inbounds, ii)
 	}
 

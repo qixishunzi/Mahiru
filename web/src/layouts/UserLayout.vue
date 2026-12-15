@@ -6,6 +6,7 @@ import { NButton, NDrawer, NDrawerContent, NDropdown, NMenu, NTooltip, type Drop
 import {
   ArrowLeftRight,
   Boxes,
+  Check,
   FileCode,
   Import,
   Languages,
@@ -103,6 +104,14 @@ const activeName = computed(() => {
 })
 const pageTitle = computed(() => (route.meta.title ? t(route.meta.title as string) : ''))
 
+const localeOptions = computed<DropdownOption[]>(() =>
+  LOCALES.map((l) => ({
+    key: l.value,
+    label: l.label,
+    icon: ui.locale === l.value ? () => h(Check, { size: 14, class: 'text-brand' }) : undefined,
+  })),
+)
+
 const avatarSrc = computed(() => userSelfAvatarUrl(ua.user?.avatar_version))
 
 const userOptions = computed<DropdownOption[]>(() => [
@@ -146,7 +155,10 @@ const siteName = computed(() => system.info?.name || t('app.brand'))
       class="sticky top-0 h-screen flex-none overflow-y-auto overflow-x-hidden border-r border-line bg-surface transition-[width] duration-200"
       :style="{ width: ui.siderCollapsed ? '64px' : '232px' }"
     >
-      <div class="flex h-14 items-center gap-2.5 border-b border-line px-4">
+      <div
+        class="flex h-14 items-center gap-2.5 border-b border-line"
+        :class="ui.siderCollapsed ? 'justify-center px-0' : 'px-4'"
+      >
         <BrandMark :size="26" />
         <div v-if="!ui.siderCollapsed" class="min-w-0">
           <div class="truncate text-[15px] font-semibold tracking-tight text-ink">{{ siteName }}</div>
@@ -204,7 +216,7 @@ const siteName = computed(() => system.info?.name || t('app.brand'))
           </NTooltip>
           <NDropdown
             trigger="click"
-            :options="LOCALES.map((l) => ({ key: l.value, label: l.label }))"
+            :options="localeOptions"
             @select="(k: string) => ui.changeLocale(k as Locale)"
           >
             <NButton quaternary size="small" :aria-label="t('common.language')">

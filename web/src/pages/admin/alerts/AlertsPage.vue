@@ -91,9 +91,9 @@ const ruleOverrides = computed<ResourceOverrides>(() => ({
   columns: {
     event: {
       render: (row: ResourceRow) =>
-        h('span', { class: 'flex flex-col leading-tight' }, [
-          h('span', null, eventLabel(String(row.event ?? ''))),
-          h('span', { class: 'mono text-[11px] text-ink-3' }, String(row.event ?? '')),
+        h('div', { class: 'flex flex-col gap-0.5 leading-snug' }, [
+          h('div', null, eventLabel(String(row.event ?? ''))),
+          h('div', { class: 'mono text-[11px] text-ink-3' }, String(row.event ?? '')),
         ]),
     },
     condition: {
@@ -173,7 +173,7 @@ const ruleOverrides = computed<ResourceOverrides>(() => ({
 <template>
   <div>
     <PageHeader :title="t('alert.title')" />
-    <NTabs v-model:value="tab" type="segment" size="small" animated class="m-sub-tabs">
+    <NTabs v-model:value="tab" type="segment" size="small" class="m-sub-tabs">
       <NTabPane v-for="x in tabs" :key="x.name" :name="x.name" :tab="x.label" display-directive="if">
         <div class="pt-3">
           <ResourcePage v-if="x.name === 'rules'" resource="alert-rules" embedded :overrides="ruleOverrides" />

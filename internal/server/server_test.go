@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/qixishunzi/Mahiru-Agent/agentproto"
@@ -155,5 +156,70 @@ func TestServerListPresentManyNodeCounts(t *testing.T) {
 	}
 	if counts[s1.ID] != 2 || counts[s2.ID] != 0 {
 		t.Fatalf("unexpected server node counts: %+v", counts)
+	}
+}
+
+func TestResyncUnchangedDeliversFreshAccess(t *testing.T) {
+	d, r := setupServerTest(t)
+	db := d.DB
+
+	srv := model.Server{Name: "srv-resync", Status: model.ServerOnline}
+	db.Create(&srv)
+	ci := model.CoreInstance{ServerID: srv.ID, Kind: "xray", Name: "x", Enabled: true}
+	db.Create(&ci)
+	ib := model.Inbound{ServerID: srv.ID, CoreInstanceID: ci.ID, Tag: "in-1", Name: "vless", Protocol: "vless", Listen: "0.0.0.0", Port: 443, Enabled: true}
+	db.Create(&ib)
+	n := model.Node{Name: "n1", Type: model.NodeDirect, ServerID: &srv.ID, InboundID: &ib.ID, Enabled: true, BillingPoint: true,
+		RatioUpNum: 1, RatioUpDen: 1, RatioDownNum: 1, RatioDownDen: 1}
+	db.Create(&n)
+	u := model.User{Username: "alice", Status: model.StatusActive, RatioNum: 1, RatioDen: 1}
+	db.Create(&u)
+	const quota = int64(20) << 30
+	exp := time.Now().UTC().Add(24 * time.Hour)
+	ent := model.UserEntitlement{
+		UserID: u.ID, PlanID: "pln_1", TrafficLimit: quota,
+		StartsAt: time.Now().UTC().Add(-time.Hour), ExpiresAt: &exp, Status: model.EntActive,
+		Snapshot: model.J(model.PlanSnapshot{NodeIDs: []string{n.ID}, RatioNum: 1, RatioDen: 1}),
+	}
+	db.Create(&ent)
+
+	site := d.Settings.Site()
+	site.OfflineBudgetBytes = 3 << 30
+	if err := d.Settings.SetSite(site); err != nil {
+		t.Fatal(err)
+	}
+	d.Desired.Pusher = d.Hub
+
+	rev1, changed, err := d.Desired.Rebuild(context.Background(), srv.ID, "init")
+	if err != nil || !changed {
+		t.Fatalf("initial rebuild: %v %v %v", rev1, changed, err)
+	}
+	// Pollute stored revision blob with stale pre-fix Access (1 GiB cap, OfflineBudgetBytes=0).
+	stale, err := desired.Decode(rev1.Bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.Access.Policy.OfflineBudgetBytes = 0
+	stale.Access.Identities[0].BudgetBytes = 1 << 30
+	blob, err := desired.Encode(stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Model(&model.ConfigRevision{}).Where("server_id = ? AND revision = ?", srv.ID, rev1.Revision).Update("bundle", blob)
+
+	// Trigger POST /servers/:id/resync (digest unchanged).
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/admin/servers/"+srv.ID+"/resync", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /resync status=%d body=%s", w.Code, w.Body.String())
+	}
+
+	// Stored revision and Latest() must now both have fresh Access.
+	latest, err := d.Desired.Latest(srv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest.Access.Policy.OfflineBudgetBytes != 3<<30 || latest.Access.Identities[0].BudgetBytes != quota {
+		t.Fatalf("resync served stale access: policy=%+v idents=%+v", latest.Access.Policy, latest.Access.Identities)
 	}
 }

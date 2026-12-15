@@ -66,11 +66,11 @@ function onShow(v: boolean) {
 <template>
   <NPopover trigger="click" placement="bottom-end" :show="open" raw :show-arrow="false" @update:show="onShow">
     <template #trigger>
-      <span class="inline-flex">
-        <NButton quaternary size="small" class="relative" :aria-label="t('uc.nav.announcements')">
+      <span class="relative inline-flex">
+        <NButton quaternary size="small" :aria-label="t('uc.nav.announcements')">
           <template #icon><Bell :size="17" /></template>
-          <span v-if="unread.length" class="m-bell-dot" />
         </NButton>
+        <span v-if="unread.length" class="m-bell-dot pointer-events-none" />
       </span>
     </template>
     <div ref="panelEl" class="m-bell-panel" :style="{ transform: `translateX(${shift}px)` }">

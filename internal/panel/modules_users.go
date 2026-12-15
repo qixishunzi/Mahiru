@@ -15,6 +15,7 @@ func init() {
 		trafficmonitor.Register(a.Deps)
 		ts := &traffic.Service{DB: a.DB, Bus: a.Bus}
 		a.Hub.H.Traffic = ts.Ingest
+		a.Hub.H.TrafficCommit = ts.IngestCommit
 		a.Hub.H.Live = trafficmonitor.LiveRelay(a.DB, a.Bus)
 		// an administrator is also a user: each has a linked user account
 		if created, err := user.EnsureAdminUsers(a.DB); err != nil {

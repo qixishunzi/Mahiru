@@ -209,11 +209,11 @@ const tasksPath = computed(() => (useResource.value ? '/api/v1/admin/speedtest-t
           compact
           @retry="tasks.run"
         >
-          <ul class="m-0 flex list-none flex-col p-0">
+          <ul class="m-0 flex list-none flex-col divide-y divide-line p-0">
             <li v-for="task in taskList" :key="task.id">
               <button
                 type="button"
-                class="flex w-full flex-col gap-1 border-b border-line px-4 py-2.5 text-left last:border-b-0"
+                class="flex w-full flex-col gap-1 px-4 py-2.5 text-left"
                 :class="selected?.id === task.id ? 'bg-brand-softer' : 'hover:bg-surface-2'"
                 @click="selected = task"
               >
@@ -248,7 +248,7 @@ const tasksPath = computed(() => (useResource.value ? '/api/v1/admin/speedtest-t
           <div class="min-w-0">
             <div class="text-[13.5px] font-semibold">{{ t('spd.results') }}</div>
             <div v-if="selected" class="mt-0.5 text-[12px] text-ink-3">
-              {{ selected.name || speedKindLabel(selected.kind) }} · {{ speedKindLabel(selected.kind) }}
+              {{ selected.name ? `${selected.name} · ${speedKindLabel(selected.kind)}` : speedKindLabel(selected.kind) }}
             </div>
           </div>
           <div v-if="selected && summary.total" class="flex flex-wrap items-center gap-2.5 text-[12.5px] text-ink-2">

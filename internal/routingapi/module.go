@@ -461,9 +461,27 @@ func (m *module) compileFor(serverID, coreID string) (*routing.Result, map[strin
 	db.Where("core_instance_id = ? AND enabled = ?", ci.ID, true).Find(&ibs)
 	env := &routing.Env{ServerID: serverID, CoreID: ci.ID, Nodes: map[string]*model.Node{}, AllNodes: snap.Nodes, Outbounds: map[string]*model.Outbound{}, RuleSets: map[string]*model.RuleSet{}}
 	inIDs := map[string]bool{}
+	var inIDList []string
 	for _, ib := range ibs {
 		inIDs[ib.ID] = true
-		env.Inbounds = append(env.Inbounds, routing.InboundRef{ID: ib.ID, Tags: []string{ib.Tag}})
+		inIDList = append(inIDList, ib.ID)
+	}
+	landingLinkInbounds := map[string]bool{}
+	if len(inIDList) > 0 {
+		var links []model.Outbound
+		db.Select("landing_inbound_id", "link_credential_id").Where("landing_inbound_id IN ? AND enabled = ?", inIDList, true).Find(&links)
+		for _, l := range links {
+			if model.Deref(l.LinkCredentialID) != "" {
+				landingLinkInbounds[model.Deref(l.LandingInboundID)] = true
+			}
+		}
+	}
+	for _, ib := range ibs {
+		tags := []string{ib.Tag}
+		for i := range ib.ExtraListen.V {
+			tags = append(tags, fmt.Sprintf("%s-%d", ib.Tag, i+1))
+		}
+		env.Inbounds = append(env.Inbounds, routing.InboundRef{ID: ib.ID, Tags: tags, Shared: landingLinkInbounds[ib.ID]})
 	}
 	for id, n := range snap.Nodes {
 		if inIDs[snap.ResolveInbound(n)] {
@@ -544,6 +562,22 @@ func (m *module) simulate(c *gin.Context) error {
 		var ib model.Inbound
 		if m.d.DB.Where("id = ?", in.InboundID).Take(&ib).Error == nil {
 			tag = ib.Tag
+		}
+	} else if in.NodeID != "" {
+		curID := in.NodeID
+		for hop := 0; hop < 8 && curID != ""; hop++ {
+			var n model.Node
+			if m.d.DB.Where("id = ?", curID).Take(&n).Error != nil {
+				break
+			}
+			if ibID := model.Deref(n.InboundID); ibID != "" {
+				var ib model.Inbound
+				if m.d.DB.Where("id = ?", ibID).Take(&ib).Error == nil {
+					tag = ib.Tag
+				}
+				break
+			}
+			curID = model.Deref(n.TargetNodeID)
 		}
 	}
 	ident := ""

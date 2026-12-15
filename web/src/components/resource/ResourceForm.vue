@@ -316,7 +316,8 @@ function titleRepeatsField(g: { key: string; fields: MetaField[] }): boolean {
     <template #default>
       <div v-if="!visibleFields.length" class="py-8 text-center text-ink-3">{{ t('resource.noFields') }}</div>
       <NForm label-placement="top" require-mark-placement="right-hanging" @submit.prevent="submit">
-        <section v-for="g in groups" :key="g.key" class="mb-2">
+        <template v-for="g in groups" :key="g.key">
+          <section v-if="g.fields.some((f) => !isHidden(f))" class="mb-2">
           <!-- rarely used settings ("advanced" group) stay folded until opened or one of them has an error -->
           <NCollapse
             v-if="g.key === 'advanced'"
@@ -386,7 +387,8 @@ function titleRepeatsField(g: { key: string; fields: MetaField[] }): boolean {
               </NFormItem>
             </template>
           </div>
-        </section>
+          </section>
+        </template>
         <RenderFn v-if="overrides?.formExtra" :render="() => overrides!.formExtra!({ model, mode, row })" />
         <button type="submit" hidden />
       </NForm>

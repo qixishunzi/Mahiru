@@ -139,7 +139,7 @@ function onChanged() {
 
 <template>
   <div class="flex flex-col">
-    <PageHeader :title="t('nav.sections.servers')">
+    <PageHeader :title="t('nav.sections.servers')" class="!mb-2.5">
       <NButton v-if="auth.can('updates:write')" secondary @click="openUpgrade(null)">
         <template #icon><ArrowUpCircle :size="16" /></template>
         {{ t('srv.upgradeAgent') }}
@@ -155,9 +155,9 @@ function onChanged() {
       </NButton>
     </PageHeader>
 
-    <div class="flex items-end justify-between gap-3">
-      <ViewTabs :model-value="view" :tabs="views" class="min-w-0 flex-1" @update:model-value="setView" />
-      <div v-if="view === 'servers'" class="mb-3 flex shrink-0 items-center gap-1.5">
+    <div class="mb-5 flex items-end justify-between gap-3">
+      <ViewTabs :model-value="view" :tabs="views" class="!mb-0 min-w-0 flex-1" @update:model-value="setView" />
+      <div v-if="view === 'servers'" class="flex shrink-0 items-center gap-1.5">
         <NButton
           size="small"
           quaternary

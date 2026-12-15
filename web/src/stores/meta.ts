@@ -35,10 +35,14 @@ export const useMetaStore = defineStore('meta', () => {
     return all[name] ?? null
   }
 
+  function peek(name: string): ResourceMeta | null {
+    return metas.value[name] ?? null
+  }
+
   function reset() {
     metas.value = {}
     loaded.value = false
   }
 
-  return { metas, loaded, load, get, reset }
+  return { metas, loaded, load, get, peek, reset }
 })

@@ -181,7 +181,7 @@ function clearSubFilter() {
 <template>
   <div>
     <PageHeader :title="t('nav.items.external')" />
-    <NTabs v-model:value="tab" type="segment" size="small" animated class="m-sub-tabs">
+    <NTabs v-model:value="tab" type="segment" size="small" class="m-sub-tabs">
       <NTabPane name="subscriptions" :tab="t('ext.tabs.subscriptions')">
         <div class="pt-3">
           <ResourcePage ref="subsRef" resource="external-subscriptions" embedded :overrides="subOverrides" />

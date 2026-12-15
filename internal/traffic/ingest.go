@@ -43,11 +43,34 @@ type aggVal struct {
 	up, down, billed int64
 }
 
-// Ingest books a batch exactly once. It returns duplicate=true when the batch
-// was already processed.
+// IngestResult holds the outcome of committing a traffic batch and a Publish
+// callback that emits the resulting bus events (access.changed, traffic.billed,
+// traffic.monitor). Callers that must enqueue a protocol Ack before any
+// triggered access push (e.g. agenthub over an ordered WebSocket stream) call
+// IngestCommit, send the Ack, and then invoke Publish.
+type IngestResult struct {
+	Duplicate bool
+	Publish   func()
+}
+
+// Ingest books a batch exactly once and publishes the resulting bus events.
+// It returns duplicate=true when the batch was already processed.
 func (s *Service) Ingest(ctx context.Context, serverID string, b agentproto.TrafficBatch) (bool, error) {
+	res, err := s.IngestCommit(ctx, serverID, b)
+	if err != nil {
+		return false, err
+	}
+	if res.Publish != nil {
+		res.Publish()
+	}
+	return res.Duplicate, nil
+}
+
+// IngestCommit books a batch exactly once in the database without publishing
+// bus events yet. Call res.Publish() after sending TypeAck to the agent.
+func (s *Service) IngestCommit(ctx context.Context, serverID string, b agentproto.TrafficBatch) (IngestResult, error) {
 	if !strings.HasPrefix(b.BatchID, serverID+":") {
-		return false, ErrForeignBatch
+		return IngestResult{}, ErrForeignBatch
 	}
 	now := time.Now().UTC()
 	at := b.PeriodEnd.UTC()
@@ -182,19 +205,21 @@ func (s *Service) Ingest(ctx context.Context, serverID string, b agentproto.Traf
 		return nil
 	})
 	if err != nil {
-		return false, err
+		return IngestResult{}, err
 	}
-	if accessChanged && s.Bus != nil {
-		s.Bus.Publish("access.changed", map[string]any{"reason": "traffic", "server_id": serverID})
-	} else if limitedBilled && s.Bus != nil {
-		s.Bus.Publish("traffic.billed", map[string]any{"server_id": serverID})
+	publish := func() {
+		if accessChanged && s.Bus != nil {
+			s.Bus.Publish("access.changed", map[string]any{"reason": "traffic", "server_id": serverID})
+		} else if limitedBilled && s.Bus != nil {
+			s.Bus.Publish("traffic.billed", map[string]any{"server_id": serverID})
+		}
+		if !duplicate && s.Bus != nil && len(liveItems) > 0 {
+			lb := b
+			lb.Monitor = liveItems
+			s.Bus.Publish(MonitorTopic, liveMonitor(serverID, lb))
+		}
 	}
-	if !duplicate && s.Bus != nil && len(liveItems) > 0 {
-		lb := b
-		lb.Monitor = liveItems
-		s.Bus.Publish(MonitorTopic, liveMonitor(serverID, lb))
-	}
-	return duplicate, nil
+	return IngestResult{Duplicate: duplicate, Publish: publish}, nil
 }
 
 // MonitorTopic carries each batch's traffic-monitoring items to the live

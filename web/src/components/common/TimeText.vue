@@ -28,10 +28,10 @@ const absolute = computed(() => formatDateTime(date.value))
   <span v-if="!date" class="text-ink-3">{{ t('common.never') }}</span>
   <span v-else-if="mode === 'absolute'" class="num whitespace-nowrap">{{ absolute }}</span>
   <span v-else-if="mode === 'date'" class="num whitespace-nowrap" :title="absolute">{{ formatDate(date) }}</span>
-  <span v-else-if="mode === 'both'" class="inline-flex flex-col gap-0.5 leading-snug">
-    <span class="whitespace-nowrap">{{ relative }}</span>
-    <span class="num whitespace-nowrap text-[11.5px] text-ink-3">{{ absolute }}</span>
-  </span>
+  <div v-else-if="mode === 'both'" class="flex flex-col gap-0.5 leading-snug">
+    <div class="whitespace-nowrap">{{ relative }}</div>
+    <div class="num whitespace-nowrap text-[11.5px] text-ink-3">{{ absolute }}</div>
+  </div>
   <NTooltip v-else :delay="300">
     <template #trigger>
       <span class="cursor-default whitespace-nowrap">{{ relative }}</span>

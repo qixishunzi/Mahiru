@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, h, onMounted, reactive, ref, shallowRef, watch, type VNodeChild } from 'vue'
+import { computed, defineAsyncComponent, h, inject, onMounted, reactive, ref, shallowRef, useSlots, watch, type VNodeChild } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter, RouterLink } from 'vue-router'
 import {
@@ -15,7 +15,7 @@ import {
   type DataTableSortState,
   type DropdownOption,
 } from 'naive-ui'
-import { ClipboardCopy, Ellipsis, Link2, Plus, Search, SlidersHorizontal, Trash2, X } from '@lucide/vue'
+import { ClipboardCopy, Ellipsis, Link2, Pencil, Plus, Search, SlidersHorizontal, Trash2, X } from '@lucide/vue'
 import type { BatchResultItem, MetaField, ResourceMeta, ResourceRow } from '@/api/types'
 import { resourceApi } from '@/api/resources'
 import { useMetaStore } from '@/stores/meta'
@@ -27,6 +27,7 @@ import { confirmResourceDelete } from '@/composables/useResourceDelete'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { useViewMode } from '@/composables/useViewMode'
 import { usePolling } from '@/composables/useAsync'
+import { IN_HUB } from '@/layouts/hub'
 import PageHeader from '@/components/common/PageHeader.vue'
 import AppDialog from '@/components/common/AppDialog.vue'
 import AsyncState from '@/components/common/AsyncState.vue'
@@ -63,14 +64,16 @@ const metaStore = useMetaStore()
 const auth = useAuthStore()
 const refStore = useRefStore()
 const { isMobile } = useBreakpoint()
+const inHub = inject(IN_HUB, false)
+const slots = useSlots()
 
-const meta = shallowRef<ResourceMeta | null>(null)
+const meta = shallowRef<ResourceMeta | null>(metaStore.peek(props.resource))
 const metaError = shallowRef<unknown>(null)
 const metaMissing = ref(false)
 
 const rows = ref<ResourceRow[]>([])
 const total = ref(0)
-const loading = ref(false)
+const loading = ref(true)
 const listError = shallowRef<unknown>(null)
 const checked = ref<string[]>([])
 
@@ -574,7 +577,7 @@ function titleCell(row: ResourceRow): VNodeChild {
 
 function defaultColumnWidth(f: MetaField): number | undefined {
   if (f.type === 'bool') return 88
-  if (f.type === 'enum' || f.name === 'status' || f.name === 'state' || f.name === 'health') return 100
+  if (f.type === 'enum' || f.name === 'status' || f.name === 'state' || f.name === 'health') return 116
   if (f.type === 'int' || f.type === 'float' || f.type === 'bytes' || f.type === 'bps') return 108
   if (f.type === 'datetime') return 152
   if (f.type === 'ref') return 148
@@ -642,7 +645,7 @@ const columns = computed<DataTableColumns<ResourceRow>>(() => {
   cols.push({
     key: '__actions',
     title: '',
-    width: canEdit.value ? 108 : 56,
+    width: canEdit.value ? 112 : 58,
     fixed: isMobile.value ? undefined : 'right',
     render: (row: ResourceRow) =>
       h('div', { class: 'flex items-center justify-end gap-1' }, [
@@ -778,12 +781,16 @@ async function initLoad() {
     await Promise.all([loadMeta(), load(false, true)])
     if (!meta.value) {
       rows.value = []
+      loading.value = false
       return
     }
     readFilterUrl()
   } else {
     await loadMeta()
-    if (!meta.value) return
+    if (!meta.value) {
+      loading.value = false
+      return
+    }
     readFilterUrl()
     await load()
   }
@@ -798,9 +805,10 @@ onMounted(async () => {
 watch(
   () => props.resource,
   async () => {
-    meta.value = null
+    meta.value = metaStore.peek(props.resource)
     rows.value = []
     checked.value = []
+    loading.value = true
     await initLoad()
   },
 )
@@ -824,13 +832,19 @@ const pageTitle = computed(() => props.title ?? resourceLabel(props.resource))
 const listPath = computed(() => `/api/v1/admin/${props.resource}`)
 const forbidden = computed(() => !!meta.value && !canRead.value)
 const emptyState = computed(() => !loading.value && !listError.value && rows.value.length === 0)
+const hasHeaderActions = computed(
+  () =>
+    canCreate.value ||
+    !!slots['header-extra'] ||
+    (!!meta.value && (props.overrides?.toolbarActions ?? []).some((a) => !a.perm || auth.can(a.perm))),
+)
 
 defineExpose({ reload, openCreate, openEdit, ctx })
 </script>
 
 <template>
   <div class="flex min-w-0 flex-col">
-    <PageHeader v-if="!embedded" :title="pageTitle">
+    <PageHeader v-if="!embedded && (!inHub || hasHeaderActions)" :title="pageTitle">
       <slot name="header-extra" :ctx="ctx" />
       <template v-for="a in overrides?.toolbarActions ?? []" :key="a.key">
         <NButton
@@ -867,7 +881,7 @@ defineExpose({ reload, openCreate, openEdit, ctx })
 
     <template v-else>
       <div
-        v-if="embedded && (canCreate || overrides?.toolbarActions?.length || $slots['header-extra'])"
+        v-if="embedded && hasHeaderActions"
         class="mb-3 flex flex-wrap items-center justify-end gap-2"
       >
         <slot name="header-extra" :ctx="ctx" />
@@ -964,7 +978,7 @@ defineExpose({ reload, openCreate, openEdit, ctx })
             <template #icon><X :size="14" /></template>
             {{ t('common.clearFilters') }}
           </NButton>
-          <div class="ml-auto flex items-center gap-2">
+          <div class="ml-auto flex flex-wrap items-center gap-2">
             <template v-if="checked.length">
               <span class="text-[12.5px] text-ink-2">{{ t('common.selected', { n: checked.length }) }}</span>
               <NButton
@@ -976,6 +990,10 @@ defineExpose({ reload, openCreate, openEdit, ctx })
                 :loading="batchRunning"
                 @click="onBatch(a)"
               >
+                <template v-if="a === 'update' || a === 'delete'" #icon>
+                  <Trash2 v-if="a === 'delete'" :size="14" />
+                  <Pencil v-else :size="14" />
+                </template>
                 {{ batchLabel(a) }}
               </NButton>
             </template>
@@ -984,7 +1002,9 @@ defineExpose({ reload, openCreate, openEdit, ctx })
         </div>
 
         <AsyncState
-          :loading="loading && !rows.length"
+          :class="cardView && ((loading && !rows.length) || !!listError || emptyState) ? 'm-panel' : ''"
+          :loading="cardView || phoneList ? loading : loading && !rows.length"
+          :overlay="rows.length > 0 && (cardView || phoneList)"
           :error="listError"
           :empty="emptyState"
           :empty-hint="hasActiveFilters ? '' : undefined"

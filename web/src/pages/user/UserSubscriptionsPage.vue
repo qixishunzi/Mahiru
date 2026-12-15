@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, h, ref, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import { NButton } from 'naive-ui'
 import { BookOpen, FileCode2, Network, Plus, RotateCcw, Settings2, Trash2 } from '@lucide/vue'
 import { ucApi } from '@/api/userCenter'
@@ -18,6 +19,7 @@ import { subConfigApi } from '@/api/subconfig'
 import SubscriptionTemplateDialog from '@/components/templates/SubscriptionTemplateDialog.vue'
 
 const { t } = useI18n()
+const router = useRouter()
 const state = useAsync((s) => ucApi.subscriptions(s))
 const subs = computed(() => state.data.value ?? [])
 const canCreate = computed(() => subs.value.length < (subs.value[0]?.max ?? 10))
@@ -109,12 +111,10 @@ function onSaved() {
 <template>
   <div>
     <PageHeader :title="t('uc.subs.title')">
-      <RouterLink :to="{ name: 'user-tutorial' }">
-        <NButton secondary>
-          <template #icon><BookOpen :size="15" /></template>
-          {{ t('uc.nav.tutorial') }}
-        </NButton>
-      </RouterLink>
+      <NButton secondary @click="router.push({ name: 'user-tutorial' })">
+        <template #icon><BookOpen :size="15" /></template>
+        {{ t('uc.nav.tutorial') }}
+      </NButton>
       <NButton type="primary" :disabled="!canCreate" @click="openEdit(null)">
         <template #icon><Plus :size="15" /></template>
         {{ t('uc.subs.create') }}

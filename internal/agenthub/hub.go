@@ -22,6 +22,7 @@ import (
 	"mahiru/internal/auth"
 	"mahiru/internal/events"
 	"mahiru/internal/model"
+	"mahiru/internal/traffic"
 	"mahiru/pkg/id"
 )
 
@@ -30,9 +31,13 @@ var ErrOffline = errors.New("agent offline")
 
 // Handlers are domain callbacks wired by the panel.
 type Handlers struct {
-	Traffic     func(ctx context.Context, serverID string, b agentproto.TrafficBatch) (duplicate bool, err error)
-	StateReport func(serverID string, r agentproto.StateReport)
-	Health      func(serverID string, r agentproto.HealthReport)
+	Traffic func(ctx context.Context, serverID string, b agentproto.TrafficBatch) (duplicate bool, err error)
+	// TrafficCommit, when set, is preferred over Traffic: it commits the batch
+	// and returns a post-ack Publish callback so TypeAck is always enqueued on
+	// the agent's ordered stream before traffic.billed / access.changed fire.
+	TrafficCommit func(ctx context.Context, serverID string, b agentproto.TrafficBatch) (traffic.IngestResult, error)
+	StateReport   func(serverID string, r agentproto.StateReport)
+	Health        func(serverID string, r agentproto.HealthReport)
 	// Live receives the open user connections of servers with traffic
 	// monitoring on (流量监听 实时).
 	Live    func(serverID string, l agentproto.LiveConns)

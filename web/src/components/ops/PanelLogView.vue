@@ -38,8 +38,8 @@ const lines = computed(() => state.data.value ?? [])
 
 <template>
   <div class="m-panel overflow-hidden">
-    <div class="flex flex-wrap items-center gap-2 px-4 py-2.5">
-      <NInput v-model:value="q" size="small" clearable :placeholder="t('logs.search')" style="width: 220px">
+    <div class="flex flex-wrap items-center gap-2.5 border-b border-line px-4 py-3">
+      <NInput v-model:value="q" size="small" clearable :placeholder="t('logs.search')" class="max-w-full" style="width: 220px">
         <template #prefix><Search :size="14" class="text-ink-3" /></template>
       </NInput>
       <NSelect v-model:value="level" size="small" clearable :placeholder="t('logs.level')" :options="levelOptions" style="width: 110px" />
@@ -49,6 +49,7 @@ const lines = computed(() => state.data.value ?? [])
     <AsyncState
       :loading="state.loading.value && !state.data.value"
       :error="state.data.value ? null : state.error.value"
+      :empty="!state.loading.value && !lines.length"
       path="/api/v1/admin/logs"
       @retry="state.run"
     >

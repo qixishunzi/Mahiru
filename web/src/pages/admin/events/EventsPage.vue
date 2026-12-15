@@ -112,7 +112,7 @@ const columns = computed<DataTableColumns<AlertEvent>>(() => [
   },
   { key: 'ref', title: t('evt.ref'), width: 150, render: refCell },
   { key: 'status', title: t('evt.status'), width: 104, render: (e) => h(StatusTag, { value: e.status, field: 'alert_status' }) },
-  { key: 'count', title: t('evt.count'), width: 72, render: (e) => h('span', { class: 'num' }, String(e.count ?? 1)) },
+  { key: 'count', title: t('evt.count'), width: 88, render: (e) => h('span', { class: 'num' }, String(e.count ?? 1)) },
   { key: 'fired_at', title: t('evt.firedAt'), width: 120, render: (e) => h(TimeText, { value: e.fired_at }) },
   { key: 'resolved_at', title: t('evt.resolvedAt'), width: 120, render: (e) => h(TimeText, { value: e.resolved_at }) },
 ])
@@ -180,7 +180,7 @@ function onPageSize(s: number) {
           :loading="state.loading.value"
           :row-key="(e: AlertEvent) => e.id"
           :pagination="pagination"
-          :scroll-x="isMobile ? undefined : 880"
+          :scroll-x="isMobile ? undefined : 900"
           table-layout="fixed"
           @update:page="onPage"
           @update:page-size="onPageSize"

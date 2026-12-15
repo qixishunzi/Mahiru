@@ -53,7 +53,7 @@ function bar(first: string, last: string) {
     />
     <div v-if="!userId" class="m-panel px-4 py-12 text-center text-[13px] text-ink-3">{{ t('rpt.pickUserFirst') }}</div>
     <AsyncState v-else :loading="rep.loading.value && !d" :error="rep.error.value" @retry="rep.run">
-      <template v-if="d">
+      <div v-if="d" class="flex flex-col gap-3">
         <div class="m-panel flex min-w-0 flex-col gap-1 px-3.5 py-3">
           <span class="text-[12.5px] text-ink-3">{{ t('rpt.ips.distinct') }}</span>
           <span class="num text-[22px] font-semibold leading-tight text-ink">{{ ips.length }}</span>
@@ -78,7 +78,7 @@ function bar(first: string, last: string) {
             </li>
           </ul>
         </section>
-      </template>
+      </div>
     </AsyncState>
   </div>
 </template>

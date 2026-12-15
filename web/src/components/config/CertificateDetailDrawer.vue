@@ -84,7 +84,9 @@ async function loadKey() {
             <dd class="mono">{{ cert.ca_url || '—' }}</dd>
           </template>
           <dt>{{ t('fields.auto_renew') }}</dt>
-          <dd>{{ cert.auto_renew ? t('common.on') : t('common.off') }} · {{ t('cert.renewBefore', { n: cert.renew_before_days }) }}</dd>
+          <dd>
+            {{ cert.auto_renew ? `${t('common.on')} · ${t('cert.renewBefore', { n: cert.renew_before_days })}` : t('common.off') }}
+          </dd>
           <dt>{{ t('fields.version') }}</dt>
           <dd class="num">{{ cert.version }}</dd>
           <dt>{{ t('fields.updated_at') }}</dt>

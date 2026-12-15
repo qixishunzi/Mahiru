@@ -8,6 +8,7 @@ package access
 import (
 	"fmt"
 	"math"
+	"math/bits"
 	"regexp"
 	"sort"
 	"strings"
@@ -541,32 +542,95 @@ func ValidAutoLimits(rules []model.AutoLimitRule) (field, msg string) {
 	return "", ""
 }
 
+func ratioGreater(a, b ratio.Ratio) bool {
+	a, b = a.Norm(), b.Norm()
+	ahi, alo := bits.Mul64(a.Num, b.Den)
+	bhi, blo := bits.Mul64(b.Num, a.Den)
+	return ahi > bhi || (ahi == bhi && alo > blo)
+}
+
 // Budget converts remaining billed bytes into a raw byte budget for an agent,
 // capped by maxChunk. -1 = unlimited.
 func Budget(g *Grant, n *model.Node, u *model.User, maxChunk int64) int64 {
+	if g == nil {
+		return 0
+	}
 	if g.Unlimited {
 		return -1
 	}
-	if len(g.Entitlements) == 0 {
+	if n != nil && !n.BillingPoint {
+		return -1 // non-billing node: never billed
+	}
+	if len(g.Entitlements) == 0 || g.Remaining <= 0 {
 		return 0
 	}
-	up, down := BillingRatios(n, u, g.Entitlements[0])
-	worst := up
-	if down.Num*up.Den > up.Num*down.Den {
-		worst = down
+	entRaw := func(rem int64, e *model.UserEntitlement) (raw int64, unlimited bool) {
+		if e.Unlimited {
+			return -1, true
+		}
+		if rem <= 0 {
+			return 0, false
+		}
+		up, down := BillingRatios(n, u, e)
+		// When both directions are 0/1 (free) or only one direction is billed
+		// (e.g. TrafficMode == "up"/"down" or RatioUpNum/RatioDownNum == 0),
+		// return -1 for the combined raw (up+down) agent budget so free-direction
+		// traffic can never falsely trigger a local lockout; panel billing
+		// enforces the paid direction and pushes 0 once Remaining == 0.
+		if up.Num == 0 || down.Num == 0 {
+			return -1, true
+		}
+		worst := up
+		if ratioGreater(down, up) {
+			worst = down
+		}
+		raw = ratio.New(worst.Den, worst.Num).Apply(rem)
+		if rem <= math.MaxInt64/64 && raw > rem*64 { // guard against absurd ratios
+			raw = rem * 64
+		}
+		return raw, false
 	}
-	if worst.Num == 0 {
-		return -1 // free node: never billed
+
+	var totalRaw int64
+	if len(g.Entitlements) == 1 {
+		raw, unlim := entRaw(g.Remaining, g.Entitlements[0])
+		if unlim {
+			return -1
+		}
+		totalRaw = raw
+	} else {
+		var sumEntRem int64
+		for _, e := range g.Entitlements {
+			if e.Unlimited {
+				return -1
+			}
+			r := e.Remaining()
+			if r <= 0 {
+				continue
+			}
+			sumEntRem += r
+			raw, unlim := entRaw(r, e)
+			if unlim {
+				return -1
+			}
+			if totalRaw > math.MaxInt64-raw {
+				totalRaw = math.MaxInt64
+			} else {
+				totalRaw += raw
+			}
+		}
+		if sumEntRem == 0 {
+			raw, unlim := entRaw(g.Remaining, g.Entitlements[0])
+			if unlim {
+				return -1
+			}
+			totalRaw = raw
+		}
 	}
-	// raw = remaining / ratio (floor)
-	raw := ratio.New(worst.Den, worst.Num).Apply(g.Remaining)
-	if g.Remaining > 0 && g.Remaining <= math.MaxInt64/64 && raw > g.Remaining*64 { // guard against absurd ratios
-		raw = g.Remaining * 64
+	if maxChunk > 0 && totalRaw > maxChunk {
+		totalRaw = maxChunk
 	}
-	if maxChunk > 0 && raw > maxChunk {
-		raw = maxChunk
-	}
-	return raw
+	return totalRaw
 }
 
 // Identity returns the core identity string for a user on a node.

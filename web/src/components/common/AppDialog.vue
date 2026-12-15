@@ -61,8 +61,10 @@ function onEsc() {
 // the card body is a flex item (flex: 1), which would override a set height: `flex: none` makes it stick
 const contentStyle = computed(() =>
   props.fixedHeight
-    ? { flex: 'none', height: isMobile.value ? 'calc(100dvh - 150px)' : 'calc(100vh - 200px)', overflowY: 'auto' as const }
-    : { maxHeight: 'calc(100vh - 200px)', overflowY: 'auto' as const },
+    ? isMobile.value
+      ? 'flex: none; height: calc(100vh - 150px); height: calc(100dvh - 150px); overflow-y: auto'
+      : 'flex: none; height: calc(100vh - 200px); height: calc(100dvh - 200px); overflow-y: auto'
+    : 'max-height: calc(100vh - 200px); max-height: calc(100dvh - 200px); overflow-y: auto',
 )
 const style = computed(() => {
   const w = props.width
