@@ -49,7 +49,14 @@ func TestRolloutSteps(t *testing.T) {
 	if got := step(now.Add(20 * time.Second)); got.Healthy == nil || got.State != RolloutVerifying {
 		t.Fatalf("healthy, settling: %+v", got)
 	}
+	if rolloutSettle != 5*time.Second {
+		t.Fatalf("expected 5s rollout settle time, got %v", rolloutSettle)
+	}
 	var n int64
+	// 4s into settling (< 5s): remaining servers still wait
+	if got := step(now.Add(20*time.Second + 4*time.Second)); got.State != RolloutVerifying {
+		t.Fatalf("expected still settling at 4s, got %+v", got)
+	}
 	db.Model(&model.AgentTask{}).Where("server_id = ?", other.ID).Count(&n)
 	if n != 0 {
 		t.Fatal("the others wait for the settle time")

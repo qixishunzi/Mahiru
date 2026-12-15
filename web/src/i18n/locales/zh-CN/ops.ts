@@ -156,7 +156,7 @@ export default {
         first: '先升级这一台，确认没问题后再升级其余服务器',
         waitFirst: '等待第一台升级完成并通过检查',
         verifying: '等待 Agent 用新版本重新上线，并确认 Xray 正常运行',
-        settling: '已用新版本上线，观察 30 秒',
+        settling: '已用新版本上线，观察 5 秒',
         verified: '已用新版本上线，运行正常',
         restStarted: '第一台没问题，开始升级',
         skipped: '第一台没有通过，未升级',

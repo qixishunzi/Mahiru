@@ -156,7 +156,7 @@ export default {
         first: 'This one goes first; the others follow once it works',
         waitFirst: 'Waiting for the first server to upgrade and pass the check',
         verifying: 'Waiting for the agent to come back on the new version with Xray running',
-        settling: 'Back on the new version, watching for 30 seconds',
+        settling: 'Back on the new version, watching for 5 seconds',
         verified: 'Back on the new version and running normally',
         restStarted: 'The first server is fine: upgrading',
         skipped: 'The first server did not pass: not upgraded',

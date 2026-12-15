@@ -253,7 +253,7 @@ async function poll() {
       // a failed look is tried again on the next round
     }
   }
-  if (jobs.value.some((j) => j.phase !== 'done' && j.phase !== 'failed')) timer = setTimeout(poll, 2500)
+  if (jobs.value.some((j) => j.phase !== 'done' && j.phase !== 'failed')) timer = setTimeout(poll, 1500)
 }
 onBeforeUnmount(() => {
   if (timer) clearTimeout(timer)

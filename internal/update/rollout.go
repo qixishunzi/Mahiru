@@ -21,7 +21,7 @@ import (
 const (
 	rolloutKey = "agent_rollout"
 	// the first server must stay healthy this long before the others start
-	rolloutSettle = 30 * time.Second
+	rolloutSettle = 5 * time.Second
 	// and come back within this long after its upgrade task finished
 	rolloutVerifyTimeout = 5 * time.Minute
 	// maximum lifetime of an active rollout before auto-aborting
@@ -82,9 +82,9 @@ func (m *module) saveRollout(r *Rollout) {
 	m.d.Bus.Publish("updates.rollout", r)
 }
 
-// watchRollouts moves the rollout on every few seconds.
+// watchRollouts moves the rollout on every second while active.
 func (m *module) watchRollouts(ctx context.Context) {
-	t := time.NewTicker(5 * time.Second)
+	t := time.NewTicker(1 * time.Second)
 	defer t.Stop()
 	for {
 		select {
