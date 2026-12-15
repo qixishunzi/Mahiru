@@ -264,6 +264,7 @@ export interface Admin extends Base {
   telegram_id?: number | null
   last_login_at: ISODate | null
   last_login_ip: string
+  avatar_version?: number
   remark: string
 }
 
@@ -341,6 +342,7 @@ export interface User extends Base {
   last_login_at: ISODate | null
   last_active_at: ISODate | null
   banned_reason: string
+  avatar_version?: number
   /** Admin list only: names of the active plans, billed traffic (limit -1 = unlimited), nearest expiry. */
   plans?: string[]
   traffic_used?: number
@@ -2224,6 +2226,7 @@ export interface UserSelf {
   last_login_at: ISODate | null
   last_active_at: ISODate | null
   banned_reason: string
+  avatar_version?: number
 }
 
 export interface UserMe {

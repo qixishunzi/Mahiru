@@ -7,6 +7,7 @@ import { daysUntil, formatBytes } from '@/utils/format'
 import MeterBar from '@/components/common/MeterBar.vue'
 import StatusTag from '@/components/common/StatusTag.vue'
 import TimeText from '@/components/common/TimeText.vue'
+import AccountAvatar, { adminEntityAvatarUrl } from '@/components/common/AccountAvatar.vue'
 import { expiryText } from './userDisplay'
 import OnlinePopover from './OnlinePopover.vue'
 
@@ -18,7 +19,7 @@ defineEmits<{ open: [] }>()
 const { t } = useI18n()
 
 const u = computed(() => props.user)
-const initial = computed(() => (u.value.username || '?').slice(0, 1).toUpperCase())
+const avatarSrc = computed(() => adminEntityAvatarUrl('user', u.value.id, u.value.avatar_version))
 const plans = computed(() => u.value.plans ?? [])
 // an administrator's own account: every node, no limits
 const isAdmin = computed(() => !!u.value.admin_id)
@@ -33,7 +34,7 @@ const expiry = computed(() => expiryText(daysUntil(u.value.plan_expires_at), t))
 <template>
   <button type="button" class="m-panel flex w-full flex-col gap-3 p-4 text-left transition-colors hover:border-line-strong" @click="$emit('open')">
     <div class="flex items-start gap-3">
-      <span class="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-brand-soft text-[14px] font-semibold text-brand">{{ initial }}</span>
+      <AccountAvatar :username="u.username" :src="avatarSrc" :size="36" />
       <div class="min-w-0 flex-1">
         <div class="flex items-center justify-between gap-2">
           <span class="flex min-w-0 items-center gap-1.5">

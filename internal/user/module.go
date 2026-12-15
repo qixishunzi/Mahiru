@@ -223,6 +223,7 @@ func cascadeUser(c *crud.Ctx, tx *gorm.DB, u *model.User) error {
 	}
 	tx.Where("subject_kind = ? AND subject_id = ?", "user", u.ID).Delete(&model.UserExitBinding{})
 	tx.Where("subject_kind = ? AND subject_id = ?", auth.KindUser, u.ID).Delete(&model.Session{})
+	tx.Where("subject_kind = ? AND subject_id = ?", auth.KindUser, u.ID).Delete(&model.AccountAvatar{})
 	return nil
 }
 

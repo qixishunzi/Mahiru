@@ -33,6 +33,7 @@ import UserNodesPanel from './UserNodesPanel.vue'
 import TelegramBind from './TelegramBind.vue'
 import { sortEntitlements, summarizeEntitlements } from './entitlement'
 import AppDialog from '@/components/common/AppDialog.vue'
+import AccountAvatar, { adminEntityAvatarUrl } from '@/components/common/AccountAvatar.vue'
 
 // One user in a drawer over the user table: overview, plans (entitlements),
 // subscriptions, traffic, node credentials and settings.
@@ -249,13 +250,16 @@ const width = computed(() => (isMobile.value ? '100%' : 'min(980px, 94vw)'))
 <template>
   <AppDialog :show="show" :width="width" fixed-height @update:show="emit('update:show', $event)">
       <template #header>
-        <div v-if="u" class="flex min-w-0 flex-col gap-1">
-          <div class="flex min-w-0 flex-wrap items-center gap-2">
-            <span class="truncate text-[17px] font-semibold">{{ u.username }}</span>
-            <StatusTag :value="u.status" field="status" />
-          </div>
-          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] font-normal text-ink-3">
-            <span v-if="u.email">{{ u.email }}</span>
+        <div v-if="u" class="flex min-w-0 items-center gap-3">
+          <AccountAvatar :username="u.username" :src="adminEntityAvatarUrl('user', u.id, u.avatar_version)" :size="36" />
+          <div class="flex min-w-0 flex-col gap-1">
+            <div class="flex min-w-0 flex-wrap items-center gap-2">
+              <span class="truncate text-[17px] font-semibold">{{ u.username }}</span>
+              <StatusTag :value="u.status" field="status" />
+            </div>
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] font-normal text-ink-3">
+              <span v-if="u.email">{{ u.email }}</span>
+            </div>
           </div>
         </div>
         <span v-else>{{ t('nav.items.users') }}</span>

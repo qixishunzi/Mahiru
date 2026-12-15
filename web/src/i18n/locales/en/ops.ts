@@ -619,6 +619,7 @@ export default {
       assign: 'assign',
       agents: 'upgrade agents',
       acme_create: 'request certificate',
+      avatar: 'set avatar',
     },
     areas: {
       auth: 'Sign-in',
@@ -626,6 +627,7 @@ export default {
       settings: 'Settings',
       usercenter: 'User center',
       profile: 'Profile',
+      account: 'Account',
     },
     subtitle: 'Audit trail, sign-in records and panel runtime logs',
     tabAudit: 'Audit log',

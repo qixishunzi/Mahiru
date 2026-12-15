@@ -96,6 +96,18 @@ export const systemApi = {
   resetIcon(): Promise<{ icon_version: number }> {
     return adminApi.del('/settings/branding/icon')
   },
+  /** Administrator avatar: upload (PNG / JPEG / GIF / WebP, at most 1 MB), fetch from URL, or reset. */
+  uploadAvatar(file: File): Promise<{ avatar_version: number }> {
+    const fd = new FormData()
+    fd.append('file', file)
+    return adminApi.post('/auth/avatar', fd)
+  },
+  avatarFromUrl(url: string): Promise<{ avatar_version: number }> {
+    return adminApi.post('/auth/avatar-url', { url })
+  },
+  resetAvatar(): Promise<{ avatar_version: number }> {
+    return adminApi.del('/auth/avatar')
+  },
   site(signal?: AbortSignal): Promise<SiteSettings> {
     return adminApi.get<SiteSettings>('/settings', undefined, { signal })
   },

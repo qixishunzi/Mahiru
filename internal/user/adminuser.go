@@ -27,7 +27,7 @@ func EnsureAdminUser(db *gorm.DB, adminID string) (u *model.User, created bool, 
 		return nil, false, err
 	}
 	var a model.Admin
-	if err := db.Select("id", "username").Where("id = ?", adminID).Take(&a).Error; err != nil {
+	if err := db.Select("id", "username", "avatar_version").Where("id = ?", adminID).Take(&a).Error; err != nil {
 		return nil, false, err
 	}
 	name := a.Username
@@ -42,7 +42,7 @@ func EnsureAdminUser(db *gorm.DB, adminID string) (u *model.User, created bool, 
 			return nil, false, errors.New("no free username for the administrator's user account")
 		}
 	}
-	nu := model.User{Username: name, Status: model.StatusActive, AdminID: model.Ptr(adminID), RatioNum: 1, RatioDen: 1}
+	nu := model.User{Username: name, Status: model.StatusActive, AdminID: model.Ptr(adminID), AvatarVersion: a.AvatarVersion, RatioNum: 1, RatioDen: 1}
 	if err := db.Create(&nu).Error; err != nil {
 		// a concurrent request created it first
 		if db.Where("admin_id = ?", adminID).Take(&cur).Error == nil {

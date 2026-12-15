@@ -12,7 +12,18 @@ import {
   type DropdownOption,
   type MenuOption,
 } from 'naive-ui'
-import { Languages, LogOut, Menu as MenuIcon, Moon, PanelLeftClose, PanelLeftOpen, Sun, UserRound } from '@lucide/vue'
+import {
+  Languages,
+  LogOut,
+  Menu as MenuIcon,
+  MonitorSmartphone,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  ShieldCheck,
+  Sun,
+  UserRound,
+} from '@lucide/vue'
 import { locateRoute, visibleSections } from './nav'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
@@ -21,6 +32,7 @@ import { useBreakpoint } from '@/composables/useBreakpoint'
 import { LOCALES, type Locale } from '@/i18n'
 import { hasAny } from '@/utils/permission'
 import BrandMark from '@/components/common/BrandMark.vue'
+import AccountAvatar, { adminSelfAvatarUrl } from '@/components/common/AccountAvatar.vue'
 import AsyncState from '@/components/common/AsyncState.vue'
 
 const { t } = useI18n()
@@ -75,20 +87,25 @@ watch(
 
 const localeOptions = computed<DropdownOption[]>(() => LOCALES.map((l) => ({ key: l.value, label: l.label })))
 
+const avatarSrc = computed(() => adminSelfAvatarUrl(auth.me?.avatar_version))
+
 const userOptions = computed<DropdownOption[]>(() => [
   {
     key: 'header',
     type: 'render',
     render: () =>
-      h('div', { class: 'px-3 pb-2 pt-1.5' }, [
-        h('div', { class: 'text-[13px] font-medium text-ink' }, auth.me?.username ?? ''),
-        h('div', { class: 'text-[12px] text-ink-3' }, t('auth.roleAdmin')),
+      h('div', { class: 'flex items-center gap-2.5 px-3 pb-2 pt-1.5' }, [
+        h(AccountAvatar, { username: auth.me?.username, src: avatarSrc.value, size: 34 }),
+        h('div', { class: 'min-w-0' }, [
+          h('div', { class: 'truncate text-[13px] font-medium text-ink' }, auth.me?.username ?? ''),
+          h('div', { class: 'truncate text-[12px] text-ink-3' }, t('auth.roleAdmin')),
+        ]),
       ]),
   },
   { type: 'divider', key: 'd0' },
-  { key: 'profile', label: t('auth.profile') },
-  { key: 'totp', label: t('auth.twoFactor') },
-  { key: 'sessions', label: t('auth.sessions') },
+  { key: 'profile', label: t('auth.profile'), icon: () => h(UserRound, { size: 15 }) },
+  { key: 'totp', label: t('auth.twoFactor'), icon: () => h(ShieldCheck, { size: 15 }) },
+  { key: 'sessions', label: t('auth.sessions'), icon: () => h(MonitorSmartphone, { size: 15 }) },
   { type: 'divider', key: 'd1' },
   { key: 'logout', label: t('auth.logout'), icon: () => h(LogOut, { size: 15 }) },
 ])
@@ -189,9 +206,7 @@ async function onUser(key: string) {
           <NDropdown :options="userOptions" trigger="click" placement="bottom-end" @select="onUser">
             <NButton quaternary size="small" class="!px-2">
               <span class="flex items-center gap-2">
-                <span class="flex h-6 w-6 items-center justify-center rounded-full bg-brand-soft text-brand-ink">
-                  <UserRound :size="14" />
-                </span>
+                <AccountAvatar :username="auth.me?.username" :src="avatarSrc" :size="24" icon-fallback />
                 <span v-if="!isMobile" class="max-w-[120px] truncate text-[13px]">{{ auth.me?.username }}</span>
               </span>
             </NButton>

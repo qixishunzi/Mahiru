@@ -19,6 +19,8 @@ import AsyncState from '@/components/common/AsyncState.vue'
 import StatusTag from '@/components/common/StatusTag.vue'
 import TimeText from '@/components/common/TimeText.vue'
 import CopyText from '@/components/common/CopyText.vue'
+import AvatarPickerField from '@/components/common/AvatarPickerField.vue'
+import { adminSelfAvatarUrl } from '@/components/common/AccountAvatar.vue'
 import { stackColumns } from '@/utils/stackColumns'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 
@@ -27,6 +29,7 @@ const { isMobile } = useBreakpoint()
 const auth = useAuthStore()
 const route = useRoute()
 const me = computed(() => auth.me)
+const myAvatarSrc = computed(() => adminSelfAvatarUrl(me.value?.avatar_version))
 
 // --- password -------------------------------------------------------------
 const pw = reactive({ current: '', next: '', confirm: '' })
@@ -187,6 +190,17 @@ onMounted(async () => {
     <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
       <section class="m-panel p-5">
         <h2 class="m-0 mb-4 text-[15px] font-semibold">{{ t('auth.accountInfo') }}</h2>
+        <div v-if="me" class="mb-4 border-b border-line pb-4">
+          <AvatarPickerField
+            :username="me.username"
+            :src="myAvatarSrc"
+            :has-custom="!!me.avatar_version"
+            :upload-fn="systemApi.uploadAvatar"
+            :url-fn="systemApi.avatarFromUrl"
+            :reset-fn="systemApi.resetAvatar"
+            :reload-fn="() => auth.fetchMe(true)"
+          />
+        </div>
         <dl v-if="me" class="m-kv">
           <dt>{{ t('auth.username') }}</dt>
           <dd class="font-medium">{{ me.username }}</dd>

@@ -42,6 +42,13 @@ export const ucApi = {
   readAnnouncements: (ids?: string[]) => userApi.post<{ read: number }>('/announcements/read', { ids: ids ?? [] }),
   changePassword: (current_password: string, new_password: string) =>
     userApi.post<null>('/password', { current_password, new_password }),
+  uploadAvatar: (file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    return userApi.post<{ avatar_version: number }>('/avatar', fd)
+  },
+  avatarFromUrl: (url: string) => userApi.post<{ avatar_version: number }>('/avatar-url', { url }),
+  resetAvatar: () => userApi.del<{ avatar_version: number }>('/avatar'),
   telegramBindCode: () => userApi.post<TelegramBindCode>('/telegram/bind-code', {}),
   forwardServers: (signal?: AbortSignal) =>
     userApi.get<UserForwardServer[] | null>('/forward-servers', undefined, { signal }).then((v) => v ?? []),

@@ -14,6 +14,7 @@ import (
 	"mahiru/internal/access"
 	"mahiru/internal/audit"
 	"mahiru/internal/auth"
+	"mahiru/internal/avatar"
 	"mahiru/internal/deps"
 	"mahiru/internal/forward"
 	"mahiru/internal/httpx"
@@ -40,6 +41,10 @@ func Register(d *deps.Deps, sub *subscription.Service) {
 	u := d.User
 	u.POST("/auth/logout", httpx.Handler(m.logout))
 	u.GET("/me", httpx.Handler(m.me))
+	u.GET("/avatar", httpx.Handler(m.avatarGet))
+	u.POST("/avatar", httpx.Handler(m.avatarUpload))
+	u.POST("/avatar-url", httpx.Handler(m.avatarFromURL))
+	u.DELETE("/avatar", httpx.Handler(m.avatarReset))
 	u.POST("/password", httpx.Handler(m.password))
 	u.GET("/entitlements", httpx.Handler(m.entitlements))
 	u.GET("/nodes", httpx.Handler(m.nodes))
@@ -155,6 +160,22 @@ func (m *module) me(c *gin.Context) error {
 	}
 	httpx.OK(c, gin.H{"user": u.Self(), "csrf_token": p.CSRF, "traffic_monitor": m.monitored(u.ID)})
 	return nil
+}
+
+func (m *module) avatarGet(c *gin.Context) error {
+	return avatar.Serve(c, m.d.DB, auth.KindUser, auth.FromGin(c).ID)
+}
+
+func (m *module) avatarUpload(c *gin.Context) error {
+	return avatar.Upload(c, m.d.DB, auth.KindUser, auth.FromGin(c).ID)
+}
+
+func (m *module) avatarFromURL(c *gin.Context) error {
+	return avatar.FromURL(c, m.d.DB, auth.KindUser, auth.FromGin(c).ID)
+}
+
+func (m *module) avatarReset(c *gin.Context) error {
+	return avatar.Reset(c, m.d.DB, auth.KindUser, auth.FromGin(c).ID)
 }
 
 // monitored tells whether traffic monitoring is on for a server where this

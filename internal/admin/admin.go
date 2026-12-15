@@ -13,6 +13,7 @@ import (
 
 	"mahiru/internal/audit"
 	"mahiru/internal/auth"
+	"mahiru/internal/avatar"
 	"mahiru/internal/crud"
 	"mahiru/internal/deps"
 	"mahiru/internal/hostguard"
@@ -34,12 +35,17 @@ func Register(d *deps.Deps) {
 	a := d.Admin.Group("/auth")
 	a.POST("/logout", httpx.Handler(m.logout))
 	a.GET("/me", httpx.Handler(m.me))
+	a.GET("/avatar", httpx.Handler(m.avatarGet))
+	a.POST("/avatar", httpx.Handler(m.avatarUpload))
+	a.POST("/avatar-url", httpx.Handler(m.avatarFromURL))
+	a.DELETE("/avatar", httpx.Handler(m.avatarReset))
 	a.POST("/password", httpx.Handler(m.changePassword))
 	a.POST("/totp/setup", httpx.Handler(m.totpSetup))
 	a.POST("/totp/enable", httpx.Handler(m.totpEnable))
 	a.POST("/totp/disable", httpx.Handler(m.totpDisable))
 	a.GET("/sessions", httpx.Handler(m.sessions))
 	a.DELETE("/sessions/:id", httpx.Handler(m.revokeSession))
+	d.Admin.GET("/avatars/:kind/:id", httpx.Handler(m.avatarEntity))
 
 	d.Admin.GET("/permissions", auth.Perm("roles:read"), httpx.Handler(func(c *gin.Context) error {
 		httpx.OK(c, gin.H{"permissions": auth.AllPermissions(), "resources": auth.Resources, "special": auth.SpecialPermissions})
@@ -181,6 +187,7 @@ func Register(d *deps.Deps) {
 				return httpx.BadRequest("cannot delete the last active super administrator")
 			}
 			tx.Where("subject_kind = ? AND subject_id = ?", auth.KindAdmin, a.ID).Delete(&model.Session{})
+			tx.Where("subject_kind = ? AND subject_id = ?", auth.KindAdmin, a.ID).Delete(&model.AccountAvatar{})
 			// the administrator's own user account is switched off (its traffic history stays)
 			if err := tx.Model(&model.User{}).Where("admin_id = ?", a.ID).
 				Updates(map[string]any{"status": model.StatusDisabled, "admin_id": nil}).Error; err != nil {
@@ -457,6 +464,38 @@ func (m *module) logout(c *gin.Context) error {
 	m.d.Auth.ClearSessionCookie(c, auth.AdminCookie)
 	httpx.NoContent(c)
 	return nil
+}
+
+func (m *module) avatarGet(c *gin.Context) error {
+	return avatar.Serve(c, m.d.DB, auth.KindAdmin, auth.FromGin(c).ID)
+}
+
+func (m *module) avatarUpload(c *gin.Context) error {
+	p := auth.FromGin(c)
+	if err := requireSession(p); err != nil {
+		return err
+	}
+	return avatar.Upload(c, m.d.DB, auth.KindAdmin, p.ID)
+}
+
+func (m *module) avatarFromURL(c *gin.Context) error {
+	p := auth.FromGin(c)
+	if err := requireSession(p); err != nil {
+		return err
+	}
+	return avatar.FromURL(c, m.d.DB, auth.KindAdmin, p.ID)
+}
+
+func (m *module) avatarReset(c *gin.Context) error {
+	p := auth.FromGin(c)
+	if err := requireSession(p); err != nil {
+		return err
+	}
+	return avatar.Reset(c, m.d.DB, auth.KindAdmin, p.ID)
+}
+
+func (m *module) avatarEntity(c *gin.Context) error {
+	return avatar.ServeAdminView(c, m.d.DB)
 }
 
 func (m *module) me(c *gin.Context) error {

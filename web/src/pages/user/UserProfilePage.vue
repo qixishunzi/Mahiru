@@ -14,10 +14,13 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import StatusTag from '@/components/common/StatusTag.vue'
 import TimeText from '@/components/common/TimeText.vue'
 import CopyText from '@/components/common/CopyText.vue'
+import AvatarPickerField from '@/components/common/AvatarPickerField.vue'
+import { userSelfAvatarUrl } from '@/components/common/AccountAvatar.vue'
 
 const { t } = useI18n()
 const ua = useUserAuthStore()
 const user = computed(() => ua.user)
+const myAvatarSrc = computed(() => userSelfAvatarUrl(user.value?.avatar_version))
 
 const pw = ref({ current: '', next: '', confirm: '' })
 const pwErrors = ref<Record<string, string>>({})
@@ -65,6 +68,17 @@ const botHandle = computed(() => (bind.value?.bot_name ? `@${bind.value.bot_name
     <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <section class="m-panel p-5">
         <h2 class="m-0 mb-4 text-[15px] font-semibold">{{ t('uc.profile.account') }}</h2>
+        <div v-if="user" class="mb-4 border-b border-line pb-4">
+          <AvatarPickerField
+            :username="user.username"
+            :src="myAvatarSrc"
+            :has-custom="!!user.avatar_version"
+            :upload-fn="ucApi.uploadAvatar"
+            :url-fn="ucApi.avatarFromUrl"
+            :reset-fn="ucApi.resetAvatar"
+            :reload-fn="() => ua.fetchMe(true)"
+          />
+        </div>
         <dl v-if="user" class="m-kv">
           <dt>{{ t('auth.username') }}</dt>
           <dd class="font-medium">{{ user.username }}</dd>

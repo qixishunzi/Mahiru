@@ -618,6 +618,7 @@ export default {
       assign: '分配',
       agents: '升级 Agent',
       acme_create: '申请证书',
+      avatar: '设置头像',
     },
     areas: {
       auth: '登录',
@@ -625,6 +626,7 @@ export default {
       settings: '设置',
       usercenter: '用户中心',
       profile: '个人资料',
+      account: '账户',
     },
     subtitle: '审计记录、登录记录与面板运行日志',
     tabAudit: '审计日志',

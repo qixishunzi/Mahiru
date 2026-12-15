@@ -38,6 +38,7 @@ type Admin struct {
 	TelegramID    *int64         `gorm:"uniqueIndex" json:"telegram_id,omitempty"`
 	LastLoginAt   *time.Time     `json:"last_login_at"`
 	LastLoginIP   string         `gorm:"size:64" json:"last_login_ip"`
+	AvatarVersion int64          `json:"avatar_version"`
 	Remark        string         `gorm:"size:512" json:"remark"`
 }
 
@@ -68,14 +69,15 @@ type User struct {
 	ConnLimit    int     `json:"conn_limit"`
 	DeviceLimit  int     `json:"device_limit"`
 	// NodeLimits override every other limit on single nodes (node id -> override).
-	NodeLimits   JSON[map[string]NodeLimitOverride] `json:"node_limits"`
-	RatioNum     uint64                             `gorm:"default:1" json:"ratio_num"`
-	RatioDen     uint64                             `gorm:"default:1" json:"ratio_den"`
-	TelegramID   *int64                             `gorm:"uniqueIndex" json:"telegram_id"`
-	Remark       string                             `gorm:"size:1024" json:"remark"`
-	LastLoginAt  *time.Time                         `json:"last_login_at"`
-	LastActiveAt *time.Time                         `json:"last_active_at"`
-	BannedReason string                             `gorm:"size:255" json:"banned_reason"`
+	NodeLimits    JSON[map[string]NodeLimitOverride] `json:"node_limits"`
+	RatioNum      uint64                             `gorm:"default:1" json:"ratio_num"`
+	RatioDen      uint64                             `gorm:"default:1" json:"ratio_den"`
+	TelegramID    *int64                             `gorm:"uniqueIndex" json:"telegram_id"`
+	Remark        string                             `gorm:"size:1024" json:"remark"`
+	LastLoginAt   *time.Time                         `json:"last_login_at"`
+	LastActiveAt  *time.Time                         `json:"last_active_at"`
+	BannedReason  string                             `gorm:"size:255" json:"banned_reason"`
+	AvatarVersion int64                              `json:"avatar_version"`
 	// AdminID: the administrator this account belongs to (an administrator is
 	// also a user; internal/user/adminuser.go)
 	AdminID *string `gorm:"size:40;uniqueIndex" json:"admin_id"`
@@ -85,21 +87,35 @@ func (User) IDPrefix() string { return "usr" }
 
 // UserSelf is the account as the user center returns it.
 type UserSelf struct {
-	ID           string     `json:"id"`
-	CreatedAt    time.Time  `json:"created_at"`
-	Username     string     `json:"username"`
-	Email        *string    `json:"email"`
-	Status       string     `json:"status"`
-	TelegramID   *int64     `json:"telegram_id"`
-	LastLoginAt  *time.Time `json:"last_login_at"`
-	LastActiveAt *time.Time `json:"last_active_at"`
-	BannedReason string     `json:"banned_reason"`
+	ID            string     `json:"id"`
+	CreatedAt     time.Time  `json:"created_at"`
+	Username      string     `json:"username"`
+	Email         *string    `json:"email"`
+	Status        string     `json:"status"`
+	TelegramID    *int64     `json:"telegram_id"`
+	LastLoginAt   *time.Time `json:"last_login_at"`
+	LastActiveAt  *time.Time `json:"last_active_at"`
+	BannedReason  string     `json:"banned_reason"`
+	AvatarVersion int64      `json:"avatar_version"`
 }
 
 // Self returns the user center's view of the account.
 func (u *User) Self() UserSelf {
 	return UserSelf{ID: u.ID, CreatedAt: u.CreatedAt, Username: u.Username, Email: u.Email, Status: u.Status,
-		TelegramID: u.TelegramID, LastLoginAt: u.LastLoginAt, LastActiveAt: u.LastActiveAt, BannedReason: u.BannedReason}
+		TelegramID: u.TelegramID, LastLoginAt: u.LastLoginAt, LastActiveAt: u.LastActiveAt, BannedReason: u.BannedReason,
+		AvatarVersion: u.AvatarVersion}
+}
+
+// AccountAvatar stores the custom avatar image of an administrator or user.
+// Kept in its own table so listing users or administrators never loads image
+// bytes, while database backups (SQLite and PostgreSQL) preserve avatars.
+type AccountAvatar struct {
+	SubjectKind string    `gorm:"primaryKey;size:8" json:"subject_kind"` // admin | user
+	SubjectID   string    `gorm:"primaryKey;size:40" json:"subject_id"`
+	ContentType string    `gorm:"size:32" json:"content_type"`
+	Data        []byte    `json:"-"`
+	Version     int64     `json:"version"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // Session is a browser login session (admin or user).

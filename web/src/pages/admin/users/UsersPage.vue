@@ -2,7 +2,9 @@
 import { computed, h, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
+import { NTag } from 'naive-ui'
 import { CalendarPlus, Download, Gauge, KeyRound, PanelRightOpen, Plus, Upload } from '@lucide/vue'
+import AccountAvatar, { adminEntityAvatarUrl } from '@/components/common/AccountAvatar.vue'
 import type { ResourceRow, User, UserStats } from '@/api/types'
 import { usersApi } from '@/api/users'
 import { feedback, reportError } from '@/services/feedback'
@@ -117,6 +119,29 @@ const overrides = computed<ResourceOverrides>(() => ({
   defaultView: 'card',
   card: (r) => h(UserCard, { user: asUser(r), online: onlineOf(r.id), onOpen: () => openUser(r.id) }),
   rowLink: (r) => ({ name: 'users', query: { ...route.query, user: r.id } }),
+  columns: {
+    username: {
+      render: (r) => {
+        const u = asUser(r)
+        return h('span', { class: 'flex min-w-0 items-center gap-2' }, [
+          h(AccountAvatar, { username: u.username, src: adminEntityAvatarUrl('user', u.id, u.avatar_version), size: 24 }),
+          h(
+            'a',
+            {
+              href: '#',
+              class: 'm-link truncate font-medium',
+              onClick: (e: MouseEvent) => {
+                e.preventDefault()
+                openUser(u.id)
+              },
+            },
+            u.username,
+          ),
+          u.admin_id ? h(NTag, { size: 'tiny', bordered: false, type: 'warning' }, () => t('tmon.adminTag')) : null,
+        ])
+      },
+    },
+  },
   toolbarActions: [
     { key: 'renew', label: t('usr.renew.action'), icon: CalendarPlus, perm: 'users:write', handler: () => (renewShow.value = true) },
     { key: 'export', label: t('common.export'), icon: Download, perm: 'users:read', handler: () => exportCsv() },

@@ -27,6 +27,7 @@ import { useSystemStore } from '@/stores/system'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { LOCALES, type Locale } from '@/i18n'
 import BrandMark from '@/components/common/BrandMark.vue'
+import AccountAvatar, { userSelfAvatarUrl } from '@/components/common/AccountAvatar.vue'
 import AnnouncementBell from '@/components/user/AnnouncementBell.vue'
 
 // The user center has the administrator console's frame: a sidebar with
@@ -102,18 +103,24 @@ const activeName = computed(() => {
 })
 const pageTitle = computed(() => (route.meta.title ? t(route.meta.title as string) : ''))
 
+const avatarSrc = computed(() => userSelfAvatarUrl(ua.user?.avatar_version))
+
 const userOptions = computed<DropdownOption[]>(() => [
   {
     key: 'header',
     type: 'render',
     render: () =>
-      h('div', { class: 'px-3 pb-2 pt-1.5' }, [
-        h('div', { class: 'text-[13px] font-medium text-ink' }, ua.user?.username ?? ''),
-        ua.user?.email ? h('div', { class: 'text-[12px] text-ink-3' }, ua.user.email) : null,
+      h('div', { class: 'flex items-center gap-2.5 px-3 pb-2 pt-1.5' }, [
+        h(AccountAvatar, { username: ua.user?.username, src: avatarSrc.value, size: 34 }),
+        h('div', { class: 'min-w-0' }, [
+          h('div', { class: 'truncate text-[13px] font-medium text-ink' }, ua.user?.username ?? ''),
+          ua.user?.email ? h('div', { class: 'truncate text-[12px] text-ink-3' }, ua.user.email) : null,
+        ]),
       ]),
   },
   { type: 'divider', key: 'd0' },
-  { key: 'profile', label: t('uc.nav.profile') },
+  { key: 'profile', label: t('uc.nav.profile'), icon: () => h(UserRound, { size: 15 }) },
+  { type: 'divider', key: 'd1' },
   { key: 'logout', label: t('auth.logout'), icon: () => h(LogOut, { size: 15 }) },
 ])
 
@@ -207,9 +214,7 @@ const siteName = computed(() => system.info?.name || t('app.brand'))
           <NDropdown :options="userOptions" trigger="click" placement="bottom-end" @select="onUser">
             <NButton quaternary size="small" class="!px-2">
               <span class="flex items-center gap-2">
-                <span class="flex h-6 w-6 items-center justify-center rounded-full bg-brand-soft text-brand-ink">
-                  <UserRound :size="14" />
-                </span>
+                <AccountAvatar :username="ua.user?.username" :src="avatarSrc" :size="24" icon-fallback />
                 <span v-if="!isMobile" class="max-w-[120px] truncate text-[13px]">{{ ua.user?.username }}</span>
               </span>
             </NButton>

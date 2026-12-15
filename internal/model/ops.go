@@ -191,7 +191,7 @@ func (ResourceVersion) IDPrefix() string { return "ver" }
 // All returns every model for migration.
 func All() []any {
 	return []any{
-		&Role{}, &Admin{}, &UserGroup{}, &User{}, &UserInvite{}, &Session{}, &APIToken{}, &AuditLog{}, &LoginLog{}, &TelegramBindCode{},
+		&Role{}, &Admin{}, &UserGroup{}, &User{}, &AccountAvatar{}, &UserInvite{}, &Session{}, &APIToken{}, &AuditLog{}, &LoginLog{}, &TelegramBindCode{},
 		&ServerGroup{}, &Server{}, &ServerInterface{}, &ServerAddress{}, &ServerMetric{}, &AgentCredential{},
 		&RegistrationToken{}, &CoreInstance{}, &ConfigRevision{}, &AgentTask{}, &Deployment{},
 		&Inbound{}, &Outbound{}, &Node{}, &NodeGroup{}, &UserCredential{}, &LinkCredential{},

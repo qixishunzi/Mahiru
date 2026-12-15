@@ -8,6 +8,7 @@ import { systemApi } from '@/api/system'
 import { useAuthStore } from '@/stores/auth'
 import { useQueryParam } from '@/composables/useQueryParam'
 import PageHeader from '@/components/common/PageHeader.vue'
+import AccountAvatar, { adminEntityAvatarUrl } from '@/components/common/AccountAvatar.vue'
 import ResourcePage from '@/components/resource/ResourcePage.vue'
 import ResourceForm from '@/components/resource/ResourceForm.vue'
 import TagsInput from '@/components/resource/TagsInput.vue'
@@ -73,7 +74,12 @@ const adminOverrides = computed<ResourceOverrides>(() => ({
   columns: {
     username: {
       render: (row: ResourceRow) =>
-        h('span', { class: 'flex min-w-0 items-center gap-1.5' }, [
+        h('span', { class: 'flex min-w-0 items-center gap-2' }, [
+          h(AccountAvatar, {
+            username: String(row.username ?? ''),
+            src: adminEntityAvatarUrl('admin', row.id, typeof row.avatar_version === 'number' ? row.avatar_version : 0),
+            size: 24,
+          }),
           h(
             'a',
             {
