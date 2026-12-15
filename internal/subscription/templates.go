@@ -2,6 +2,7 @@ package subscription
 
 import (
 	"log/slog"
+	"slices"
 	"strings"
 
 	"mahiru/internal/model"
@@ -18,11 +19,13 @@ func builtinGroups() []model.ProxyGroupSpec {
 		{Name: "♻️ 自动选择", Type: "url-test", IncludeAll: true, URL: "https://www.gstatic.com/generate_204", IntervalSec: 300, Tolerance: 50},
 		{Name: "🤖 AI 服务", Type: "select", Proxies: []string{sel}, IncludeAll: true},
 		{Name: "📺 流媒体", Type: "select", Proxies: []string{sel}, IncludeAll: true},
-		// every service group also lists the nodes, so one can be picked per service
-		{Name: "🎮 游戏服务", Type: "select", Proxies: []string{"DIRECT", sel}, IncludeAll: true},
+		// every service group also lists the nodes, so one can be picked per service;
+		// Steam store/community and Microsoft overseas services (Bing, OneDrive, etc.)
+		// default to proxy while their @cn download CDNs stay DIRECT above them
+		{Name: "🎮 游戏服务", Type: "select", Proxies: []string{sel, "DIRECT"}, IncludeAll: true},
 		{Name: "💬 即时通信", Type: "select", Proxies: []string{sel, "DIRECT"}, IncludeAll: true},
 		{Name: "🌐 社交平台", Type: "select", Proxies: []string{sel, "DIRECT"}, IncludeAll: true},
-		{Name: "Ⓜ️ Microsoft", Type: "select", Proxies: []string{"DIRECT", sel}, IncludeAll: true},
+		{Name: "Ⓜ️ Microsoft", Type: "select", Proxies: []string{sel, "DIRECT"}, IncludeAll: true},
 		{Name: "🍎 Apple", Type: "select", Proxies: []string{"DIRECT", sel}, IncludeAll: true},
 		{Name: "🔍 Google", Type: "select", Proxies: []string{sel, "DIRECT"}, IncludeAll: true},
 		{Name: "🛑 广告拦截", Type: "select", Proxies: []string{"REJECT", "DIRECT"}},
@@ -31,6 +34,7 @@ func builtinGroups() []model.ProxyGroupSpec {
 }
 
 func builtinRules() []string {
+	sel := "🚀 节点选择"
 	ai := "🤖 AI 服务"
 	tv := "📺 流媒体"
 	im := "💬 即时通信"
@@ -61,7 +65,11 @@ func builtinRules() []string {
 	for _, d := range sitelists.StreamingExtra {
 		out = append(out, "DOMAIN-SUFFIX,"+d+","+tv)
 	}
-	out = append(out, "GEOSITE,steam,🎮 游戏服务", "GEOSITE,telegram,"+im)
+	out = append(out,
+		"GEOSITE,steam@cn,DIRECT",
+		"GEOSITE,steam,🎮 游戏服务",
+		"GEOSITE,telegram,"+im,
+	)
 	// Telegram's apps connect to its addresses directly, without names
 	for _, c := range sitelists.TelegramCIDRs {
 		typ := "IP-CIDR"
@@ -75,8 +83,17 @@ func builtinRules() []string {
 		"GEOSITE,twitter,🌐 社交平台",
 		"GEOSITE,facebook,🌐 社交平台",
 		"GEOSITE,instagram,🌐 社交平台",
+		// GitHub sits inside geosite:microsoft; keep it on the main proxy group
+		// even if the user later switches Microsoft to DIRECT.
+		"GEOSITE,github,"+sel,
+		// Keep all Bing hosts (www.bing.com, cn.bing.com, r.bing.com, th.bing.com)
+		// on one consistent path above microsoft@cn so search never split-brains.
+		"GEOSITE,bing,Ⓜ️ Microsoft",
+		"GEOSITE,microsoft@cn,DIRECT",
 		"GEOSITE,microsoft,Ⓜ️ Microsoft",
+		"GEOSITE,apple@cn,DIRECT",
 		"GEOSITE,apple,🍎 Apple",
+		"GEOSITE,google-play@cn,DIRECT",
 		"GEOSITE,google,🔍 Google",
 		"GEOSITE,cn,DIRECT",
 		"GEOIP,CN,DIRECT",
@@ -85,33 +102,49 @@ func builtinRules() []string {
 }
 
 func builtinDNS() map[string]any {
+	cn := []any{"https://dns.alidns.com/dns-query", "https://doh.pub/dns-query"}
+	foreign := []any{"https://1.1.1.1/dns-query", "https://dns.google/dns-query"}
 	return map[string]any{
 		"enable":        true,
 		"ipv6":          false,
+		"respect-rules": true,
 		"enhanced-mode": "fake-ip",
 		"fake-ip-range": "198.18.0.1/16",
-		"fake-ip-filter": []any{"*.lan", "+.local", "+.msftconnecttest.com", "+.msftncsi.com", "time.*.com", "ntp.*.com",
-			"+.stun.*.*", "+.stun.*.*.*", "localhost.ptlogin2.qq.com"},
+		"fake-ip-filter": []any{
+			"+.lan", "+.local", "+.msftconnecttest.com", "+.msftncsi.com",
+			"geosite:connectivity-check", "geosite:private",
+			"time.*.com", "ntp.*.com", "+.pool.ntp.org",
+			"+.stun.*.*", "+.stun.*.*.*", "localhost.ptlogin2.qq.com",
+		},
 		"default-nameserver":      []any{"223.5.5.5", "119.29.29.29"},
-		"nameserver":              []any{"https://dns.alidns.com/dns-query", "https://doh.pub/dns-query"},
-		"proxy-server-nameserver": []any{"https://dns.alidns.com/dns-query", "https://doh.pub/dns-query"},
+		"proxy-server-nameserver": cn,
+		"direct-nameserver":       cn,
+		"nameserver":              cn,
+		"fallback":                foreign,
+		"fallback-filter": map[string]any{
+			"geoip":      true,
+			"geoip-code": "CN",
+			"ipcidr":     []any{"240.0.0.0/4", "0.0.0.0/32"},
+		},
 		"nameserver-policy": map[string]any{
-			"geosite:cn,private":      []any{"https://dns.alidns.com/dns-query", "https://doh.pub/dns-query"},
-			"geosite:geolocation-!cn": []any{"https://1.1.1.1/dns-query", "https://dns.google/dns-query"},
+			"geosite:cn,private":      cn,
+			"geosite:geolocation-!cn": foreign,
 		},
 	}
 }
 
-// defaultRulesVersion counts changes to builtinRules that existing installs
-// should get (2: AI / streaming lists of the quick rules, their extra sites
-// and Telegram's address ranges).
-const defaultRulesVersion = 2
+// defaultRulesVersion counts changes to the seeded 默认分流模板 that existing
+// installs should get:
+//   - 2: AI / streaming lists of the quick rules, extra sites and Telegram CIDRs
+//   - 3: Bing / GitHub / @cn split rules, Microsoft & Game groups default to
+//     proxy, and DNS respect-rules + direct-nameserver so DIRECT never stalls
+//     on blocked overseas DoH servers
+const defaultRulesVersion = 3
 
 const defaultRulesKey = "subscription.default_rules_version"
 
-// syncDefaultTemplateRules adds the lines of builtinRules that the seeded
-// 默认分流模板 lacks, each after the builtin line before it, once per
-// defaultRulesVersion: lines an administrator added stay where they are.
+// syncDefaultTemplateRules updates the seeded 默认分流模板 once per
+// defaultRulesVersion while keeping any administrator customisations intact.
 func (s *Service) syncDefaultTemplateRules() {
 	var done int
 	_ = s.d.Settings.Get(defaultRulesKey, &done) // missing: never synced
@@ -124,16 +157,67 @@ func (s *Service) syncDefaultTemplateRules() {
 		return
 	}
 	for i := range tpls {
+		updates := map[string]any{}
 		if merged, changed := mergeRules(tpls[i].Rules.V, builtinRules()); changed {
-			if err := s.d.DB.Model(&tpls[i]).Update("rules", model.J(merged)).Error; err != nil {
+			updates["rules"] = model.J(merged)
+		}
+		if groups, changed := upgradeDefaultGroups(tpls[i].Groups.V); changed {
+			updates["groups"] = model.J(groups)
+		}
+		if dns, changed := upgradeDefaultDNS(tpls[i].DNS.V); changed {
+			updates["dns"] = model.J(dns)
+		}
+		if len(updates) > 0 {
+			if err := s.d.DB.Model(&tpls[i]).Updates(updates).Error; err != nil {
 				slog.Error("default template rules", "err", err)
 				return
 			}
+			s.gen.Add(1)
 		}
 	}
 	if err := s.d.Settings.Set(defaultRulesKey, defaultRulesVersion); err != nil {
 		slog.Error("default template rules", "err", err)
 	}
+}
+
+// upgradeDefaultGroups flips Ⓜ️ Microsoft and 🎮 游戏服务 from the old seeded
+// [DIRECT, 🚀 节点选择] default to [🚀 节点选择, DIRECT] only when still untouched.
+func upgradeDefaultGroups(have []model.ProxyGroupSpec) ([]model.ProxyGroupSpec, bool) {
+	sel := "🚀 节点选择"
+	oldDefault := []string{"DIRECT", sel}
+	out := slices.Clone(have)
+	changed := false
+	for i := range out {
+		if (out[i].Name == "Ⓜ️ Microsoft" || out[i].Name == "🎮 游戏服务") &&
+			out[i].Type == "select" && slices.Equal(out[i].Proxies, oldDefault) {
+			out[i].Proxies = []string{sel, "DIRECT"}
+			changed = true
+		}
+	}
+	return out, changed
+}
+
+// upgradeDefaultDNS upgrades the old seeded DNS map (which queried 1.1.1.1 and
+// dns.google directly without respect-rules or direct-nameserver) to the fixed
+// builtinDNS while leaving heavily customised DNS blocks untouched.
+func upgradeDefaultDNS(have map[string]any) (map[string]any, bool) {
+	if len(have) == 0 {
+		return nil, false
+	}
+	if _, ok := have["respect-rules"]; ok {
+		return nil, false
+	}
+	if _, ok := have["direct-nameserver"]; ok {
+		return nil, false
+	}
+	pol, ok := have["nameserver-policy"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	if _, hasNotCN := pol["geosite:geolocation-!cn"]; !hasNotCN {
+		return nil, false
+	}
+	return builtinDNS(), true
 }
 
 // mergeRules inserts the lines of want missing from have, each after the

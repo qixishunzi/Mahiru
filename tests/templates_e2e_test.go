@@ -82,13 +82,17 @@ func TestSubscriptionFileTemplates(t *testing.T) {
 	if !contains(g["Manual"], "lab") {
 		t.Fatalf("the node must be in the Manual group: %v", g)
 	}
-	// no region matches the node: a group a rule uses falls back to DIRECT,
-	// one only other groups list goes away (and from those lists)
-	if strings.Join(g["HongKong"], ",") != "DIRECT" {
-		t.Errorf("HongKong (used by a rule): %v", g["HongKong"])
+	// no region matches the node: empty region groups go away (and are
+	// pruned from parent groups like Global) so Global falls back to Manual
+	// rather than DIRECT or an empty region group
+	if _, ok := g["HongKong"]; ok || contains(g["Global"], "HongKong") {
+		t.Errorf("HongKong must be gone: %v / %v", g["HongKong"], g["Global"])
 	}
 	if _, ok := g["Taiwan"]; ok || contains(g["Global"], "Taiwan") {
 		t.Errorf("Taiwan must be gone: %v / %v", g["Taiwan"], g["Global"])
+	}
+	if len(g["Global"]) == 0 || g["Global"][0] == "DIRECT" {
+		t.Errorf("Global must not default to DIRECT: %v", g["Global"])
 	}
 	// sing-box has no choice: still the generator
 	var sb map[string]any

@@ -57,7 +57,9 @@ func (g *gen) singBox() ([]byte, error) {
 		doc.set("endpoints", endpoints)
 	}
 	doc.set("outbounds", outbounds)
-	doc.set("route", g.sbRoute(resolver))
+	route, emittedSets := g.sbRoute(resolver)
+	g.sbAttachDNSRules(dns, emittedSets)
+	doc.set("route", route)
 
 	if len(g.opt.Override) > 0 {
 		ov, err := parseOverride(g.opt.Override, true)
@@ -411,7 +413,8 @@ func (g *gen) sbDNS() (*omap, string) {
 	sort.Strings(keys)
 	for _, k := range keys {
 		switch k {
-		case "enable", "ipv6", "default-nameserver", "nameserver", "listen":
+		case "enable", "ipv6", "default-nameserver", "nameserver", "listen", "fallback", "nameserver-policy",
+			"proxy-server-nameserver", "direct-nameserver", "respect-rules", "fallback-filter":
 		default:
 			g.warnf("dns.%s is not translated for sing-box", k)
 		}
@@ -522,10 +525,11 @@ func parsePorts(payload string) (key string, val any, ok bool) {
 	return "", nil, false
 }
 
-func (g *gen) sbRoute(resolver string) *omap {
+func (g *gen) sbRoute(resolver string) (*omap, map[string]bool) {
 	final := "DIRECT"
 	var rules []any
 	sets := newMap()
+	emittedSets := map[string]bool{}
 	ruleSet := func(name string) (string, bool) {
 		rp, ok := g.provider(name)
 		format := map[string]string{"srs": "binary", "source": "source"}[strings.ToLower(rp.Format)]
@@ -540,12 +544,17 @@ func (g *gen) sbRoute(resolver string) *omap {
 			}
 			sets.set(tag, m)
 		}
+		emittedSets[strings.ToLower(tag)] = true
 		return tag, true
 	}
 	var last *omap
 	lastKey, lastTarget := "", ""
 	resolved := false
-	for _, r := range g.rules() {
+	parsed := g.rules()
+	if len(parsed) > 1 || (len(parsed) == 1 && parsed[0].typ != "MATCH") {
+		rules = append(rules, newMap().set("action", "sniff"))
+	}
+	for _, r := range parsed {
 		if r.typ == "MATCH" {
 			if r.target == "REJECT" || r.target == "REJECT-DROP" {
 				rules = append(rules, sbAction(newMap().set("inbound", []string{sbInbound}), r.target))
@@ -636,7 +645,93 @@ func (g *gen) sbRoute(resolver string) *omap {
 	}
 	route.set("final", final)
 	route.set("default_domain_resolver", resolver)
-	return route
+	return route, emittedSets
+}
+
+// sbAttachDNSRules routes CN/private geosite rule sets to the domestic DNS
+// server and sends remaining lookups through a proxied remote DNS server when
+// fallback / geolocation-!cn nameservers and a proxy group are available.
+func (g *gen) sbAttachDNSRules(dns *omap, emittedSets map[string]bool) {
+	if len(g.opt.DNS) == 0 || g.opt.DNS["enable"] == false || len(g.groups) == 0 {
+		return
+	}
+	// collect candidate overseas DNS servers from fallback or nameserver-policy
+	var remoteRaw []string
+	remoteRaw = append(remoteRaw, anyStrings(g.opt.DNS["fallback"])...)
+	if pol, ok := g.opt.DNS["nameserver-policy"].(map[string]any); ok {
+		remoteRaw = append(remoteRaw, anyStrings(pol["geosite:geolocation-!cn"])...)
+	}
+	if len(remoteRaw) == 0 {
+		return
+	}
+	var cnSets []string
+	for _, tag := range []string{"geosite-private", "geosite-cn"} {
+		if emittedSets[tag] {
+			cnSets = append(cnSets, tag)
+		}
+	}
+	if len(cnSets) == 0 {
+		return
+	}
+	detour := g.groups[0].name
+	if detour == "" || detour == "DIRECT" || detour == "REJECT" {
+		return
+	}
+	rawServers, _ := dns.get("servers")
+	servers, _ := rawServers.([]any)
+	localTag, _ := dns.get("final")
+	localStr, _ := localTag.(string)
+	if localStr == "" {
+		localStr = "local"
+	}
+	// find an IP-based resolver tag for remote DoH hostnames (e.g. dns.google)
+	resolver := ""
+	for _, s := range servers {
+		if sm, ok := s.(*omap); ok {
+			t, _ := sm.get("tag")
+			if ts, _ := t.(string); strings.HasPrefix(ts, "bootstrap-") {
+				resolver = ts
+				break
+			}
+		}
+	}
+	if resolver == "" {
+		resolver = localStr
+	}
+	seenAddr := map[string]bool{}
+	var remoteTag string
+	idx := 1
+	for _, raw := range remoteRaw {
+		a := strings.TrimSpace(raw)
+		if a == "" || seenAddr[a] {
+			continue
+		}
+		seenAddr[a] = true
+		tag := fmt.Sprintf("remote-%d", idx)
+		srv, needs, err := g.sbDNSServer(a, tag)
+		if err != nil {
+			continue
+		}
+		if _, hasDetour := srv.get("detour"); !hasDetour {
+			srv.set("detour", detour)
+		}
+		if needs {
+			srv.set("domain_resolver", resolver)
+		}
+		servers = append(servers, srv)
+		if remoteTag == "" {
+			remoteTag = tag
+		}
+		idx++
+	}
+	if remoteTag == "" {
+		return
+	}
+	dns.set("servers", servers)
+	dns.set("rules", []any{
+		newMap().set("rule_set", cnSets).set("server", localStr),
+	})
+	dns.set("final", remoteTag)
 }
 
 // ---------------------------------------------------------------------------

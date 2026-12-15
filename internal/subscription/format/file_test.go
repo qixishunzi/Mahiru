@@ -161,6 +161,38 @@ rules:
 	}
 }
 
+func TestClashFileTemplateDegradedGroupRemovedFromParents(t *testing.T) {
+	tpl := `
+proxy-groups:
+  - {name: Manual, type: select, proxies: [HongKong, United States, DIRECT], include-all: true}
+  - {name: Microsoft, type: select, proxies: [Manual, HongKong, United States, DIRECT]}
+  - {name: HongKong, type: url-test, include-all: true, filter: 'HK|香港'}
+  - {name: United States, type: url-test, include-all: true, filter: 'US|美国'}
+rules:
+  - DOMAIN-SUFFIX,apple.example,HongKong
+  - DOMAIN-SUFFIX,bing.com,Microsoft
+  - MATCH,Manual
+`
+	// Only a US node: HongKong is empty yet referenced by a rule, so it must
+	// stay as DIRECT for that rule while being removed from Manual / Microsoft
+	// so they never pick DIRECT by default.
+	nodes := []Node{renamed(t, "ss-aead", "🇺🇸 美国 01")}
+	out, err := GenerateFile("mihomo", []byte(tpl), nodes, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := decodeYAML(t, out.Body)
+	if got := members(t, doc, "proxy-groups", "HongKong"); strings.Join(got, ",") != "DIRECT" {
+		t.Fatalf("degraded HongKong = %v, want [DIRECT]", got)
+	}
+	if got := members(t, doc, "proxy-groups", "Manual"); len(got) == 0 || got[0] != "United States" {
+		t.Fatalf("Manual must skip degraded HongKong and default to United States, got %v", got)
+	}
+	if got := members(t, doc, "proxy-groups", "Microsoft"); strings.Contains(strings.Join(got, ","), "HongKong") {
+		t.Fatalf("Microsoft must not list degraded HongKong, got %v", got)
+	}
+}
+
 func TestClashFileTemplateRejectsAliasBomb(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("a0: &a0 [x, x, x, x, x, x, x, x, x, x]\n")

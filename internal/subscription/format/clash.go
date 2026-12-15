@@ -24,6 +24,9 @@ func (g *gen) clashYAML() ([]byte, error) {
 	if dns := g.clashDNS(); dns != nil {
 		doc.set("dns", dns)
 	}
+	if g.c.Generator == genMihomo {
+		doc.set("sniffer", clashSniffer())
+	}
 	proxies := make([]any, 0, len(g.nodes))
 	for _, n := range g.nodes {
 		proxies = append(proxies, g.clashProxy(n))
@@ -80,12 +83,78 @@ func (g *gen) clashDNS() *omap {
 	out := newMap()
 	for _, e := range src.kvs {
 		if contains(allowed, e.k) {
-			out.set(e.k, e.v)
+			v := e.v
+			if g.c.Generator == genClash {
+				switch e.k {
+				case "nameserver-policy":
+					v = filterLegacyDNSPolicy(v)
+					if v == nil {
+						continue
+					}
+				case "fake-ip-filter":
+					v = filterLegacyFakeIP(v)
+					if v == nil {
+						continue
+					}
+				}
+			}
+			out.set(e.k, v)
 		} else if e.k != "enable" { // Stash's resolver is always on
 			g.warnf("dns.%s is not supported by %s and was dropped", e.k, g.c.Name)
 		}
 	}
 	if len(out.kvs) == 0 {
+		return nil
+	}
+	return out
+}
+
+func clashSniffer() *omap {
+	return newMap().
+		set("enable", true).
+		set("force-dns-mapping", true).
+		set("parse-pure-ip", true).
+		set("override-destination", true).
+		set("sniff", newMap().
+			set("HTTP", newMap().set("ports", []any{80, "8080-8880"})).
+			set("TLS", newMap().set("ports", []any{443, 8443})).
+			set("QUIC", newMap().set("ports", []any{443, 8443}))).
+		set("skip-domain", []any{"Mijia Cloud", "dlg.io.mi.com", "+.push.apple.com"})
+}
+
+// filterLegacyDNSPolicy drops geosite: keys that legacy Clash cannot parse.
+func filterLegacyDNSPolicy(v any) any {
+	m, ok := v.(*omap)
+	if !ok {
+		return v
+	}
+	out := newMap()
+	for _, e := range m.kvs {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(e.k)), "geosite:") {
+			continue
+		}
+		out.set(e.k, e.v)
+	}
+	if len(out.kvs) == 0 {
+		return nil
+	}
+	return out
+}
+
+// filterLegacyFakeIP drops geosite: entries that legacy Clash cannot parse.
+func filterLegacyFakeIP(v any) any {
+	list, ok := v.([]any)
+	if !ok {
+		return v
+	}
+	var out []any
+	for _, item := range list {
+		if s, ok := item.(string); ok && strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), "geosite:") {
+			continue
+		}
+		out = append(out, item)
+	}
+	if len(out) == 0 {
 		return nil
 	}
 	return out

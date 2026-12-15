@@ -70,6 +70,14 @@
     ],
     "rules": [
       {
+        "domain": [
+          "c.bing.com"
+        ],
+        "action": "route",
+        "server": "fakeip",
+        "rewrite_ttl": 1
+      },
+      {
         "rule_set": [
           "Reject"
         ],
@@ -110,11 +118,6 @@
         "action": "route",
         "server": "fakeip",
         "rewrite_ttl": 1
-      },
-      {
-        "clash_mode": "Global",
-        "action": "route",
-        "server": "fakeip"
       },
       {
         "action": "evaluate",
@@ -265,6 +268,13 @@
       },
       {
         "clash_mode": "Global",
+        "action": "route",
+        "outbound": "Proxy"
+      },
+      {
+        "domain": [
+          "c.bing.com"
+        ],
         "action": "route",
         "outbound": "Proxy"
       },

@@ -1,8 +1,11 @@
 package subscription
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"mahiru/internal/model"
 	"mahiru/internal/subscription/format"
@@ -118,5 +121,404 @@ func TestSyncDefaultTemplateRules(t *testing.T) {
 	db.Take(&got, "id = ?", tpl.ID)
 	if len(got.Rules.V) != len(old) {
 		t.Fatalf("synced twice: %d lines", len(got.Rules.V))
+	}
+}
+
+func TestBuiltinTemplatesWithoutHongKong(t *testing.T) {
+	// Only US and JP nodes — no HK/SG/TW nodes at all.
+	nodes := []format.Node{builtinNodes()[1], builtinNodes()[2]}
+	checkClash := func(file string, mustNotStartWithDirect []string) {
+		t.Helper()
+		body, err := builtinFS.ReadFile("builtin/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := format.GenerateFile("mihomo", body, nodes, format.Options{})
+		if err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		var doc struct {
+			TUN struct {
+				Enable bool `yaml:"enable"`
+			} `yaml:"tun"`
+			DNS struct {
+				RespectRules     bool     `yaml:"respect-rules"`
+				DirectNameserver []string `yaml:"direct-nameserver"`
+				Fallback         []string `yaml:"fallback"`
+			} `yaml:"dns"`
+			Sniffer struct {
+				Enable              bool `yaml:"enable"`
+				OverrideDestination bool `yaml:"override-destination"`
+			} `yaml:"sniffer"`
+			ProxyGroups []struct {
+				Name    string   `yaml:"name"`
+				Proxies []string `yaml:"proxies"`
+			} `yaml:"proxy-groups"`
+			Rules []string `yaml:"rules"`
+		}
+		if err := yaml.Unmarshal(out.Body, &doc); err != nil {
+			t.Fatalf("%s invalid yaml: %v", file, err)
+		}
+		if doc.TUN.Enable {
+			t.Errorf("%s: tun.enable must default to false", file)
+		}
+		if !doc.DNS.RespectRules || len(doc.DNS.DirectNameserver) == 0 || len(doc.DNS.Fallback) == 0 {
+			t.Errorf("%s: dns missing respect-rules/direct-nameserver/fallback: %+v", file, doc.DNS)
+		}
+		byName := map[string][]string{}
+		for _, g := range doc.ProxyGroups {
+			byName[g.Name] = g.Proxies
+		}
+		for _, name := range mustNotStartWithDirect {
+			ps := byName[name]
+			if len(ps) == 0 {
+				t.Errorf("%s: group %q missing", file, name)
+				continue
+			}
+			if ps[0] == "DIRECT" || ps[0] == "HongKong" || ps[0] == "香港节点" {
+				t.Errorf("%s: group %q defaults to %q (proxies=%v)", file, name, ps[0], ps)
+			}
+		}
+		if file == "mihomo-regions.yaml" {
+			cBingIdx, rejectIdx := -1, -1
+			for i, r := range doc.Rules {
+				if r == "DOMAIN,c.bing.com,Microsoft" {
+					cBingIdx = i
+				}
+				if strings.HasPrefix(r, "RULE-SET,Reject,") && rejectIdx < 0 {
+					rejectIdx = i
+				}
+			}
+			if cBingIdx < 0 || rejectIdx < 0 || cBingIdx > rejectIdx {
+				t.Errorf("mihomo-regions.yaml: c.bing.com (%d) must precede Reject (%d)", cBingIdx, rejectIdx)
+			}
+		} else if !doc.Sniffer.Enable || !doc.Sniffer.OverrideDestination {
+			t.Errorf("%s: sniffer should be enabled with override-destination", file)
+		}
+	}
+	checkClash("mihomo-regions.yaml", []string{"Manual", "Global", "Microsoft", "Final"})
+	checkClash("mihomo-full-fakeip.yaml", []string{"选择代理", "微软服务", "Final"})
+	checkClash("mihomo-full-redirhost.yaml", []string{"选择代理", "微软服务", "Final"})
+
+	// sing-box bundled template: c.bing.com exception above Reject in both dns and route.
+	sbRaw, err := builtinFS.ReadFile("builtin/singbox.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sbOut, err := format.GenerateFile("singbox", sbRaw, nodes, format.Options{})
+	if err != nil {
+		t.Fatalf("singbox.json: %v", err)
+	}
+	var sbDoc struct {
+		DNS struct {
+			Rules []map[string]any `json:"rules"`
+		} `json:"dns"`
+		Route struct {
+			Rules []map[string]any `json:"rules"`
+		} `json:"route"`
+	}
+	if err := json.Unmarshal(sbOut.Body, &sbDoc); err != nil {
+		t.Fatalf("singbox.json invalid json: %v", err)
+	}
+	checkCBingBeforeReject := func(section string, rules []map[string]any, wantField, wantVal string) {
+		t.Helper()
+		cIdx, rIdx := -1, -1
+		for i, r := range rules {
+			if doms, ok := r["domain"].([]any); ok {
+				for _, d := range doms {
+					if d == "c.bing.com" {
+						cIdx = i
+						if got, _ := r[wantField].(string); got != wantVal {
+							t.Errorf("singbox %s c.bing.com %s = %q, want %q", section, wantField, got, wantVal)
+						}
+					}
+				}
+			}
+			if sets, ok := r["rule_set"].([]any); ok && rIdx < 0 {
+				for _, s := range sets {
+					if s == "Reject" {
+						rIdx = i
+					}
+				}
+			}
+		}
+		if cIdx < 0 || rIdx < 0 || cIdx > rIdx {
+			t.Errorf("singbox %s: c.bing.com (%d) must precede Reject (%d)", section, cIdx, rIdx)
+		}
+	}
+	checkCBingBeforeReject("dns.rules", sbDoc.DNS.Rules, "server", "fakeip")
+	checkCBingBeforeReject("route.rules", sbDoc.Route.Rules, "outbound", "Proxy")
+}
+
+func TestDefaultTemplateBingAndDNS(t *testing.T) {
+	nodes := builtinNodes()
+	allNames := make([]string, len(nodes))
+	for i, n := range nodes {
+		allNames[i] = n.Name
+	}
+	var groups []format.Group
+	for _, g := range builtinGroups() {
+		fg := format.Group{Name: g.Name, Type: g.Type, URL: g.URL, IntervalSec: g.IntervalSec, Tolerance: g.Tolerance}
+		fg.Proxies = append(fg.Proxies, g.Proxies...)
+		if g.IncludeAll {
+			fg.Proxies = append(fg.Proxies, allNames...)
+		}
+		groups = append(groups, fg)
+	}
+	opt := format.Options{
+		Groups:   groups,
+		Rules:    builtinRules(),
+		DNS:      builtinDNS(),
+		GeoRules: "https://panel.example.com/rules/",
+	}
+
+	// Render for every major client without error.
+	for _, client := range []string{"mihomo", "clash-verge", "clash", "stash", "singbox", "surge", "loon", "quanx"} {
+		out, err := format.Generate(client, nodes, opt)
+		if err != nil {
+			t.Fatalf("%s: %v", client, err)
+		}
+		if len(out.Body) == 0 {
+			t.Fatalf("%s: empty body", client)
+		}
+	}
+
+	// Mihomo: DNS, sniffer, rule order, and Microsoft/Game proxy defaults.
+	mihomoOut, _ := format.Generate("mihomo", nodes, opt)
+	var mDoc struct {
+		DNS struct {
+			RespectRules     bool     `yaml:"respect-rules"`
+			DirectNameserver []string `yaml:"direct-nameserver"`
+			Fallback         []string `yaml:"fallback"`
+		} `yaml:"dns"`
+		Sniffer struct {
+			Enable              bool `yaml:"enable"`
+			OverrideDestination bool `yaml:"override-destination"`
+		} `yaml:"sniffer"`
+		ProxyGroups []struct {
+			Name    string   `yaml:"name"`
+			Proxies []string `yaml:"proxies"`
+		} `yaml:"proxy-groups"`
+		Rules []string `yaml:"rules"`
+	}
+	if err := yaml.Unmarshal(mihomoOut.Body, &mDoc); err != nil {
+		t.Fatalf("mihomo yaml: %v", err)
+	}
+	if !mDoc.DNS.RespectRules || len(mDoc.DNS.DirectNameserver) == 0 || len(mDoc.DNS.Fallback) == 0 {
+		t.Fatalf("mihomo dns incomplete: %+v", mDoc.DNS)
+	}
+	if !mDoc.Sniffer.Enable || !mDoc.Sniffer.OverrideDestination {
+		t.Fatalf("mihomo sniffer not enabled: %+v", mDoc.Sniffer)
+	}
+	for _, g := range mDoc.ProxyGroups {
+		if (g.Name == "Ⓜ️ Microsoft" || g.Name == "🎮 游戏服务") && (len(g.Proxies) == 0 || g.Proxies[0] != "🚀 节点选择") {
+			t.Errorf("%s first proxy = %v, want 🚀 节点选择", g.Name, g.Proxies)
+		}
+	}
+	ruleIdx := func(rule string) int {
+		for i, r := range mDoc.Rules {
+			if r == rule {
+				return i
+			}
+		}
+		return -1
+	}
+	assertBefore := func(a, b string) {
+		t.Helper()
+		ia, ib := ruleIdx(a), ruleIdx(b)
+		if ia < 0 || ib < 0 || ia >= ib {
+			t.Errorf("want %q (%d) before %q (%d)", a, ia, b, ib)
+		}
+	}
+	assertBefore("GEOSITE,bing,Ⓜ️ Microsoft", "GEOSITE,microsoft@cn,DIRECT")
+	assertBefore("GEOSITE,microsoft@cn,DIRECT", "GEOSITE,microsoft,Ⓜ️ Microsoft")
+	assertBefore("GEOSITE,github,🚀 节点选择", "GEOSITE,microsoft,Ⓜ️ Microsoft")
+	assertBefore("GEOSITE,steam@cn,DIRECT", "GEOSITE,steam,🎮 游戏服务")
+	assertBefore("GEOSITE,apple@cn,DIRECT", "GEOSITE,apple,🍎 Apple")
+
+	// Legacy Clash: no geosite: entries leaked into dns.nameserver-policy or dns.fake-ip-filter.
+	clashOut, _ := format.Generate("clash", nodes, opt)
+	var cDoc struct {
+		DNS struct {
+			FakeIPFilter     []string       `yaml:"fake-ip-filter"`
+			NameserverPolicy map[string]any `yaml:"nameserver-policy"`
+		} `yaml:"dns"`
+	}
+	if err := yaml.Unmarshal(clashOut.Body, &cDoc); err != nil {
+		t.Fatalf("clash yaml: %v", err)
+	}
+	for _, f := range cDoc.DNS.FakeIPFilter {
+		if strings.HasPrefix(strings.ToLower(f), "geosite:") {
+			t.Errorf("legacy clash dns.fake-ip-filter kept geosite entry %q", f)
+		}
+	}
+	for k := range cDoc.DNS.NameserverPolicy {
+		if strings.HasPrefix(strings.ToLower(k), "geosite:") {
+			t.Errorf("legacy clash dns.nameserver-policy kept geosite key %q", k)
+		}
+	}
+
+	// sing-box: sniff rule first, domestic vs proxied remote DNS split.
+	sbOut, _ := format.Generate("singbox", nodes, opt)
+	var sbDoc struct {
+		DNS struct {
+			Servers []map[string]any `json:"servers"`
+			Rules   []map[string]any `json:"rules"`
+			Final   string           `json:"final"`
+		} `json:"dns"`
+		Route struct {
+			Rules []map[string]any `json:"rules"`
+		} `json:"route"`
+	}
+	if err := json.Unmarshal(sbOut.Body, &sbDoc); err != nil {
+		t.Fatalf("singbox json: %v", err)
+	}
+	if len(sbDoc.Route.Rules) == 0 || sbDoc.Route.Rules[0]["action"] != "sniff" {
+		t.Errorf("singbox route.rules[0] = %v, want sniff", sbDoc.Route.Rules)
+	}
+	if sbDoc.DNS.Final != "remote-1" {
+		t.Errorf("singbox dns.final = %q, want remote-1", sbDoc.DNS.Final)
+	}
+	hasProxiedRemote := false
+	for _, srv := range sbDoc.DNS.Servers {
+		if srv["tag"] == "remote-1" && srv["detour"] == "🚀 节点选择" {
+			hasProxiedRemote = true
+		}
+	}
+	if !hasProxiedRemote {
+		t.Errorf("singbox missing remote-1 DNS server with detour 🚀 节点选择: %+v", sbDoc.DNS.Servers)
+	}
+	if len(sbDoc.DNS.Rules) == 0 || sbDoc.DNS.Rules[0]["server"] != "dns-1" {
+		t.Errorf("singbox dns.rules = %+v, want domestic rule targeting dns-1", sbDoc.DNS.Rules)
+	}
+}
+
+func TestSyncDefaultTemplateUpgradesGroupsAndDNS(t *testing.T) {
+	s := testService(t)
+	db := s.d.DB
+	oldGroups := []model.ProxyGroupSpec{
+		{Name: "🚀 节点选择", Type: "select", Proxies: []string{"♻️ 自动选择", "DIRECT"}, IncludeAll: true},
+		{Name: "🎮 游戏服务", Type: "select", Proxies: []string{"DIRECT", "🚀 节点选择"}, IncludeAll: true},
+		{Name: "Ⓜ️ Microsoft", Type: "select", Proxies: []string{"DIRECT", "🚀 节点选择"}, IncludeAll: true},
+		{Name: "🍎 Apple", Type: "select", Proxies: []string{"DIRECT", "🚀 节点选择"}, IncludeAll: true},
+		{Name: "自定义分组", Type: "select", Proxies: []string{"DIRECT"}, IncludeAll: false},
+	}
+	oldDNS := map[string]any{
+		"enable":             true,
+		"enhanced-mode":      "fake-ip",
+		"default-nameserver": []any{"223.5.5.5", "119.29.29.29"},
+		"nameserver":         []any{"https://dns.alidns.com/dns-query"},
+		"nameserver-policy": map[string]any{
+			"geosite:cn,private":      []any{"https://dns.alidns.com/dns-query"},
+			"geosite:geolocation-!cn": []any{"https://1.1.1.1/dns-query", "https://dns.google/dns-query"},
+		},
+	}
+	tpl := model.SubscriptionTemplate{
+		Name: "默认分流模板", Kind: model.TemplateRules, Client: "any", Scope: "global",
+		Groups: model.J(oldGroups),
+		Rules:  model.J([]string{"GEOSITE,private,DIRECT", "GEOSITE,microsoft,Ⓜ️ Microsoft", "MATCH,🐟 漏网之鱼"}),
+		DNS:    model.J(oldDNS),
+	}
+	if err := db.Create(&tpl).Error; err != nil {
+		t.Fatal(err)
+	}
+	s.syncDefaultTemplateRules()
+
+	var got model.SubscriptionTemplate
+	db.Take(&got, "id = ?", tpl.ID)
+	for _, g := range got.Groups.V {
+		switch g.Name {
+		case "🎮 游戏服务", "Ⓜ️ Microsoft":
+			if len(g.Proxies) < 2 || g.Proxies[0] != "🚀 节点选择" || g.Proxies[1] != "DIRECT" {
+				t.Errorf("%s not upgraded: %v", g.Name, g.Proxies)
+			}
+		case "🍎 Apple":
+			if len(g.Proxies) < 2 || g.Proxies[0] != "DIRECT" {
+				t.Errorf("Apple changed unexpectedly: %v", g.Proxies)
+			}
+		case "自定义分组":
+			if len(g.Proxies) != 1 || g.Proxies[0] != "DIRECT" {
+				t.Errorf("custom group changed: %v", g.Proxies)
+			}
+		}
+	}
+	if got.DNS.V["respect-rules"] != true {
+		t.Errorf("DNS respect-rules not upgraded: %+v", got.DNS.V)
+	}
+	if _, ok := got.DNS.V["direct-nameserver"]; !ok {
+		t.Errorf("DNS direct-nameserver missing: %+v", got.DNS.V)
+	}
+	joined := strings.Join(got.Rules.V, "\n")
+	for _, want := range []string{"GEOSITE,bing,Ⓜ️ Microsoft", "GEOSITE,github,🚀 节点选择", "GEOSITE,steam@cn,DIRECT"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("upgraded rules missing %q", want)
+		}
+	}
+
+	// Custom DNS (without the old seeded geosite:geolocation-!cn policy) must not be overwritten.
+	customDNS := map[string]any{"enable": true, "nameserver": []any{"10.0.0.1"}}
+	if _, changed := upgradeDefaultDNS(customDNS); changed {
+		t.Fatal("custom DNS must not be overwritten")
+	}
+}
+
+func TestSyncBuiltinTemplatesUpdatesUneditedOnly(t *testing.T) {
+	s := testService(t)
+	db := s.d.DB
+	list, err := builtinTemplates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seeded := make([]string, 0, len(list))
+	for _, b := range list {
+		seeded = append(seeded, b.Key)
+	}
+	if err := s.d.Settings.Set(builtinSeededKey, seeded); err != nil {
+		t.Fatal(err)
+	}
+	// 1) version == 1 stale bundled row -> should refresh.
+	v1Row := model.SubscriptionTemplate{
+		Name: "regions", Kind: model.TemplateFile, Format: format.FileClash, Client: "any", Scope: "global",
+		Builtin: "repcz-mihomo-regions", Content: tinyClash, Version: 1,
+	}
+	// 2) version == 2 edited content -> must stay untouched.
+	customContent := tinyClash + "# admin customisation\n"
+	customRow := model.SubscriptionTemplate{
+		Name: "fakeip-custom", Kind: model.TemplateFile, Format: format.FileClash, Client: "any", Scope: "global",
+		Builtin: "powerfullz-mihomo-fakeip", Content: customContent, Version: 2,
+	}
+	// 3) version == 2 whose content matches a v1 hash (metadata-only toggle, e.g. is_default) -> should refresh.
+	// Temporarily register a synthetic v1 hash for repcz-surge so the test is self-contained.
+	origSurgeHash := builtinV1Hashes["repcz-surge"]
+	v1SurgeContent := "[General]\n[Proxy]\n[Proxy Group]\nProxy = select, DIRECT\n[Rule]\nFINAL,Proxy\n"
+	builtinV1Hashes["repcz-surge"] = hashNormalized(v1SurgeContent)
+	t.Cleanup(func() { builtinV1Hashes["repcz-surge"] = origSurgeHash })
+	metaToggledRow := model.SubscriptionTemplate{
+		Name: "surge-default", Kind: model.TemplateFile, Format: format.FileSurge, Client: "any", Scope: "global",
+		Builtin: "repcz-surge", Content: v1SurgeContent, IsDefault: true, Version: 2,
+	}
+	for _, row := range []*model.SubscriptionTemplate{&v1Row, &customRow, &metaToggledRow} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s.seedBuiltinTemplates()
+
+	var gotV1, gotCustom, gotMeta model.SubscriptionTemplate
+	db.Take(&gotV1, "id = ?", v1Row.ID)
+	db.Take(&gotCustom, "id = ?", customRow.ID)
+	db.Take(&gotMeta, "id = ?", metaToggledRow.ID)
+
+	wantRegions, _ := builtinFS.ReadFile("builtin/mihomo-regions.yaml")
+	if gotV1.Content != string(wantRegions) {
+		t.Errorf("version==1 bundled template was not refreshed")
+	}
+	if gotCustom.Content != customContent {
+		t.Errorf("customised version==2 bundled template was overwritten")
+	}
+	wantSurge, _ := builtinFS.ReadFile("builtin/surge.conf")
+	if gotMeta.Content != string(wantSurge) {
+		t.Errorf("metadata-only toggled bundled template (matching v1 hash) was not refreshed")
 	}
 }

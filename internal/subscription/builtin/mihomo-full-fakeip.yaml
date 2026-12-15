@@ -479,15 +479,17 @@ rule-providers:
     path: ./ruleset/GFWList.yaml
 rules:
   - AND,((DST-PORT,443),(NETWORK,UDP)),REJECT
+  - GEOSITE,private,DIRECT
   - GEOIP,private,DIRECT,no-resolve
   - RULE-SET,SogouInput,搜狗输入法
   - DOMAIN-SUFFIX,truthsocial.com,Truth Social
+  - GEOSITE,category-ai-!cn,AI服务
+  - GEOSITE,bing,微软服务
   - RULE-SET,StaticResources,静态资源
   - RULE-SET,CDNResources,静态资源
   - RULE-SET,AdditionalCDNResources,静态资源
   - GEOSITE,category-cryptocurrency,加密货币
   - GEOSITE,category-finance,金融服务
-  - GEOSITE,category-ai-!cn,AI服务
   - GEOSITE,bilibili,哔哩哔哩
   - GEOSITE,youtube,Youtube
   - GEOSITE,telegram,Telegram
@@ -505,12 +507,15 @@ rules:
   - RULE-SET,EHentai,E-Hentai
   - RULE-SET,TikTok,TikTok
   - RULE-SET,SteamFix,DIRECT
+  - GEOSITE,steam@cn,DIRECT
   - GEOSITE,google-play@cn,DIRECT
+  - GEOSITE,apple@cn,DIRECT
   - GEOSITE,microsoft@cn,DIRECT
   - GEOSITE,apple,苹果服务
   - GEOSITE,microsoft,微软服务
   - GEOSITE,google,谷歌服务
   - RULE-SET,GFWList,选择代理
+  - GEOSITE,cn,DIRECT
   - GEOIP,cn,DIRECT
   - MATCH,Final
 sniffer:
@@ -528,9 +533,10 @@ sniffer:
       ports:
         - 443
         - 8443
-  override-destination: false
+  override-destination: true
   enable: true
-  force-dns-mapping: false
+  force-dns-mapping: true
+  parse-pure-ip: true
   skip-domain:
     - Mijia Cloud
     - dlg.io.mi.com
@@ -538,23 +544,44 @@ sniffer:
 dns:
   enable: true
   ipv6: false
-  prefer-h3: true
+  respect-rules: true
   enhanced-mode: fake-ip
-  nameserver:
-    - system
+  fake-ip-range: 198.18.0.1/16
+  default-nameserver:
     - 223.5.5.5
     - 119.29.29.29
-    - 180.184.1.1
+  proxy-server-nameserver:
+    - https://dns.alidns.com/dns-query
+    - https://doh.pub/dns-query
+  direct-nameserver:
+    - https://dns.alidns.com/dns-query
+    - https://doh.pub/dns-query
+  nameserver:
+    - https://dns.alidns.com/dns-query
+    - https://doh.pub/dns-query
   fallback:
-    - quic://dns0.eu
-    - https://dns.cloudflare.com/dns-query
-    - https://dns.sb/dns-query
-    - tcp://208.67.222.222
-    - tcp://8.26.56.2
+    - https://1.1.1.1/dns-query
+    - https://dns.google/dns-query
+  fallback-filter:
+    geoip: true
+    geoip-code: CN
+    ipcidr:
+      - 240.0.0.0/4
+      - 0.0.0.0/32
+  nameserver-policy:
+    "geosite:cn,private":
+      - https://dns.alidns.com/dns-query
+      - https://doh.pub/dns-query
+    "geosite:geolocation-!cn":
+      - https://1.1.1.1/dns-query
+      - https://dns.google/dns-query
   fake-ip-filter:
     - geosite:connectivity-check
+    - geosite:private
+    - "+.lan"
+    - "+.local"
     - Mijia Cloud
-    - dig.io.mi.com
+    - dlg.io.mi.com
     - localhost.ptlogin2.qq.com
     - "*.icloud.com"
     - "*.stun.*.*"
@@ -612,7 +639,6 @@ dns:
     - dl.stream.qqmusic.qq.com
     - aqqmusic.tc.qq.com
     - amobile.music.tc.qq.com
-    - localhost.ptlogin2.qq.com
     - "*.msftconnecttest.com"
     - "*.msftncsi.com"
     - "*.xiami.com"

@@ -1,7 +1,9 @@
 package subscription
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -233,12 +235,38 @@ func builtinTemplates() ([]builtinTemplate, error) {
 	return list, json.Unmarshal(raw, &list)
 }
 
-const builtinSeededKey = "subscription.builtin_templates"
+const (
+	builtinSeededKey           = "subscription.builtin_templates"
+	builtinTemplatesVersionKey = "subscription.builtin_templates_version"
+	// builtinTemplatesVersion counts updates to bundled templates that should
+	// refresh untouched rows in existing installs.
+	builtinTemplatesVersion = 2
+)
+
+// builtinV1Hashes are the LF-normalised SHA-256 digests of the original v1
+// bundled templates. Checking these in addition to version == 1 ensures a
+// template whose metadata (e.g. is_default or user_visible) was toggled
+// without editing its content still receives bundled bugfixes.
+var builtinV1Hashes = map[string]string{
+	"repcz-mihomo-regions":        "3d26fd05a8479c71bcf9fef0ff8ca25a8e1758c55177a39a038fdf5ca00bcb6e",
+	"powerfullz-mihomo-redirhost": "26e50b02bab06ecedb05c467b8d5b613cda396e50c326436933f25594c02c771",
+	"powerfullz-mihomo-fakeip":    "70340a31a7a9bd16787e2dbfaf4641e759e6e51eb137e9253b571b614e7b935d",
+	"repcz-singbox":               "1a2a5e1f812371b2f2af580a8b1da2febe2e92d9bce742a212e28a0b7fb33319",
+	"repcz-surge":                 "f7ffb9db33e54cd548e7234bf40bf6a7191ac528691339dd81447b2746279351",
+	"repcz-loon":                  "6401375011cdc38a4890df4c35b9b4647c125676e6b934a7f7073ae9f33306b4",
+	"repcz-quanx":                 "2efc0aa80c6903306cf03295e2890b41736bd9f579d910d1a8c5e61967db8716",
+}
+
+func hashNormalized(s string) string {
+	h := sha256.Sum256([]byte(strings.ReplaceAll(s, "\r\n", "\n")))
+	return hex.EncodeToString(h[:])
+}
 
 // seedBuiltinTemplates adds the bundled templates once each: a template the
 // administrator deleted does not come back. They are offered to users but
 // are nobody's default: subscriptions keep what they had until an
-// administrator picks a default.
+// administrator picks a default. Unedited (version == 1) bundled templates
+// also receive bugfix refreshes once per builtinTemplatesVersion.
 func (s *Service) seedBuiltinTemplates() {
 	list, err := builtinTemplates()
 	if err != nil {
@@ -277,6 +305,48 @@ func (s *Service) seedBuiltinTemplates() {
 		if err := s.d.Settings.Set(builtinSeededKey, seeded); err != nil {
 			slog.Error("bundled templates", "err", err)
 		}
+	}
+	var curVer int
+	_ = s.d.Settings.Get(builtinTemplatesVersionKey, &curVer)
+	if curVer >= builtinTemplatesVersion {
+		return
+	}
+	refreshed := false
+	for _, b := range list {
+		body, err := builtinFS.ReadFile("builtin/" + b.File)
+		if err == nil {
+			err = format.ValidateFile(b.Format, body)
+		}
+		if err != nil {
+			slog.Error("bundled template refresh", "key", b.Key, "err", err)
+			continue
+		}
+		var rows []model.SubscriptionTemplate
+		if err := s.d.DB.Where("builtin = ? AND owner_user_id IS NULL", b.Key).Find(&rows).Error; err != nil {
+			slog.Error("bundled template refresh", "key", b.Key, "err", err)
+			return
+		}
+		v1Hash := builtinV1Hashes[b.Key]
+		next := string(body)
+		for _, row := range rows {
+			if row.Content == next {
+				continue
+			}
+			if row.Version != 1 && (v1Hash == "" || hashNormalized(row.Content) != v1Hash) {
+				continue
+			}
+			if err := s.d.DB.Model(&model.SubscriptionTemplate{}).Where("id = ?", row.ID).Update("content", next).Error; err != nil {
+				slog.Error("bundled template refresh", "key", b.Key, "err", err)
+				return
+			}
+			refreshed = true
+		}
+	}
+	if refreshed {
+		s.gen.Add(1)
+	}
+	if err := s.d.Settings.Set(builtinTemplatesVersionKey, builtinTemplatesVersion); err != nil {
+		slog.Error("bundled templates version", "err", err)
 	}
 }
 

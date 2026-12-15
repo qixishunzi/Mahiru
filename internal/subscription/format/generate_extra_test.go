@@ -306,18 +306,19 @@ func TestSingBoxRulesAndDNS(t *testing.T) {
 	doc := decodeJSON(t, out.Body)
 	expectFields(t, "singbox", doc, map[string]any{
 		"route.final": "Proxy", "route.default_domain_resolver": "bootstrap-1",
-		"route.rules.0.domain": []string{"api.example.com"}, "route.rules.0.outbound": "Proxy", "route.rules.0.action": "route",
-		"route.rules.1.domain_suffix":  []string{"example.org", "example.net"},
-		"route.rules.2.domain_keyword": []string{"tracker"}, "route.rules.2.action": "reject", "route.rules.2.outbound": nil,
-		"route.rules.3.domain_regex": []string{`^ads[0-9]+\.example\.com$`}, "route.rules.3.method": "drop",
-		"route.rules.4.rule_set": []string{"geosite-cn"}, "route.rules.4.outbound": "DIRECT",
-		"route.rules.5.ip_is_private": true,
-		"route.rules.6.ip_cidr":       []string{"10.0.0.0/8"},
-		"route.rules.7.action":        "resolve", "route.rules.7.inbound": []string{"mixed-in"},
-		"route.rules.8.rule_set": []string{"geoip-cn"},
-		"route.rules.9.port":     []int{22}, "route.rules.10.port_range": []string{"6000:7000"},
-		"route.rules.11.network": []string{"udp"}, "route.rules.12.source_ip_cidr": []string{"192.168.1.0/24"},
-		"route.rules.13":       nil,
+		"route.rules.0.action": "sniff",
+		"route.rules.1.domain": []string{"api.example.com"}, "route.rules.1.outbound": "Proxy", "route.rules.1.action": "route",
+		"route.rules.2.domain_suffix":  []string{"example.org", "example.net"},
+		"route.rules.3.domain_keyword": []string{"tracker"}, "route.rules.3.action": "reject", "route.rules.3.outbound": nil,
+		"route.rules.4.domain_regex": []string{`^ads[0-9]+\.example\.com$`}, "route.rules.4.method": "drop",
+		"route.rules.5.rule_set": []string{"geosite-cn"}, "route.rules.5.outbound": "DIRECT",
+		"route.rules.6.ip_is_private": true,
+		"route.rules.7.ip_cidr":       []string{"10.0.0.0/8"},
+		"route.rules.8.action":        "resolve", "route.rules.8.inbound": []string{"mixed-in"},
+		"route.rules.9.rule_set": []string{"geoip-cn"},
+		"route.rules.10.port":    []int{22}, "route.rules.11.port_range": []string{"6000:7000"},
+		"route.rules.12.network": []string{"udp"}, "route.rules.13.source_ip_cidr": []string{"192.168.1.0/24"},
+		"route.rules.14":       nil,
 		"route.rule_set.0.tag": "geosite-cn", "route.rule_set.0.format": "binary", "route.rule_set.0.update_interval": "86400s",
 		"route.rule_set.1.tag": "geoip-cn", "route.rule_set.2": nil,
 		"dns.servers.0.type": "udp", "dns.servers.0.tag": "bootstrap-1", "dns.servers.0.server": "223.5.5.5",
@@ -356,8 +357,8 @@ func TestSingBoxRulesAndDNS(t *testing.T) {
 	// MATCH to REJECT becomes a catch-all reject rule; sing-box final stays DIRECT.
 	opt.Rules = []string{"DOMAIN,ok.example.com,Proxy", "MATCH,REJECT"}
 	doc = decodeJSON(t, mustGenerate(t, "singbox", nodes, opt).Body)
-	expectFields(t, "singbox", doc, map[string]any{"route.final": "DIRECT", "route.rules.1.action": "reject",
-		"route.rules.1.inbound": []string{"mixed-in"}})
+	expectFields(t, "singbox", doc, map[string]any{"route.final": "DIRECT", "route.rules.0.action": "sniff",
+		"route.rules.2.action": "reject", "route.rules.2.inbound": []string{"mixed-in"}})
 }
 
 func TestSurgeManagedConfigAndDNS(t *testing.T) {

@@ -535,6 +535,7 @@ func (g *gen) clashFile(src []byte) ([]byte, error) {
 		}
 	}
 	alive := map[string]bool{}
+	degraded := map[string]bool{}
 	for _, gr := range groups {
 		alive[gr.name] = true
 	}
@@ -545,7 +546,19 @@ func (g *gen) clashFile(src []byte) ([]byte, error) {
 				continue
 			}
 			if referenced[gr.name] {
+				// Keep the group as DIRECT only so rules targeting it stay valid,
+				// and drop it from outer groups so Manual / Global / Final never
+				// pick a degraded empty region group as their default.
 				gr.proxies = []string{"DIRECT"}
+				if !degraded[gr.name] {
+					degraded[gr.name] = true
+					changed = true
+					for _, o := range groups {
+						if o.name != gr.name {
+							o.proxies = without(o.proxies, gr.name)
+						}
+					}
+				}
 				continue
 			}
 			alive[gr.name] = false
