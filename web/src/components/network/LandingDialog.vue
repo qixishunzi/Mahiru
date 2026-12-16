@@ -13,7 +13,7 @@ import RefLink from '@/components/common/RefLink.vue'
 // "一键落地": creates (or reuses) an inbound on the landing server, an isolated
 // internal link credential and an outbound pointing to it (POST /outbounds/landing).
 
-const props = defineProps<{ show: boolean }>()
+const props = defineProps<{ show: boolean; serverId?: string | null }>()
 const emit = defineEmits<{ 'update:show': [boolean]; created: [Outbound] }>()
 const { t } = useI18n()
 
@@ -34,7 +34,7 @@ watch(
   (s) => {
     if (!s) return
     name.value = ''
-    entry.value = null
+    entry.value = props.serverId ?? null
     landing.value = null
     mode.value = 'auto'
     protocol.value = ''
@@ -44,6 +44,7 @@ watch(
     fieldErrors.value = {}
     result.value = null
   },
+  { immediate: true },
 )
 
 watch(landing, () => {

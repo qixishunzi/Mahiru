@@ -22,10 +22,10 @@ interface Form {
   reset: ResetPolicy
   remark: string
   on: { up: boolean; down: boolean; device: boolean; conn: boolean; nodes: boolean; ratio: boolean }
-  up: number
-  down: number
-  device: number
-  conn: number
+  up: number | null
+  down: number | null
+  device: number | null
+  conn: number | null
   nodes: string[]
   ratio: { num: number; den: number }
 }
@@ -48,14 +48,14 @@ watch(
         device: o.device_limit !== undefined && o.device_limit !== null,
         conn: o.conn_limit !== undefined && o.conn_limit !== null,
         nodes: !!o.node_ids?.length,
-        ratio: !!o.ratio_num && !!o.ratio_den,
+        ratio: (o.ratio_den ?? 0) > 0,
       },
       up: o.speed_up_bps ?? 0,
       down: o.speed_down_bps ?? 0,
       device: o.device_limit ?? 0,
       conn: o.conn_limit ?? 0,
       nodes: [...(o.node_ids ?? [])],
-      ratio: { num: o.ratio_num || 1, den: o.ratio_den || 1 },
+      ratio: { num: (o.ratio_den ?? 0) > 0 ? (o.ratio_num ?? 1) : 1, den: o.ratio_den || 1 },
     }
   },
   { immediate: true },
@@ -65,10 +65,10 @@ async function submit() {
   const f = form.value
   if (!f) return
   const overrides: EntitlementOverrides = {}
-  if (f.on.up) overrides.speed_up_bps = f.up
-  if (f.on.down) overrides.speed_down_bps = f.down
-  if (f.on.device) overrides.device_limit = f.device
-  if (f.on.conn) overrides.conn_limit = f.conn
+  if (f.on.up) overrides.speed_up_bps = f.up ?? 0
+  if (f.on.down) overrides.speed_down_bps = f.down ?? 0
+  if (f.on.device) overrides.device_limit = f.device ?? 0
+  if (f.on.conn) overrides.conn_limit = f.conn ?? 0
   if (f.on.nodes && f.nodes.length) overrides.node_ids = f.nodes
   if (f.on.ratio) {
     overrides.ratio_num = f.ratio.num
@@ -114,18 +114,22 @@ async function submit() {
           <div class="flex flex-wrap items-center gap-3 px-3 py-2">
             <NCheckbox v-model:checked="form.on.up" class="w-40">{{ t('fields.speed_up_bps') }}</NCheckbox>
             <div class="min-w-[200px] flex-1"><UnitInput v-model="form.up" kind="rate" :disabled="!form.on.up" size="small" /></div>
+            <span v-if="form.on.up" class="w-full text-[11.5px] text-ink-3 sm:pl-[172px]">{{ t('ent.zeroUnlimited') }}</span>
           </div>
           <div class="flex flex-wrap items-center gap-3 px-3 py-2">
             <NCheckbox v-model:checked="form.on.down" class="w-40">{{ t('fields.speed_down_bps') }}</NCheckbox>
             <div class="min-w-[200px] flex-1"><UnitInput v-model="form.down" kind="rate" :disabled="!form.on.down" size="small" /></div>
+            <span v-if="form.on.down" class="w-full text-[11.5px] text-ink-3 sm:pl-[172px]">{{ t('ent.zeroUnlimited') }}</span>
           </div>
           <div class="flex flex-wrap items-center gap-3 px-3 py-2">
             <NCheckbox v-model:checked="form.on.device" class="w-40">{{ t('fields.device_limit') }}</NCheckbox>
             <NInputNumber v-model:value="form.device" :min="0" :precision="0" size="small" :disabled="!form.on.device" style="width: 140px" />
+            <span v-if="form.on.device" class="text-[11.5px] text-ink-3">{{ t('ent.zeroUnlimited') }}</span>
           </div>
           <div class="flex flex-wrap items-center gap-3 px-3 py-2">
             <NCheckbox v-model:checked="form.on.conn" class="w-40">{{ t('fields.conn_limit') }}</NCheckbox>
             <NInputNumber v-model:value="form.conn" :min="0" :precision="0" size="small" :disabled="!form.on.conn" style="width: 140px" />
+            <span v-if="form.on.conn" class="text-[11.5px] text-ink-3">{{ t('ent.zeroUnlimited') }}</span>
           </div>
           <div class="flex flex-wrap items-center gap-3 px-3 py-2">
             <NCheckbox v-model:checked="form.on.nodes" class="w-40">{{ t('ent.nodesScope') }}</NCheckbox>

@@ -265,7 +265,7 @@ const IMPORT_LINKS_HINT = ['vless://…', 'ss://…', 'trojan://…'].join('\n')
       :overrides="overrides"
     />
     <OutboundTestDialog v-model:show="testShow" :outbound="testRow" @finished="onTestFinished" />
-    <LandingDialog v-model:show="landingShow" @created="() => pageRef?.reload()" />
+    <LandingDialog v-model:show="landingShow" :server-id="serverId" @created="() => pageRef?.reload()" />
     <ImportTextDialog
       v-model:show="importShow"
       :title="t('outb.importTitle')"

@@ -3,7 +3,7 @@ import FieldLabel from '@/components/common/FieldLabel.vue'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NButton, NForm, NFormItem, NInput } from 'naive-ui'
-import { Send, ExternalLink } from '@lucide/vue'
+import { ExternalLink, RefreshCw, Send } from '@lucide/vue'
 import { ucApi } from '@/api/userCenter'
 import { isApiError } from '@/api/client'
 import type { TelegramBindCode } from '@/api/types'
@@ -27,6 +27,7 @@ const pwErrors = ref<Record<string, string>>({})
 const pwSaving = ref(false)
 
 async function changePassword() {
+  if (pwSaving.value) return
   const e: Record<string, string> = {}
   if (!pw.value.current) e.current_password = t('common.required')
   if (!meetsPasswordPolicy(pw.value.next)) e.new_password = t('auth.passwordWeak')
@@ -48,7 +49,9 @@ async function changePassword() {
 
 const bind = ref<TelegramBindCode | null>(null)
 const binding = ref(false)
+const tgRefreshing = ref(false)
 async function generateCode() {
+  if (binding.value) return
   binding.value = true
   try {
     bind.value = await ucApi.telegramBindCode()
@@ -56,6 +59,18 @@ async function generateCode() {
     reportError(e)
   } finally {
     binding.value = false
+  }
+}
+async function refreshTelegramStatus() {
+  if (tgRefreshing.value) return
+  tgRefreshing.value = true
+  try {
+    await ua.fetchMe(true)
+    if (user.value?.telegram_id) bind.value = null
+  } catch (e) {
+    reportError(e)
+  } finally {
+    tgRefreshing.value = false
   }
 }
 const command = computed(() => bind.value?.command || (bind.value ? `/start ${bind.value.code}` : ''))
@@ -154,10 +169,16 @@ const botHandle = computed(() => (bind.value?.bot_name ? `@${bind.value.bot_name
             </span>
           </div>
         </div>
-        <NButton :loading="binding" secondary @click="generateCode">
-          <template #icon><Send :size="15" /></template>
-          {{ bind ? t('uc.profile.regenerate') : t('uc.profile.generateCode') }}
-        </NButton>
+        <div class="flex flex-wrap items-center gap-2">
+          <NButton :loading="binding" secondary @click="generateCode">
+            <template #icon><Send :size="15" /></template>
+            {{ bind ? t('uc.profile.regenerate') : t('uc.profile.generateCode') }}
+          </NButton>
+          <NButton :loading="tgRefreshing" secondary @click="refreshTelegramStatus">
+            <template #icon><RefreshCw :size="14" /></template>
+            {{ t('common.refresh') }}
+          </NButton>
+        </div>
       </section>
     </div>
   </div>

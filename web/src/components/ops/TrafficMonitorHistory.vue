@@ -163,6 +163,15 @@ interface Line {
   meta: string[]
   r: Row
 }
+function pickUser(id: string | undefined) {
+  userId.value = id ?? null
+  tab.value = 'sites'
+}
+function pickNode(id: string | undefined) {
+  nodeId.value = id ?? null
+  tab.value = 'sites'
+}
+
 const lines = computed<Line[]>(() => {
   const n = (v: number | undefined) => formatNumber(v ?? 0)
   if (tab.value === 'users')
@@ -170,7 +179,7 @@ const lines = computed<Line[]>(() => {
       key: r.user_id ?? '',
       label: r.username || r.user_id || '—',
       admin: r.admin,
-      pick: () => (userId.value = r.user_id ?? null),
+      pick: () => pickUser(r.user_id),
       meta: [t('tmon.visitsN', { n: n(r.conns) }), t('tmon.hostsN', { n: n(r.hosts) })],
       r,
     }))
@@ -178,7 +187,7 @@ const lines = computed<Line[]>(() => {
     return nodes.value.map((r) => ({
       key: r.node_id ?? '',
       label: r.node || r.node_id || '—',
-      pick: () => (nodeId.value = r.node_id ?? null),
+      pick: () => pickNode(r.node_id),
       meta: [t('tmon.visitsN', { n: n(r.conns) }), t('tmon.usersN', { n: n(r.users) }), t('tmon.hostsN', { n: n(r.hosts) })],
       r,
     }))
@@ -224,7 +233,7 @@ const userColumns = computed<DataTableColumns<Row>>(() => [
     minWidth: 150,
     render: (r) =>
       h('span', { class: 'inline-flex items-center gap-1.5' }, [
-        h('button', { type: 'button', class: 'm-link', onClick: () => (userId.value = r.user_id ?? null) }, r.username || r.user_id || '—'),
+        h('button', { type: 'button', class: 'm-link', onClick: () => pickUser(r.user_id) }, r.username || r.user_id || '—'),
         r.admin ? h(NTag, { size: 'tiny', bordered: false, type: 'warning' }, () => t('tmon.adminTag')) : null,
       ]),
   },
@@ -238,7 +247,7 @@ const nodeColumns = computed<DataTableColumns<Row>>(() => [
     key: 'node',
     title: t('tmon.node'),
     minWidth: 180,
-    render: (r) => h('button', { type: 'button', class: 'm-link', onClick: () => (nodeId.value = r.node_id ?? null) }, r.node || r.node_id || '—'),
+    render: (r) => h('button', { type: 'button', class: 'm-link', onClick: () => pickNode(r.node_id) }, r.node || r.node_id || '—'),
   },
   { key: 'conns', title: t('tmon.visits'), width: 90, render: (r) => num(r.conns) },
   { key: 'bytes', title: t('tmon.traffic'), minWidth: 190, render: traffic },
@@ -258,7 +267,7 @@ const nodeColumns = computed<DataTableColumns<Row>>(() => [
     </NRadioGroup>
     <div class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
       <div class="min-w-0 sm:w-[160px]">
-        <RefSelect v-model="serverId" resource="servers" size="small" :filters="{ traffic_monitor: 'true' }" :placeholder="t('tmon.allServers')" />
+        <RefSelect v-model="serverId" resource="servers" size="small" :placeholder="t('tmon.allServers')" />
       </div>
       <div class="min-w-0 sm:w-[160px]">
         <RefSelect v-model="nodeId" resource="nodes" size="small" :placeholder="t('tmon.allNodes')" />

@@ -15,7 +15,7 @@ import CodeBlock from '@/components/common/CodeBlock.vue'
 // reaches this panel, ② switch one server and wait until it connects back
 // through it, ③ switch the others and save.
 const props = defineProps<{ show: boolean; current: string; publicUrl: string }>()
-const emit = defineEmits<{ 'update:show': [boolean]; saved: [] }>()
+const emit = defineEmits<{ 'update:show': [boolean]; saved: [string] }>()
 const { t } = useI18n()
 
 const url = ref('')
@@ -27,10 +27,17 @@ const testing = ref(false)
 const tested = ref<{ ok: boolean; result: AgentSwitchResult } | null>(null)
 const run = ref<AgentSwitchRun | null>(null)
 let timer: ReturnType<typeof setTimeout> | null = null
+let appliedTarget = ''
+
+function stopPoll() {
+  if (timer) clearTimeout(timer)
+  timer = null
+}
 
 watch(
   () => props.show,
   async (s) => {
+    stopPoll()
     if (!s) return
     url.value = props.current || ''
     check.value = tested.value = null
@@ -45,9 +52,7 @@ watch(
   },
   { immediate: true },
 )
-onBeforeUnmount(() => {
-  if (timer) clearTimeout(timer)
-})
+onBeforeUnmount(stopPoll)
 
 const onlineOptions = computed(() => servers.value.filter((s) => s.status === 'online').map((s) => ({ label: s.name, value: s.id })))
 // a new address invalidates the earlier check and test
@@ -79,18 +84,22 @@ async function runTest() {
 const canSwitch = computed(() => !!check.value?.reaches_panel && (tested.value?.ok || !onlineOptions.value.length))
 
 async function poll() {
+  if (!props.show) return
   try {
     run.value = await agentAddressApi.status()
   } catch {
     // tried again on the next round
   }
+  if (!props.show) return
   if (run.value && !run.value.finished_at) timer = setTimeout(poll, 2000)
   else if (run.value?.saved) {
     feedback.success(t('agentAddr.saved'))
-    emit('saved')
+    emit('saved', run.value.url ?? appliedTarget)
   }
 }
 async function apply(target: string) {
+  stopPoll()
+  appliedTarget = target
   try {
     run.value = await agentAddressApi.apply(target)
     timer = setTimeout(poll, 1500)

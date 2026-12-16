@@ -14,7 +14,7 @@ const props = withDefaults(defineProps<{ format: FileFormat; allowLink?: boolean
   fetcher: undefined,
 })
 const content = defineModel<string>('content', { required: true })
-const emit = defineEmits<{ detected: [{ format?: FileFormat; name?: string; url?: string }] }>()
+const emit = defineEmits<{ detected: [{ format?: FileFormat; name?: string; url?: string }]; ready: [] }>()
 const { t } = useI18n()
 
 type Source = 'upload' | 'paste' | 'link' | 'blank'
@@ -26,7 +26,10 @@ const input = ref<HTMLInputElement | null>(null)
 
 function pick(s: Source) {
   source.value = s
-  if (s === 'blank') content.value = BLANK_TEMPLATES[props.format]
+  if (s === 'blank') {
+    content.value = BLANK_TEMPLATES[props.format]
+    emit('ready')
+  }
 }
 
 async function onFile(e: Event) {
@@ -41,6 +44,7 @@ async function onFile(e: Event) {
   fileName.value = f.name
   const fmt = detectFormat(text)
   emit('detected', { format: fmt || undefined, name: f.name.replace(/\.[^.]+$/, '') })
+  emit('ready')
 }
 
 function onPaste(v: string) {
@@ -56,6 +60,7 @@ async function fetchUrl() {
     const r = await props.fetcher(url.value.trim())
     content.value = r.content
     emit('detected', { format: (r.format || undefined) as FileFormat | undefined, name: r.name, url: r.url })
+    emit('ready')
     feedback.success(t('ftpl.fetched'))
   } catch (e) {
     reportError(e)

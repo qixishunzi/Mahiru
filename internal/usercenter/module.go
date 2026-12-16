@@ -17,6 +17,7 @@ import (
 	"mahiru/internal/avatar"
 	"mahiru/internal/deps"
 	"mahiru/internal/forward"
+	"mahiru/internal/hostguard"
 	"mahiru/internal/httpx"
 	"mahiru/internal/model"
 	"mahiru/internal/routingapi"
@@ -96,7 +97,7 @@ func (m *module) login(c *gin.Context) error {
 		return err
 	}
 	m.d.Auth.SetSessionCookie(c, auth.UserCookie, tok, m.d.Auth.UserTTL)
-	httpx.OK(c, gin.H{"user": u.Self(), "csrf_token": sess.CSRFToken})
+	httpx.OK(c, gin.H{"user": u.Self(), "csrf_token": sess.CSRFToken, "traffic_monitor": m.monitored(u.ID)})
 	return nil
 }
 
@@ -139,8 +140,29 @@ func (m *module) acceptInvite(c *gin.Context) error {
 	if err != nil {
 		return err
 	}
-	m.d.Bus.Publish(user.EventUserCreated, map[string]any{"user_id": created.ID})
-	httpx.Created(c, gin.H{"id": created.ID, "username": created.Username})
+	if m.d.Bus != nil {
+		m.d.Bus.Publish(user.EventUserCreated, map[string]any{"user_id": created.ID})
+	}
+	resp := gin.H{
+		"id":        created.ID,
+		"username":  created.Username,
+		"user":      created.Self(),
+		"logged_in": false,
+	}
+	usersAllowed := true
+	if m.d.Settings != nil {
+		_, usersAllowed = hostguard.LoginKinds(m.d.Settings.Site(), c.Request.Host)
+	}
+	if usersAllowed && m.d.Auth != nil {
+		if sess, tok, err := m.d.Auth.CreateUserSession(c, created, "invite"); err == nil {
+			m.d.Auth.SetSessionCookie(c, auth.UserCookie, tok, m.d.Auth.UserTTL)
+			resp["user"] = created.Self()
+			resp["csrf_token"] = sess.CSRFToken
+			resp["traffic_monitor"] = m.monitored(created.ID)
+			resp["logged_in"] = true
+		}
+	}
+	httpx.Created(c, resp)
 	return nil
 }
 
@@ -182,30 +204,10 @@ func (m *module) avatarReset(c *gin.Context) error {
 // user authenticates (the landing server of each of their nodes), so the
 // user center can say so. Off when the notice is disabled in settings.
 func (m *module) monitored(userID string) bool {
-	if !m.d.Settings.Site().MonitorNotice {
+	if m.d.Settings == nil {
 		return false
 	}
-	var on []string
-	m.d.DB.Model(&model.Server{}).Where("traffic_monitor = ?", true).Pluck("id", &on)
-	if len(on) == 0 {
-		return false
-	}
-	snap, err := access.LoadForUser(m.d.DB, userID, time.Now().UTC())
-	if err != nil {
-		return false
-	}
-	watched := map[string]bool{}
-	for _, id := range on {
-		watched[id] = true
-	}
-	for nid := range snap.UserNodes(userID) {
-		if n := snap.Nodes[nid]; n != nil {
-			if ib := snap.Inbounds[snap.ResolveInbound(n)]; ib != nil && watched[ib.ServerID] {
-				return true
-			}
-		}
-	}
-	return false
+	return access.UserMonitored(m.d.DB, m.d.Settings.Site().MonitorNotice, userID, time.Now().UTC())
 }
 
 func (m *module) password(c *gin.Context) error {
@@ -231,8 +233,24 @@ func (m *module) password(c *gin.Context) error {
 	if err != nil {
 		return err
 	}
-	m.d.DB.Model(&u).Update("password_hash", h)
-	m.d.DB.Where("subject_kind = ? AND subject_id = ? AND id <> ?", auth.KindUser, u.ID, p.SessionID).Delete(&model.Session{})
+	err = m.d.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&u).Update("password_hash", h).Error; err != nil {
+			return err
+		}
+		// revoke other sessions
+		return tx.Where("subject_kind = ? AND subject_id = ? AND id <> ?", auth.KindUser, u.ID, p.SessionID).Delete(&model.Session{}).Error
+	})
+	audit.Record(c.Request.Context(), m.d.DB, audit.Entry{
+		Action:       "user.password_change",
+		ResourceType: "users",
+		ResourceID:   u.ID,
+		Summary:      u.Username,
+		RequestID:    httpx.RequestID(c),
+		Err:          err,
+	})
+	if err != nil {
+		return err
+	}
 	httpx.NoContent(c)
 	return nil
 }
@@ -383,27 +401,23 @@ func (m *module) traffic(c *gin.Context) error {
 	return nil
 }
 
-func (m *module) announcements(c *gin.Context) error {
-	uid := auth.FromGin(c).ID
-	now := time.Now().UTC()
+// visibleAnnouncements returns the currently published, non-expired, visible
+// announcements applicable to uid, ordered pinned and newest first.
+func (m *module) visibleAnnouncements(uid string, now time.Time, limit int) ([]model.Announcement, error) {
 	var anns []model.Announcement
-	m.d.DB.Where("visible = ? AND (published_at IS NULL OR published_at <= ?) AND (expires_at IS NULL OR expires_at > ?)", true, now, now).
-		Order("pinned desc, published_at desc").Limit(50).Find(&anns)
+	q := m.d.DB.Where("visible = ? AND (published_at IS NULL OR published_at <= ?) AND (expires_at IS NULL OR expires_at > ?)", true, now, now).
+		Order("pinned desc, COALESCE(published_at, created_at) desc, created_at desc")
+	if limit > 0 {
+		q = q.Limit(limit)
+	}
+	if err := q.Find(&anns).Error; err != nil {
+		return nil, err
+	}
 	var u model.User
 	m.d.DB.Where("id = ?", uid).Take(&u)
 	var plans []string
 	m.d.DB.Model(&model.UserEntitlement{}).Where("user_id = ? AND status = ?", uid, model.EntActive).Pluck("plan_id", &plans)
-	type row struct {
-		model.Announcement
-		Read bool `json:"read"`
-	}
-	var readIDs []string
-	m.d.DB.Model(&model.AnnouncementRead{}).Where("user_id = ?", uid).Pluck("announcement_id", &readIDs)
-	read := map[string]bool{}
-	for _, id := range readIDs {
-		read[id] = true
-	}
-	var out []row
+	out := make([]model.Announcement, 0, len(anns))
 	for _, a := range anns {
 		switch a.Audience {
 		case "plan":
@@ -415,17 +429,38 @@ func (m *module) announcements(c *gin.Context) error {
 				continue
 			}
 		}
-		out = append(out, row{Announcement: a, Read: read[a.ID]})
+		out = append(out, a)
 	}
-	if out == nil {
-		out = []row{}
+	return out, nil
+}
+
+func (m *module) announcements(c *gin.Context) error {
+	uid := auth.FromGin(c).ID
+	now := time.Now().UTC()
+	anns, err := m.visibleAnnouncements(uid, now, 50)
+	if err != nil {
+		return err
+	}
+	type row struct {
+		model.Announcement
+		Read bool `json:"read"`
+	}
+	var readIDs []string
+	m.d.DB.Model(&model.AnnouncementRead{}).Where("user_id = ?", uid).Pluck("announcement_id", &readIDs)
+	read := map[string]bool{}
+	for _, id := range readIDs {
+		read[id] = true
+	}
+	out := make([]row, 0, len(anns))
+	for _, a := range anns {
+		out = append(out, row{Announcement: a, Read: read[a.ID]})
 	}
 	httpx.OK(c, out)
 	return nil
 }
 
 // readAnnouncements marks announcements read for the signed-in user (ids;
-// none = every announcement).
+// none = every currently visible announcement for this user).
 func (m *module) readAnnouncements(c *gin.Context) error {
 	var in struct {
 		IDs []string `json:"ids"`
@@ -434,21 +469,33 @@ func (m *module) readAnnouncements(c *gin.Context) error {
 		return err
 	}
 	uid := auth.FromGin(c).ID
+	now := time.Now().UTC()
 	ids := in.IDs
 	if len(ids) == 0 {
-		m.d.DB.Model(&model.Announcement{}).Where("visible = ?", true).Pluck("id", &ids)
+		anns, err := m.visibleAnnouncements(uid, now, 0)
+		if err != nil {
+			return err
+		}
+		ids = make([]string, 0, len(anns))
+		for _, a := range anns {
+			ids = append(ids, a.ID)
+		}
 	}
 	if len(ids) > 200 {
 		ids = ids[:200]
 	}
-	now := time.Now().UTC()
+	marked := 0
 	for _, id := range ids {
+		if id == "" {
+			continue
+		}
 		r := model.AnnouncementRead{UserID: uid, AnnouncementID: id, ReadAt: now}
 		if err := m.d.DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&r).Error; err != nil {
 			return err
 		}
+		marked++
 	}
-	httpx.OK(c, gin.H{"read": len(ids)})
+	httpx.OK(c, gin.H{"read": marked})
 	return nil
 }
 
@@ -809,19 +856,45 @@ func (m *module) importExternal(c *gin.Context) error {
 		}
 		return httpx.BadRequest(msg)
 	}
-	if p.ExternalImportQuota <= 0 || p.UsedExternal+int64(len(nodes)) > int64(p.ExternalImportQuota) {
+	if p.ExternalImportQuota <= 0 {
+		return httpx.Forbidden("your plan's external node quota would be exceeded")
+	}
+	var existingKeys []string
+	if err := m.d.DB.Model(&model.ExternalNode{}).Where("owner_user_id = ?", uid).Pluck("stable_key", &existingKeys).Error; err != nil {
+		return err
+	}
+	existing := make(map[string]bool, len(existingKeys))
+	for _, k := range existingKeys {
+		existing[k] = true
+	}
+	seen := make(map[string]bool, len(nodes))
+	toCreate := make([]model.ExternalNode, 0, len(nodes))
+	skipped := 0
+	for _, n := range nodes {
+		baseKey := format.StableKey(n.Spec)
+		key := baseKey + ":" + uid
+		if existing[key] || existing[baseKey] || seen[key] {
+			skipped++
+			continue
+		}
+		seen[key] = true
+		en := model.ExternalNode{StableKey: key, Name: n.Name, Protocol: n.Spec.Protocol, Server: n.Spec.Server,
+			Port: n.Spec.Port, Region: n.Region, CountryCode: n.CountryCode, Enabled: true, OwnerUserID: &uid}
+		en.Spec.V = n.Spec
+		toCreate = append(toCreate, en)
+	}
+	if p.UsedExternal+int64(len(toCreate)) > int64(p.ExternalImportQuota) {
 		return httpx.Forbidden("your plan's external node quota would be exceeded")
 	}
 	created := 0
-	for _, n := range nodes {
-		en := model.ExternalNode{StableKey: format.StableKey(n.Spec) + ":" + uid, Name: n.Name, Protocol: n.Spec.Protocol, Server: n.Spec.Server,
-			Port: n.Spec.Port, Region: n.Region, CountryCode: n.CountryCode, Enabled: true, OwnerUserID: &uid}
-		en.Spec.V = n.Spec
-		if m.d.DB.Create(&en).Error == nil {
-			created++
+	for i := range toCreate {
+		if err := m.d.DB.Create(&toCreate[i]).Error; err != nil {
+			skipped++
+			continue
 		}
+		created++
 	}
-	httpx.Created(c, gin.H{"created": created})
+	httpx.Created(c, gin.H{"created": created, "skipped": skipped})
 	return nil
 }
 

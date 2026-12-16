@@ -54,9 +54,9 @@ const familyOptions = computed(() => [
 // per client: one select per format
 const perClient = ref(false)
 watch(
-  () => props.templates.length,
+  [() => props.templates.length, choice, current],
   () => {
-    if (current.value === null) perClient.value = true
+    if (props.templates.length > 0 && current.value === null) perClient.value = true
   },
   { immediate: true },
 )

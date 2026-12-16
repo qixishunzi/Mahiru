@@ -27,6 +27,15 @@ export function deepMerge(target: MessageTree, src: MessageTree): MessageTree {
 
 const STORAGE_KEY = 'mahiru.locale'
 
+export function hasSavedLocale(): boolean {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY)
+    return saved === 'zh-CN' || saved === 'en'
+  } catch {
+    return false
+  }
+}
+
 export function detectLocale(): Locale {
   try {
     const saved = localStorage.getItem(STORAGE_KEY)
@@ -89,6 +98,18 @@ export async function setLocale(l: Locale): Promise<void> {
   if (seq !== localeSeq) return
   i18n.global.locale.value = l
   persistLocale(l)
+  if (typeof document !== 'undefined') document.documentElement.lang = l
+}
+
+/** Applies the panel default locale when the user has not chosen a locale yet. */
+export async function applyDefaultLocale(l: string | undefined): Promise<void> {
+  if (hasSavedLocale()) return
+  if (l !== 'zh-CN' && l !== 'en') return
+  if (i18n.global.locale.value === l) return
+  const seq = ++localeSeq
+  await ensureLocale(l)
+  if (seq !== localeSeq || hasSavedLocale()) return
+  i18n.global.locale.value = l
   if (typeof document !== 'undefined') document.documentElement.lang = l
 }
 

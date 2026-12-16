@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { NButton, NCheckbox, NProgress } from 'naive-ui'
 import { CircleCheck, CircleX, LoaderCircle } from '@lucide/vue'
 import type { AgentRollout, AgentTask, Server } from '@/api/types'
-import { taskApi, updateApi, type TaskProgressEvent } from '@/api/ops'
+import { taskApi, updateApi, type ServerStatusEvent, type TaskProgressEvent } from '@/api/ops'
 import { resourceApi } from '@/api/resources'
 import { useEventStream } from '@/composables/useEventStream'
 import { reportError } from '@/services/feedback'
@@ -54,6 +54,12 @@ interface Job {
   phase: Phase
   progress: number
   log: LogLine[]
+  alreadyCurrent: boolean
+  prevBootTime: string | null
+  prevConnectedAt: string | null
+  prevHeartbeatAt: string | null
+  taskDoneAt: number
+  seenOffline: boolean
 }
 const jobs = ref<Job[]>([])
 // the staged rollout (several servers) and the binaries the panel hands out
@@ -105,9 +111,21 @@ function stepText(msg: string): string {
 
 async function start() {
   if (!picked.value.size) return
+  restartedAt.clear()
   busy.value = true
   try {
-    const res = (await updateApi.upgradeAgents({ server_ids: [...picked.value] })) as AgentTask[] | { tasks: AgentTask[]; rollout: AgentRollout }
+    const ids = [...picked.value]
+    const snapshots = new Map<string, Server>()
+    await Promise.all(
+      ids.map(async (id) => {
+        try {
+          snapshots.set(id, await resourceApi.get<Server>('servers', id))
+        } catch {
+          // fall back to card info when snapshot lookup fails
+        }
+      }),
+    )
+    const res = (await updateApi.upgradeAgents({ server_ids: ids })) as AgentTask[] | { tasks: AgentTask[]; rollout: AgentRollout }
     const tasks = Array.isArray(res) ? res : res.tasks
     rollout.value = Array.isArray(res) ? null : res.rollout
     try {
@@ -115,23 +133,32 @@ async function start() {
     } catch {
       sums.value = {}
     }
-    const firstJobs = (tasks ?? []).map((tk) => {
-      const card = props.cards.find((c) => c.id === tk.server_id)
-      const j: Job = {
-        serverId: tk.server_id,
-        name: card?.name ?? tk.server_id,
+    const mkJob = (sid: string, taskId: string, phase: Phase): Job => {
+      const card = props.cards.find((c) => c.id === sid)
+      const snap = snapshots.get(sid)
+      return {
+        serverId: sid,
+        name: card?.name ?? sid,
         from: card?.agent_version ?? '',
-        taskId: tk.id,
-        phase: 'queued',
+        taskId,
+        phase,
         progress: 0,
         log: [],
+        alreadyCurrent: snap ? upToDate(snap) : !card?.agent_upgrade,
+        prevBootTime: snap?.boot_time ?? null,
+        prevConnectedAt: snap?.connected_at ?? null,
+        prevHeartbeatAt: snap?.last_heartbeat_at ?? card?.last_heartbeat_at ?? null,
+        taskDoneAt: 0,
+        seenOffline: false,
       }
+    }
+    const firstJobs = (tasks ?? []).map((tk) => {
+      const j = mkJob(tk.server_id, tk.id, 'queued')
       say(j, t(rollout.value ? 'srv.upg.step.first' : 'srv.upg.step.queued'))
       return j
     })
     const waiting = (rollout.value?.rest ?? []).map((sid) => {
-      const card = props.cards.find((c) => c.id === sid)
-      const j: Job = { serverId: sid, name: card?.name ?? sid, from: card?.agent_version ?? '', taskId: '', phase: 'waiting', progress: 0, log: [] }
+      const j = mkJob(sid, '', 'waiting')
       say(j, t('srv.upg.step.waitFirst'))
       return j
     })
@@ -155,6 +182,7 @@ function applyTask(j: Job, status: string | undefined, progress?: number, messag
   if (status === 'succeeded') {
     j.phase = 'restarting'
     j.progress = 100
+    if (!j.taskDoneAt) j.taskDoneAt = Date.now()
     say(j, t('srv.upg.step.waitOnline'))
   } else if (status === 'failed' || status === 'timeout' || status === 'cancelled') {
     j.phase = 'failed'
@@ -163,7 +191,15 @@ function applyTask(j: Job, status: string | undefined, progress?: number, messag
 }
 
 // live progress from the event stream; a slower poll makes sure nothing is missed
-useEventStream(['task.progress', 'task.done'], (ev) => {
+useEventStream(['task.progress', 'task.done', 'server.status'], (ev) => {
+  if (ev.topic === 'server.status') {
+    const s = ev.data as unknown as ServerStatusEvent
+    const j = jobs.value.find((x) => x.serverId === s?.server_id)
+    if (j && (j.phase === 'running' || j.phase === 'restarting') && s.status !== 'online') {
+      j.seenOffline = true
+    }
+    return
+  }
   const p = ev.data as unknown as TaskProgressEvent
   const j = jobs.value.find((x) => x.taskId === p?.task_id)
   if (j) applyTask(j, p.status, p.progress, p.message, p.error)
@@ -241,7 +277,19 @@ async function poll() {
         const s = await resourceApi.get<Server>('servers', j.serverId)
         // the first server of a rollout is judged by the panel (followRollout)
         if (rollout.value && j.serverId === rollout.value.first) continue
-        if (s.status === 'online' && upToDate(s)) {
+        if (s.status !== 'online') j.seenOffline = true
+        const heartbeatAfterTask =
+          !!s.last_heartbeat_at &&
+          s.last_heartbeat_at !== j.prevHeartbeatAt &&
+          j.taskDoneAt > 0 &&
+          Date.parse(s.last_heartbeat_at) > j.taskDoneAt
+        const restarted =
+          !j.alreadyCurrent ||
+          j.seenOffline ||
+          (!!s.connected_at && s.connected_at !== j.prevConnectedAt) ||
+          (!!s.boot_time && s.boot_time !== j.prevBootTime) ||
+          heartbeatAfterTask
+        if (s.status === 'online' && upToDate(s) && restarted) {
           j.phase = 'done'
           say(j, t('srv.upg.step.done', { from: j.from || '—', to: s.agent_version }), 'ok')
         } else if (Date.now() - restartedAt.get(j.serverId)! > RESTART_LIMIT_MS) {

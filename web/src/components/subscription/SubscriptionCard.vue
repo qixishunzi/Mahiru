@@ -37,6 +37,7 @@ export interface CardSubscription {
   created_at?: string
   clients?: { id: string; name: string; format?: string }[] | null
   enabled?: boolean
+  own_config?: boolean
 }
 const props = defineProps<{ sub: CardSubscription; subtitle?: string; menu: DropdownOption[] }>()
 const emit = defineEmits<{ action: [key: string]; qr: [text: string] }>()
@@ -46,6 +47,7 @@ const link = computed(() => props.sub.short_url || props.sub.url)
 
 async function copy(text: string) {
   if (await copyText(text)) feedback.success(t('common.copied'))
+  else feedback.error(t('common.copyFailed'))
 }
 
 const clients = computed(() => {
@@ -106,6 +108,7 @@ function openImport(key: string | number) {
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2">
           <h3 class="m-0 truncate text-[15.5px] font-semibold text-ink">{{ sub.name }}</h3>
+          <NTag v-if="sub.own_config" size="tiny" type="info" :bordered="false">{{ t('sub.ownConfigBadge') }}</NTag>
           <NTag v-if="sub.enabled === false" size="tiny" :bordered="false">{{ t('uc.subs.disabled') }}</NTag>
         </div>
         <div class="flex items-center gap-1 text-[12.5px] text-ink-3">

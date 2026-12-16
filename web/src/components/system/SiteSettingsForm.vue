@@ -70,13 +70,34 @@ const separateSub = computed(() => {
   }
 })
 
+let skipNextSync = false
 watch(
   () => state.data.value,
   (v) => {
+    if (skipNextSync) {
+      skipNextSync = false
+      return
+    }
     if (v) form.value = { ...v }
   },
   { immediate: true },
 )
+
+async function onAgentUrlSaved(newUrl?: string) {
+  let nextUrl = newUrl
+  if (nextUrl === undefined) {
+    try {
+      nextUrl = (await systemApi.site()).agent_url
+    } catch {
+      return
+    }
+  }
+  if (state.data.value) {
+    skipNextSync = true
+    state.data.value = { ...state.data.value, agent_url: nextUrl }
+  }
+  if (form.value) form.value = { ...form.value, agent_url: nextUrl }
+}
 
 const isUrl = (s: string) => {
   if (!s) return true
@@ -89,6 +110,7 @@ const isUrl = (s: string) => {
 }
 
 const dirty = computed(() => !!form.value && !!state.data.value && JSON.stringify(form.value) !== JSON.stringify(state.data.value))
+defineExpose({ isDirty: dirty })
 
 async function save() {
   const f = form.value
@@ -353,6 +375,6 @@ const TIMEZONES = [
     v-model:show="agentAddrShow"
     :current="state.data.value?.agent_url ?? ''"
     :public-url="form.public_url"
-    @saved="state.run()"
+    @saved="onAgentUrlSaved"
   />
 </template>

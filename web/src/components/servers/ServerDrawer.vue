@@ -137,8 +137,16 @@ async function toggleMaintenance(on: boolean) {
 async function resync() {
   if (!server.value) return
   resyncing.value = true
-  if (await resyncServer(server.value)) void load()
+  if (await resyncServer(server.value)) {
+    void load()
+    emit('changed')
+  }
   resyncing.value = false
+}
+
+function onAgentChanged() {
+  void load()
+  emit('changed')
 }
 
 async function remove() {
@@ -201,7 +209,7 @@ const width = computed(() => (isMobile.value ? '100%' : 'min(1040px, 92vw)'))
           <ServerNodesPanel v-else-if="tb.name === 'nodes'" :server-id="server.id" />
           <ForwardRulesPage v-else-if="tb.name === 'forwards'" :server-id="server.id" />
           <ServerRoutingPanel v-else-if="tb.name === 'routing'" :server="server" />
-          <ServerAgentPanel v-else-if="tb.name === 'agent'" :server="server" @changed="load" @task="onTask" />
+          <ServerAgentPanel v-else-if="tb.name === 'agent'" :server="server" @changed="onAgentChanged" @task="onTask" />
           <div v-else-if="tb.name === 'logs'" class="flex flex-col gap-4">
             <ServerLogsPanel v-if="auth.can('logs:read')" :server-id="server.id" />
             <TaskTable v-if="auth.can('tasks:read')" :server-id="server.id" embedded />

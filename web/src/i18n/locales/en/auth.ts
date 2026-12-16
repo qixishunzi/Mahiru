@@ -66,12 +66,16 @@ export default {
     forgotHint: 'Forgot your password? Ask an administrator to reset it',
     registrationClosed: 'Registration is currently closed',
     loginFailed: 'Sign in failed',
+    captchaLoadFailed: 'Failed to load captcha widget. Check network and retry.',
+  },
+  profile: {
+    confirmRevokeSession: 'Revoke this login session?',
   },
   tg: {
     title: 'Telegram',
     signingIn: 'Signing in…',
     notTelegram: "Open this page from the Telegram bot's menu button",
-    notBound: 'This Telegram account is not bound to a user. Get a bind code in the user center (Profile) and send it to the bot: /bind CODE',
+    notBound: 'This Telegram account is not bound to a user. Get a bind code in the user center (Account) and send it to the bot: /bind CODE',
     unavailable: 'The Telegram Mini App is not enabled',
     inFrame: 'Telegram Web cannot keep you signed in here',
     openBrowser: 'Open the user center in the browser',

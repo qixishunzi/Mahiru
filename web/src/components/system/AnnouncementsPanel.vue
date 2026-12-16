@@ -12,6 +12,7 @@ import TimeText from '@/components/common/TimeText.vue'
 import type { FormFieldContext, ResourceOverrides } from '@/components/resource/types'
 import { announcementState, audienceResource } from '@/components/billing/announcement'
 
+const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 const { t } = useI18n()
 const asAnn = (r: ResourceRow) => r as unknown as Announcement
 
@@ -93,7 +94,7 @@ const overrides = computed<ResourceOverrides>(() => ({
 
 <template>
   <div>
-    <ResourcePage resource="announcements" embedded :overrides="overrides" />
+    <ResourcePage resource="announcements" :embedded="props.embedded" :overrides="overrides" />
     <NModal
       :show="!!previewing"
       preset="card"

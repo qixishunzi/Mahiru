@@ -619,6 +619,17 @@ export default {
       agents: '升级 Agent',
       acme_create: '申请证书',
       avatar: '设置头像',
+      agent_address: 'Agent 地址',
+      agent_address_test: '测试 Agent 地址',
+      captcha: '人机验证设置',
+      exits: '专属出口',
+      fetch: '拉取',
+      icon: '设置图标',
+      license: '许可协议',
+      panel_proxy: '面板代理',
+      unbind: '解绑',
+      user_delete: '删除用户',
+      user_templates: '用户模板',
     },
     areas: {
       auth: '登录',
@@ -627,6 +638,8 @@ export default {
       usercenter: '用户中心',
       profile: '个人资料',
       account: '账户',
+      sub_templates: '订阅模板',
+      warp: 'WARP',
     },
     subtitle: '审计记录、登录记录与面板运行日志',
     tabAudit: '审计日志',
@@ -714,5 +727,15 @@ export default {
     txRate: '发送速率',
     linkUp: '启用',
     linkDown: '关闭',
+  },
+  xray: {
+    confirmRestart: '重启 Xray 会短暂断开该服务器上的所有活跃代理连接，确定继续？',
+  },
+  tasks: {
+    retry: '重试任务',
+    retried: '已重新下发任务',
+  },
+  updates: {
+    confirmReinstallTo: '确定从 {from} 重新安装 / 切换到 {to}？面板将短暂重启。',
   },
 }

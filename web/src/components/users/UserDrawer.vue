@@ -18,8 +18,7 @@ import StatCard from '@/components/common/StatCard.vue'
 import TimeText from '@/components/common/TimeText.vue'
 import RangeSelect from '@/components/common/RangeSelect.vue'
 import ResourceForm from '@/components/resource/ResourceForm.vue'
-import type { FormFieldContext, ResourceOverrides } from '@/components/resource/types'
-import RatioInput from '@/components/billing/RatioInput.vue'
+import type { ResourceOverrides } from '@/components/resource/types'
 import SubscriptionsTable from '@/components/billing/SubscriptionsTable.vue'
 import LedgerTable from '@/components/billing/LedgerTable.vue'
 import TrafficChart from '@/components/billing/TrafficChart.vue'
@@ -32,6 +31,7 @@ import BanDialog from './BanDialog.vue'
 import UserNodesPanel from './UserNodesPanel.vue'
 import TelegramBind from './TelegramBind.vue'
 import { sortEntitlements, summarizeEntitlements } from './entitlement'
+import { userFormOverrides } from './userForm'
 import AppDialog from '@/components/common/AppDialog.vue'
 import AccountAvatar, { adminEntityAvatarUrl } from '@/components/common/AccountAvatar.vue'
 
@@ -66,12 +66,13 @@ async function loadUser() {
     loading.value = false
   }
 }
-async function loadEnts() {
+async function loadEnts(notify = false) {
   if (!props.userId) return
   entsLoading.value = true
   entsError.value = null
   try {
     ents.value = await usersApi.entitlements(props.userId)
+    if (notify) emit('changed')
   } catch (e) {
     entsError.value = e
   } finally {
@@ -115,6 +116,7 @@ const limitShow = ref(false)
 const banShow = ref(false)
 const assignShow = ref(false)
 const busy = ref(false)
+const credsRefreshKey = ref(0)
 
 function setUser(x: User) {
   user.value = x
@@ -149,6 +151,7 @@ async function dangerAction(kind: 'resetSubscription' | 'rotateCredentials') {
       const r = await usersApi.rotateCredentials(u.value.id)
       feedback.success(typeof r?.rotated === 'number' ? t('usr.done.rotatedCount', { n: r.rotated }) : t('usr.done.rotateCredentials'))
     }
+    credsRefreshKey.value++
   } catch (e) {
     reportError(e)
   } finally {
@@ -225,23 +228,9 @@ const nodeLimitCount = computed(() => Object.keys(u.value?.node_limits ?? {}).le
 
 const userRow = computed(() => (u.value as unknown as ResourceRow) ?? null)
 
-// Edit form: the ratio as one fraction input.
+// Edit form: shared user form overrides (hide node_limits, RatioInput, from-plan placeholders).
 const editOverrides = computed<ResourceOverrides>(() => ({
-  form: {
-    ratio_num: {
-      label: t('usr.columns.ratio'),
-      render: (ctx: FormFieldContext) =>
-        h(RatioInput, {
-          num: ctx.model.ratio_num as number | null,
-          den: ctx.model.ratio_den as number | null,
-          onUpdate: (r: { num: number; den: number }) => {
-            ctx.model.ratio_num = r.num
-            if (fields.value.has('ratio_den')) ctx.model.ratio_den = r.den
-          },
-        }),
-    },
-    ratio_den: { hidden: () => fields.value.has('ratio_num') },
-  },
+  form: userFormOverrides(t, (n) => fields.value.has(n)),
 }))
 
 const width = computed(() => (isMobile.value ? '100%' : 'min(980px, 94vw)'))
@@ -372,12 +361,17 @@ const width = computed(() => (isMobile.value ? '100%' : 'min(980px, 94vw)'))
                   @retry="loadEnts"
                 >
                   <div class="grid grid-cols-1 gap-3 xl:grid-cols-2">
-                    <EntitlementCard v-for="e in sorted" :key="e.id" :ent="e" :can-write="canWrite" @changed="loadEnts" />
+                    <EntitlementCard v-for="e in sorted" :key="e.id" :ent="e" :can-write="canWrite" @changed="loadEnts(true)" />
                   </div>
                 </AsyncState>
               </div>
 
-              <SubscriptionsTable v-else-if="tb.name === 'subscriptions'" embedded :fixed-query="{ owner_kind: 'user', owner_id: u.id }" />
+              <SubscriptionsTable
+                v-else-if="tb.name === 'subscriptions'"
+                :key="`${u.id}-${credsRefreshKey}`"
+                embedded
+                :fixed-query="{ owner_kind: 'user', owner_id: u.id }"
+              />
 
               <!-- traffic + ledger -->
               <div v-else-if="tb.name === 'traffic'" class="flex flex-col gap-4">
@@ -411,7 +405,7 @@ const width = computed(() => (isMobile.value ? '100%' : 'min(980px, 94vw)'))
                 </div>
               </div>
 
-              <UserNodesPanel v-else-if="tb.name === 'nodes'" :user-id="u.id" />
+              <UserNodesPanel v-else-if="tb.name === 'nodes'" :key="`${u.id}-${credsRefreshKey}`" :user-id="u.id" />
 
               <!-- settings -->
               <section v-else-if="tb.name === 'settings'" class="m-panel px-5 pt-3">
@@ -432,9 +426,9 @@ const width = computed(() => (isMobile.value ? '100%' : 'min(980px, 94vw)'))
         </NTabs>
 
         <ResetPasswordDialog v-model:show="pwShow" :user-id="u.id" :username="u.username" />
-        <UserLimitDialog v-model:show="limitShow" :user="u" @saved="loadUser().then(() => emit('changed'))" />
+        <UserLimitDialog v-model:show="limitShow" :user="u" :entitlements="ents" @saved="loadUser().then(() => emit('changed'))" />
         <BanDialog v-model:show="banShow" :user="u" :has-reason-field="fields.has('banned_reason')" @saved="setUser" />
-        <AssignPlanDialog v-model:show="assignShow" :user-id="u.id" @assigned="loadEnts" />
+        <AssignPlanDialog v-model:show="assignShow" :user-id="u.id" @assigned="loadEnts(true)" />
       </template>
     </AppDialog>
 </template>

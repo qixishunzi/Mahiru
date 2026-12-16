@@ -2307,6 +2307,8 @@ export interface UserSubscriptionView {
   clients?: SubscriptionClient[] | null
   /** chosen config file template by format */
   template_ids?: Record<string, string> | null
+  /** whether the subscription has a custom config override */
+  own_config?: boolean
   /** how many subscriptions the user may keep */
   max?: number
   created_at?: string

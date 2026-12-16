@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NSpin } from 'naive-ui'
-import { Lock } from '@lucide/vue'
+import { NButton, NSpin } from 'naive-ui'
+import { CircleAlert, Lock } from '@lucide/vue'
 import type { UserSelfPermissions } from '@/api/types'
 import { useUserAuthStore } from '@/stores/userAuth'
 import MeterBar from '@/components/common/MeterBar.vue'
@@ -16,10 +16,21 @@ const props = defineProps<{
 }>()
 const { t } = useI18n()
 const ua = useUserAuthStore()
+const retrying = ref(false)
 
 onMounted(() => {
   if (!ua.selfPerms) void ua.loadSelfPermissions()
 })
+
+async function retry() {
+  if (retrying.value) return
+  retrying.value = true
+  try {
+    await ua.loadSelfPermissions()
+  } finally {
+    retrying.value = false
+  }
+}
 
 const perms = computed(() => ua.selfPerms)
 const ok = computed(() => !!perms.value && props.granted(perms.value))
@@ -29,7 +40,12 @@ const full = computed(() => total.value > 0 && used.value >= total.value)
 </script>
 
 <template>
-  <div v-if="!perms && !ua.selfPermsError" class="flex justify-center py-14"><NSpin size="small" /></div>
+  <div v-if="ua.selfPermsError && !perms" class="m-panel flex flex-col items-center gap-3 px-4 py-14 text-center">
+    <CircleAlert :size="24" class="text-bad" :stroke-width="1.6" />
+    <div class="text-[14px] font-medium text-ink">{{ t('state.errorTitle') }}</div>
+    <NButton size="small" secondary :loading="retrying" @click="retry">{{ t('common.retry') }}</NButton>
+  </div>
+  <div v-else-if="!perms" class="flex justify-center py-14"><NSpin size="small" /></div>
   <div v-else-if="!ok" class="m-panel flex flex-col items-center gap-2 px-4 py-14 text-center">
     <Lock :size="24" class="text-ink-3" :stroke-width="1.6" />
     <div class="text-[14px] font-medium text-ink">{{ t('uc.self.notGranted') }}</div>

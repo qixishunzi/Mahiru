@@ -45,4 +45,10 @@ if (ui.isDark) {
 if (initialLocale === 'zh-CN') {
   bootTasks.push(ensureNaiveLocale('zh-CN').catch((e: unknown) => console.error(e)))
 }
-void Promise.all(bootTasks).finally(() => app.mount('#app'))
+void Promise.all(bootTasks)
+  .then(() =>
+    (i18n.global.locale.value as Locale) === 'zh-CN'
+      ? ensureNaiveLocale('zh-CN').catch((e: unknown) => console.error(e))
+      : undefined,
+  )
+  .finally(() => app.mount('#app'))

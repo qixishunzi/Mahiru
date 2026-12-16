@@ -620,6 +620,17 @@ export default {
       agents: 'upgrade agents',
       acme_create: 'request certificate',
       avatar: 'set avatar',
+      agent_address: 'agent address',
+      agent_address_test: 'test agent address',
+      captcha: 'captcha settings',
+      exits: 'exits',
+      fetch: 'fetch',
+      icon: 'set icon',
+      license: 'license',
+      panel_proxy: 'panel proxy',
+      unbind: 'unbind',
+      user_delete: 'delete user',
+      user_templates: 'user templates',
     },
     areas: {
       auth: 'Sign-in',
@@ -628,6 +639,8 @@ export default {
       usercenter: 'User center',
       profile: 'Profile',
       account: 'Account',
+      sub_templates: 'Subscription templates',
+      warp: 'WARP',
     },
     subtitle: 'Audit trail, sign-in records and panel runtime logs',
     tabAudit: 'Audit log',
@@ -715,5 +728,15 @@ export default {
     txRate: 'Send rate',
     linkUp: 'Up',
     linkDown: 'Down',
+  },
+  xray: {
+    confirmRestart: 'Restarting Xray will briefly drop all active proxy connections on this server. Continue?',
+  },
+  tasks: {
+    retry: 'Retry',
+    retried: 'Task re-dispatched',
+  },
+  updates: {
+    confirmReinstallTo: 'Reinstall / switch from {from} to {to}? The panel will restart briefly.',
   },
 }

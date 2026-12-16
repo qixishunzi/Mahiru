@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NInput, NInputNumber, NSelect, NSwitch } from 'naive-ui'
 import type { ConfigFieldSpec } from '@/api/config'
@@ -13,6 +13,7 @@ const props = withDefaults(
   defineProps<{
     fields: ConfigFieldSpec[]
     modelValue: Record<string, string> | null | undefined
+    kind?: string
     labelOf: (name: string) => string
     hintOf?: (name: string) => string | undefined
     disabled?: boolean
@@ -25,15 +26,38 @@ const emit = defineEmits<{ 'update:modelValue': [Record<string, string>] }>()
 const { t } = useI18n()
 
 const value = computed<Record<string, string>>(() => props.modelValue ?? {})
+const initialMasked = new Set<string>()
+const fieldsKey = computed(() => `${props.kind ?? ''}\0${props.fields.map((f) => f.name).join('\0')}`)
+
+function collectMasked() {
+  const mv = props.modelValue ?? {}
+  for (const f of props.fields) {
+    if (f.type === 'secret' && mv[f.name] === MASKED) initialMasked.add(f.name)
+  }
+}
+
+watch(
+  fieldsKey,
+  () => {
+    initialMasked.clear()
+    collectMasked()
+  },
+  { immediate: true },
+)
+
+watch(
+  () => props.modelValue,
+  () => collectMasked(),
+  { immediate: true, deep: true },
+)
 
 function set(name: string, v: string) {
   emit('update:modelValue', { ...value.value, [name]: v })
 }
 
 function onSecret(name: string, v: string) {
-  // clearing the box after typing restores "unchanged" when a secret is stored
-  const stored = (props.modelValue ?? {})[name]
-  set(name, v === '' && stored === MASKED ? MASKED : v)
+  // clearing the box after typing restores "unchanged" when a secret was initially stored
+  set(name, v === '' && initialMasked.has(name) ? MASKED : v)
 }
 
 const secretStored = (name: string) => value.value[name] === MASKED

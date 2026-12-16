@@ -411,6 +411,9 @@ export default {
     down_bps: 'Download rate',
     up_bps: 'Upload rate',
     detail: 'Details',
+    auto_limits: 'Auto limits',
+    node_limits: 'Per-node limits',
+    traffic_mode: 'Traffic mode',
   },
   // Section titles for meta field groups (crud.Field.Group).
   fieldGroups: {

@@ -106,14 +106,15 @@ const overrideRows = computed(() => {
   if (o.device_limit !== undefined && o.device_limit !== null) rows.push([t('fields.device_limit'), String(o.device_limit || t('common.unlimited'))])
   if (o.conn_limit !== undefined && o.conn_limit !== null) rows.push([t('fields.conn_limit'), String(o.conn_limit || t('common.unlimited'))])
   if (o.node_ids?.length) rows.push([t('ent.nodesScope'), t('ent.nodesCount', { n: o.node_ids.length })])
-  if (o.ratio_num && o.ratio_den) rows.push([t('plan.columns.ratio'), formatRatio(o.ratio_num, o.ratio_den)])
+  if ((o.ratio_den ?? 0) > 0) rows.push([t('plan.columns.ratio'), formatRatio(o.ratio_num ?? 0, o.ratio_den)])
   return rows
 })
 
+const noNodes = computed(() => !(snap.value?.node_ids?.length) && !(snap.value?.node_group_ids?.length))
 const nodeScope = computed(() => {
   const n = snap.value?.node_ids?.length ?? 0
   const g = snap.value?.node_group_ids?.length ?? 0
-  if (!n && !g) return t('ent.nodesAll')
+  if (!n && !g) return t('ent.nodesNone')
   return [n ? t('ent.nodesCount', { n }) : '', g ? t('ent.groupsCount', { n: g }) : ''].filter(Boolean).join(' · ')
 })
 
@@ -225,7 +226,7 @@ const expiryClass = computed(() => {
             <dt>{{ t('usr.columns.devices') }}</dt>
             <dd class="num">{{ snap?.device_limit || '∞' }} / {{ snap?.conn_limit || '∞' }}</dd>
             <dt>{{ t('ent.nodesScope') }}</dt>
-            <dd>{{ nodeScope }}</dd>
+            <dd :class="noNodes ? 'text-warn' : ''">{{ nodeScope }}</dd>
             <dt>{{ t('plan.columns.ratio') }}</dt>
             <dd class="num">{{ formatRatio(snap?.ratio_num, snap?.ratio_den) }}</dd>
           </dl>

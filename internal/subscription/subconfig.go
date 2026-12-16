@@ -176,19 +176,47 @@ func (s *Service) SaveSubGroups(sub *model.Subscription, groups []GroupView, ren
 	for _, g := range list {
 		byName[mapStr(g, "name")] = g
 	}
+	wantNames := map[string]bool{}
+	for _, v := range groups {
+		if n := strings.TrimSpace(v.Name); n != "" {
+			wantNames[n] = true
+		}
+	}
+	oldByNew := map[string]string{}
+	renamedOld := map[string]bool{}
+	for oldName, newName := range renames {
+		oldName, newName = strings.TrimSpace(oldName), strings.TrimSpace(newName)
+		if oldName != "" && newName != "" && oldName != newName && wantNames[newName] {
+			oldByNew[newName] = oldName
+			renamedOld[oldName] = true
+		}
+	}
 	seq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 	seen := map[string]bool{}
+	used := map[*yaml.Node]bool{}
 	for _, v := range groups {
 		name := strings.TrimSpace(v.Name)
 		if name == "" || seen[name] {
 			return httpx.InvalidField("groups", fmt.Sprintf("empty or repeated group name %q", name))
 		}
 		seen[name] = true
-		g := byName[name]
+		var g *yaml.Node
+		if old := oldByNew[name]; old != "" {
+			if cand := byName[old]; cand != nil && !used[cand] {
+				g = cand
+			}
+		}
+		if g == nil && !renamedOld[name] {
+			if cand := byName[name]; cand != nil && !used[cand] {
+				g = cand
+			}
+		}
 		if g == nil {
 			g = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-			mapSet(g, "name", strNode(name))
+		} else {
+			used[g] = true
 		}
+		mapSet(g, "name", strNode(name))
 		typ := strings.TrimSpace(v.Type)
 		if typ == "" {
 			typ = "select"

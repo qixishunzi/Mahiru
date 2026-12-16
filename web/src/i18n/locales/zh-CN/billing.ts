@@ -14,6 +14,8 @@ export default {
     conns: '连接数',
     connsUnit: '连接',
     connsHelp: '同一时刻的并发连接数，不是设备数：一台设备正常上网就有几十到上百条连接。单人建议 100–150，多设备 200–400，家庭 500–800；拿不准就不限。',
+    perNodeHint: '留空继承套餐 · 0 表示不限',
+    fromPlanSummary: '当前套餐：{v}',
     saved: '限速已保存',
   },
   plan: {
@@ -108,6 +110,10 @@ export default {
     },
     synced: '已提交同步',
     syncedCount: '已同步 {n} 个权益',
+    syncAfterEditTitle: '套餐已保存，是否同步到已有用户？',
+    syncAfterEditBody: '当前有 {n} 个用户使用此套餐。同步将更新限额、速率、设备数、连接数、重置策略与权限，但会保留已用流量和到期时间。',
+    syncNow: '立即同步',
+    syncLater: '暂不同步',
   },
   sub: {
     subtitle: '订阅链接、访问 Token、各客户端格式与生成预览。',
@@ -146,6 +152,8 @@ export default {
     warnings: '生成警告',
     headers: '响应头',
     previewEmpty: '选择客户端格式后生成预览',
+    ownConfigBadge: '已自定义配置',
+    ownConfigNotice: '当前订阅已使用自定义配置，仅切换 Clash/Mihomo 模板不会生效；如需恢复使用模板，请先在「编辑配置」中重置。',
   },
   tpl: {
     subtitle: '为不同客户端生成代理组、分流规则与 DNS。模板仅使用受限语法，不执行任何脚本。',

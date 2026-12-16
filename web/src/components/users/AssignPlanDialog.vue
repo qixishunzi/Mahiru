@@ -18,7 +18,7 @@ const { t } = useI18n()
 const planId = ref<string | null>(null)
 const plan = ref<Plan | null>(null)
 const startsAt = ref<number | null>(null)
-const priority = ref<number>(0)
+const priority = ref<number | null>(null)
 const remark = ref('')
 const saving = ref(false)
 
@@ -29,7 +29,7 @@ watch(
       planId.value = null
       plan.value = null
       startsAt.value = null
-      priority.value = 0
+      priority.value = null
       remark.value = ''
     }
   },
@@ -64,7 +64,8 @@ async function submit() {
   if (!planId.value) return
   saving.value = true
   try {
-    const input: EntitlementInput & { remark?: string } = { plan_id: planId.value, priority: priority.value }
+    const input: EntitlementInput & { remark?: string } = { plan_id: planId.value }
+    if (priority.value !== null) input.priority = priority.value
     if (remark.value.trim()) input.remark = remark.value.trim()
     if (startsAt.value) input.starts_at = new Date(startsAt.value).toISOString()
     await usersApi.assign(props.userId, input)
@@ -102,7 +103,7 @@ async function submit() {
         <NDatePicker v-model:value="startsAt" type="datetime" clearable class="w-full" />
       </NFormItem>
       <NFormItem :label="t('ent.priority')">
-        <NInputNumber v-model:value="priority" :precision="0" class="w-full" />
+        <NInputNumber v-model:value="priority" :precision="0" clearable :placeholder="t('common.auto')" class="w-full" />
       </NFormItem>
     </div>
     <NFormItem :label="t('fields.remark')" :show-feedback="false">

@@ -15,6 +15,8 @@ const DETAIL: Record<string, Builder> = {
   inbounds: (id) => ({ name: 'nodes', query: { inbound: id } }),
   'forward-chains': (id) => ({ name: 'chain-editor', params: { id } }),
   'subscription-templates': (id) => ({ name: 'sub-template-editor', params: { id } }),
+  // SubscriptionsPage lists only the admin's own subscriptions; specific IDs open in GenericResourcePage.
+  subscriptions: (id) => ({ name: 'resource', params: { resource: 'subscriptions' }, query: { open: id } }),
 }
 
 const PAGE: Record<string, { name: string; query?: Record<string, string> }> = {
@@ -40,6 +42,7 @@ const PAGE: Record<string, { name: string; query?: Record<string, string> }> = {
   'wireguard-peers': { name: 'private-links', query: { tab: 'peers' } },
   users: { name: 'users' },
   plans: { name: 'plans' },
+  subscriptions: { name: 'subscriptions' },
   'subscription-templates': { name: 'subscription-templates' },
   'dns-policies': { name: 'servers' },
   'dns-providers': { name: 'dns-providers' },

@@ -7,6 +7,7 @@ import { NAlert, NButton, NForm, NFormItem, NInput, NSpin } from 'naive-ui'
 import { isApiError } from '@/api/client'
 import { invitesApi } from '@/api/users'
 import { useUserAuthStore } from '@/stores/userAuth'
+import { feedback } from '@/services/feedback'
 import { errorMessage } from '@/utils/labels'
 import { meetsPasswordPolicy } from '@/utils/password'
 import AuthShell from '@/components/common/AuthShell.vue'
@@ -53,14 +54,31 @@ function validate(): boolean {
 }
 
 async function submit() {
+  if (loading.value) return
   error.value = ''
   if (!validate()) return
   loading.value = true
   try {
     const f = form.value
-    await invitesApi.accept(token, { username: f.username.trim(), email: f.email.trim() || undefined, password: f.password })
-    const u = await ua.login({ username: f.username.trim(), password: f.password }).catch(() => null)
-    await router.replace(u ? { name: 'user-home' } : { name: 'user-login' })
+    const res = await invitesApi.accept(token, {
+      username: f.username.trim(),
+      email: f.email.trim() || undefined,
+      password: f.password,
+    })
+    if (res?.csrf_token && res.user) {
+      ua.adopt({ user: res.user, csrf_token: res.csrf_token, traffic_monitor: res.traffic_monitor })
+      await router.replace({ name: 'user-home' })
+      return
+    }
+    if (res?.logged_in || res?.csrf_token) {
+      const u = await ua.fetchMe(true).catch(() => null)
+      if (u) {
+        await router.replace({ name: 'user-home' })
+        return
+      }
+    }
+    feedback.success(t('usr.created'))
+    await router.replace({ name: 'user-login' })
   } catch (e) {
     if (isApiError(e) && e.status === 404) valid.value = false
     else if (isApiError(e) && e.details.length) errors.value = e.fieldErrors()

@@ -18,6 +18,7 @@ import UserCard from '@/components/users/UserCard.vue'
 import OnlinePopover from '@/components/users/OnlinePopover.vue'
 import UserSummary from '@/components/users/UserSummary.vue'
 import { expiryText } from '@/components/users/userDisplay'
+import { userFormOverrides } from '@/components/users/userForm'
 
 const ResetPasswordDialog = defineAsyncComponent(() => import('@/components/users/ResetPasswordDialog.vue'))
 const CreateUserDialog = defineAsyncComponent(() => import('@/components/users/CreateUserDialog.vue'))
@@ -126,8 +127,8 @@ function closePlanPick(v: { plan_id: string } | undefined) {
 }
 
 const overrides = computed<ResourceOverrides>(() => ({
-  // per-node limits are edited in the 限速 dialog
-  form: { node_limits: { hidden: () => true } },
+  // per-node limits are edited in the 限速 dialog; share ratio and from-plan placeholders with UserDrawer
+  form: userFormOverrides(t),
   columnOrder: ['email', 'remark', 'status'],
   // cards by default; the admin can switch to the table (remembered)
   defaultView: 'card',

@@ -114,3 +114,84 @@ func TestSubscriptionGroupRenameFollowsRules(t *testing.T) {
 		t.Fatalf("rules still name %q:\n%s", old, content)
 	}
 }
+
+// Renaming a url-test group preserves its YAML attributes (url, interval,
+// tolerance, filter, exclude-filter, icon, etc.) in place.
+func TestSubscriptionGroupRenamePreservesAttributes(t *testing.T) {
+	s := testService(t)
+	db := s.d.DB
+	a := model.Admin{Username: "boss2", Status: "active"}
+	db.Create(&a)
+	sub := model.Subscription{OwnerKind: "admin", OwnerID: a.ID, Name: "自定", Enabled: true}
+	db.Create(&sub)
+	en := model.ExternalNode{
+		StableKey: "jp1.example", Name: "日本 01", Protocol: "trojan", Server: "jp1.example", Port: 443, Enabled: true, CountryCode: "JP",
+		Spec: secret.JSON[model.ProxySpec]{V: model.ProxySpec{Protocol: "trojan", Server: "jp1.example", Port: 443, Password: "p"}},
+	}
+	if err := db.Create(&en).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	raw := `proxies: []
+proxy-groups:
+  - name: 自动测速
+    type: url-test
+    include-all: true
+    url: https://www.gstatic.com/generate_204
+    interval: 180
+    tolerance: 75
+    filter: "(?i)日本|JP"
+    exclude-filter: "(?i)倍率"
+    icon: https://example.com/jp.png
+  - name: 手动选择
+    type: select
+    proxies:
+      - 自动测速
+      - DIRECT
+rules:
+  - MATCH,自动测速
+`
+	if err := s.SaveSubConfig(&sub, raw); err != nil {
+		t.Fatal(err)
+	}
+	groups, _, err := s.SubGroups(&sub)
+	if err != nil || len(groups) != 2 {
+		t.Fatalf("SubGroups: %+v err=%v", groups, err)
+	}
+	groups[0].Name = "日本极速"
+	groups[1].Proxies = []string{"日本极速", "DIRECT"}
+	if err := s.SaveSubGroups(&sub, groups, map[string]string{"自动测速": "日本极速"}); err != nil {
+		t.Fatal(err)
+	}
+
+	content, _, err := s.SubConfig(&sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, list, err := groupsNode([]byte(content))
+	if err != nil || len(list) != 2 {
+		t.Fatalf("groupsNode: len=%d err=%v\n%s", len(list), err, content)
+	}
+	g := list[0]
+	if got := mapStr(g, "name"); got != "日本极速" {
+		t.Fatalf("name = %q, want 日本极速", got)
+	}
+	if got := mapStr(g, "type"); got != "url-test" {
+		t.Fatalf("type = %q, want url-test", got)
+	}
+	for k, want := range map[string]string{
+		"url":            "https://www.gstatic.com/generate_204",
+		"interval":       "180",
+		"tolerance":      "75",
+		"filter":         "(?i)日本|JP",
+		"exclude-filter": "(?i)倍率",
+		"icon":           "https://example.com/jp.png",
+	} {
+		if got := mapStr(g, k); got != want {
+			t.Fatalf("attribute %q wiped/changed: got %q, want %q\n%s", k, got, want, content)
+		}
+	}
+	if !strings.Contains(content, "MATCH,日本极速") {
+		t.Fatalf("rule target not updated:\n%s", content)
+	}
+}

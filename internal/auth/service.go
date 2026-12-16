@@ -411,6 +411,26 @@ func (s *Service) finishUser(c *gin.Context, u *model.User, name string, in Logi
 	return u, sess, tok, nil
 }
 
+// CreateUserSession creates a session for an already-authenticated or newly
+// registered user (e.g. invite registration), updating last_login_at and
+// recording a login log entry.
+func (s *Service) CreateUserSession(c *gin.Context, u *model.User, reason string) (*model.Session, string, error) {
+	ip, ua := c.ClientIP(), c.Request.UserAgent()
+	if u.Status != model.StatusActive {
+		s.logLogin(KindUser, u.ID, u.Username, ip, ua, false, "inactive:"+trunc(u.Status, 32))
+		return nil, "", ErrInvalidCredentials
+	}
+	now := time.Now().UTC()
+	s.DB.Model(u).Updates(map[string]any{"last_login_at": now})
+	u.LastLoginAt = &now
+	sess, tok, err := s.createSession(KindUser, u.ID, ip, ua, s.UserTTL, false)
+	if err != nil {
+		return nil, "", err
+	}
+	s.logLogin(KindUser, u.ID, u.Username, ip, ua, true, reason)
+	return sess, tok, nil
+}
+
 // LoginUserTelegram signs in the user bound to a Telegram account whose
 // identity the caller has verified (Telegram Mini App launch data). Inactive
 // users are refused like a wrong password.

@@ -229,6 +229,7 @@ const passphrase = ref('')
 const restoring = ref(false)
 const restoreResult = ref<RestoreResult | undefined>(undefined)
 const restoreOutcome = ref<'done' | 'manual' | 'timeout'>('done')
+const restoreEpoch = ref(0)
 
 const restoreInstructions = computed(() => {
   const r = restoreResult.value
@@ -307,6 +308,8 @@ async function runRestore() {
     feedback.success(t('bak.restoreDone'))
     // the restored database may carry different sessions / permissions
     await auth.fetchMe(true).catch(() => null)
+    await list.reload()
+    restoreEpoch.value++
   } catch (e) {
     reportError(e)
   } finally {
@@ -501,7 +504,7 @@ function onPageSize(s: number) {
 
     <section class="m-panel p-5">
       <h2 class="m-0 mb-4 text-[15px] font-semibold">{{ t('bak.settingsTitle') }}</h2>
-      <BackupSettingsForm />
+      <BackupSettingsForm :key="restoreEpoch" />
     </section>
 
     <NModal v-model:show="createShow" preset="card" :title="t('bak.createTitle')" style="width: min(440px, calc(100vw - 32px))">

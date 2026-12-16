@@ -90,6 +90,7 @@ const chartOption = computed(() =>
 const trafficEmpty = computed(() => !!traffic.data.value && traffic.data.value.every((p) => !p.up && !p.down))
 
 const firstSub = computed(() => subs.data.value?.[0] ?? null)
+const firstSubUrl = computed(() => (firstSub.value ? firstSub.value.short_url || firstSub.value.url : ''))
 const qrShow = ref(false)
 </script>
 
@@ -166,7 +167,7 @@ const qrShow = ref(false)
             >
               <template v-if="firstSub">
                 <div class="rounded-md border border-line bg-surface-2 px-3 py-2 text-[12px]">
-                  <CopyText :text="firstSub.url" truncate />
+                  <CopyText :text="firstSubUrl" truncate />
                 </div>
                 <div class="mt-3 flex items-center justify-end gap-2">
                   <NButton size="small" secondary @click="qrShow = true">
@@ -174,7 +175,7 @@ const qrShow = ref(false)
                     {{ t('uc.subs.qr') }}
                   </NButton>
                 </div>
-                <QrCodeDialog v-model:show="qrShow" :text="firstSub.url" :title="firstSub.name" />
+                <QrCodeDialog v-model:show="qrShow" :text="firstSubUrl" :title="firstSub.name" />
               </template>
             </AsyncState>
           </section>

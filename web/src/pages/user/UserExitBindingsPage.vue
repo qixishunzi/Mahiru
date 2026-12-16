@@ -3,6 +3,7 @@ import FieldLabel from '@/components/common/FieldLabel.vue'
 import { computed, h, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  NAlert,
   NButton,
   NDataTable,
   NForm,
@@ -55,6 +56,7 @@ function openCreate() {
 }
 
 async function submit() {
+  if (saving.value) return
   const e: Record<string, string> = {}
   if (!form.value.external_node_id) e.external_node_id = t('common.required')
   errors.value = e
@@ -210,6 +212,7 @@ const columns = computed<DataTableColumns<UserExitBinding>>(() => [
             <TagsInput v-model="form.ip_cidr" cidr />
           </NFormItem>
         </template>
+        <NAlert v-if="errors.match" type="error" :show-icon="false" class="mb-3">{{ errors.match }}</NAlert>
         <div class="flex justify-end gap-2">
           <NButton @click="show = false">{{ t('common.cancel') }}</NButton>
           <NButton type="primary" attr-type="submit" :loading="saving">{{ t('common.create') }}</NButton>

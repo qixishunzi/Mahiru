@@ -18,11 +18,16 @@ const { t } = useI18n()
 const auth = useAuthStore()
 const canWrite = computed(() => auth.can('updates:write'))
 
+type UpdaterExt = PanelUpdateInfo['updater'] & { finished_at?: string; requested_at?: string }
+
 const info = ref<PanelUpdateInfo | null>(null)
 const loading = ref(false)
 const starting = ref(false)
 const following = ref(false)
 const startedFrom = ref('')
+let requestedAt = 0
+let prevLog = ''
+let sawProgress = false
 let timer: ReturnType<typeof setTimeout> | null = null
 
 async function load(refresh = false) {
@@ -38,7 +43,15 @@ async function load(refresh = false) {
 onMounted(async () => {
   await load()
   const s = info.value?.updater.status
-  if (s === 'queued' || s === 'running' || info.value?.updater.pending) follow()
+  if (s === 'queued' || s === 'running' || info.value?.updater.pending) {
+    startedFrom.value = info.value?.current ?? ''
+    reinstalling.value = !info.value?.available
+    const u = info.value?.updater as UpdaterExt | undefined
+    const parsed = u?.requested_at ? Date.parse(u.requested_at) : NaN
+    requestedAt = Number.isFinite(parsed) ? parsed : 0
+    sawProgress = s === 'running'
+    follow()
+  }
 })
 onBeforeUnmount(() => {
   if (timer) clearTimeout(timer)
@@ -51,18 +64,25 @@ const reinstalling = ref(false)
 // a newer release, or the current one installed again
 async function start() {
   const v = info.value?.latest?.version
+  const cur = info.value?.current ?? ''
   const again = !info.value?.available
   const content = again
-    ? t('pupd.confirmReinstall', { version: info.value?.current ?? '' })
-    : t('pupd.confirm', { from: info.value?.current ?? '', to: v })
+    ? cur && cur !== v
+      ? t('updates.confirmReinstallTo', { from: cur, to: v })
+      : t('pupd.confirmReinstall', { version: cur })
+    : t('pupd.confirm', { from: cur, to: v })
   if (!v || !(await confirmDialog({ content }))) return
   starting.value = true
   try {
-    const st = again ? await panelUpdateApi.reinstall() : await panelUpdateApi.update(v)
+    prevLog = info.value?.updater.log ?? ''
+    const st = (again ? await panelUpdateApi.reinstall() : await panelUpdateApi.update(v)) as UpdaterExt
+    const parsedReq = st.requested_at ? Date.parse(st.requested_at) : NaN
+    requestedAt = Number.isFinite(parsedReq) ? parsedReq : Date.now()
+    sawProgress = st.status === 'running'
     // the queued request, without the previous run's log and result
     if (info.value) info.value = { ...info.value, updater: st }
     reinstalling.value = again
-    startedFrom.value = info.value?.current ?? ''
+    startedFrom.value = cur
     follow()
   } catch (e) {
     reportError(e)
@@ -71,15 +91,38 @@ async function start() {
   }
 }
 
+function isStaleTerminal(u: UpdaterExt | undefined): boolean {
+  if (!u || (u.status !== 'ok' && u.status !== 'failed')) return false
+  if (u.finished_at) {
+    const finishedMs = Date.parse(u.finished_at)
+    if (Number.isFinite(finishedMs) && requestedAt > 0 && finishedMs < requestedAt) return true
+  }
+  if (!sawProgress && requestedAt > 0 && prevLog && u.log === prevLog && Date.now() - requestedAt < 15000) {
+    return true
+  }
+  return false
+}
+
 // the panel restarts during the update: requests fail for a while, then the
 // new version answers
 function follow() {
+  if (timer) clearTimeout(timer)
   following.value = true
   const tick = async () => {
+    let next: PanelUpdateInfo | null = null
     try {
-      info.value = await panelUpdateApi.get(false)
+      next = await panelUpdateApi.get(false)
     } catch {
-      // restarting
+      sawProgress = true // restarting
+    }
+    if (next) {
+      const u = next.updater as UpdaterExt
+      if (u.status === 'running') sawProgress = true
+      if (isStaleTerminal(u)) {
+        timer = setTimeout(tick, 2000)
+        return
+      }
+      info.value = next
     }
     const s = info.value?.updater.status
     if (s === 'ok' || s === 'failed') {
@@ -113,7 +156,7 @@ const notes = computed(() =>
     }),
 )
 const updated = computed(
-  () => updater.value?.status === 'ok' && !!startedFrom.value && (reinstalling.value || info.value?.current !== startedFrom.value),
+  () => !following.value && updater.value?.status === 'ok' && !!startedFrom.value && (reinstalling.value || info.value?.current !== startedFrom.value),
 )
 </script>
 

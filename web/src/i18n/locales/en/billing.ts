@@ -14,6 +14,8 @@ export default {
     conns: 'Connections',
     connsUnit: 'conns',
     connsHelp: 'Simultaneous connections, not devices: one device opens tens to hundreds while browsing. About 100–150 for one person, 200–400 for several devices, 500–800 for a household; leave it unlimited if unsure.',
+    perNodeHint: 'Empty = inherit · 0 = unlimited',
+    fromPlanSummary: 'From plans: {v}',
     saved: 'Limits saved',
   },
   plan: {
@@ -108,6 +110,10 @@ export default {
     },
     synced: 'Sync submitted',
     syncedCount: '{n} entitlements synced',
+    syncAfterEditTitle: 'Plan saved — sync to existing users?',
+    syncAfterEditBody: '{n} existing users hold this plan. Syncing updates quota, speed, device/connection limits, reset policy and permissions while keeping used traffic and expiry dates.',
+    syncNow: 'Sync now',
+    syncLater: 'Not now',
   },
   sub: {
     subtitle: 'Subscription links, access tokens, client formats and rendered previews.',
@@ -146,6 +152,8 @@ export default {
     warnings: 'Generator warnings',
     headers: 'Response headers',
     previewEmpty: 'Pick a client format to render a preview',
+    ownConfigBadge: 'Custom config',
+    ownConfigNotice: 'This subscription uses a custom config override, which takes precedence over Clash/Mihomo templates. Reset custom config in Edit Config to use templates again.',
   },
   tpl: {
     subtitle: 'Generate proxy groups, routing rules and DNS for each client. Templates use a restricted syntax and never run scripts.',

@@ -121,6 +121,8 @@ export interface ClientConfig {
   csrfToken?: () => string | null | undefined
   /** Called for 401 responses unless the request opted out with `silent401`. */
   onUnauthorized?: (err: ApiError) => void
+  /** Called once on 403 `csrf_failed`; return `true` after refreshing the token to retry. */
+  onCsrfExpired?: () => Promise<boolean>
   fetchImpl?: typeof fetch
 }
 
@@ -170,7 +172,12 @@ export function createClient(cfg: ClientConfig): ApiClient {
     return h
   }
 
-  async function raw(method: string, path: string, opts?: RequestOptions): Promise<Response> {
+  async function rawOnce(
+    method: string,
+    path: string,
+    opts: RequestOptions | undefined,
+    csrfRetried: boolean,
+  ): Promise<Response> {
     const hasBody = opts?.body !== undefined
     // a FormData body (file upload) is sent as multipart, with its own Content-Type
     const form = typeof FormData !== 'undefined' && opts?.body instanceof FormData ? opts.body : null
@@ -190,10 +197,20 @@ export function createClient(cfg: ClientConfig): ApiClient {
     if (!res.ok) {
       const text = await res.text().catch(() => '')
       const err = parseError(res.status, text, res.headers.get('X-Request-ID'))
-      if (res.status === 401 && !opts?.silent401 && err.code !== 'totp_required') cfg.onUnauthorized?.(err)
+      if (res.status === 403 && err.code === 'csrf_failed' && !csrfRetried && cfg.onCsrfExpired) {
+        const refreshed = await cfg.onCsrfExpired().catch(() => false)
+        if (refreshed) return rawOnce(method, path, opts, true)
+      }
+      if (res.status === 401 && !opts?.silent401 && err.code !== 'totp_required' && err.code !== 'totp_invalid') {
+        cfg.onUnauthorized?.(err)
+      }
       throw err
     }
     return res
+  }
+
+  function raw(method: string, path: string, opts?: RequestOptions): Promise<Response> {
+    return rawOnce(method, path, opts, false)
   }
 
   async function request<T>(method: string, path: string, opts?: RequestOptions): Promise<Envelope<T>> {

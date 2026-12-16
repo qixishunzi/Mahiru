@@ -247,5 +247,8 @@ export default {
       limit: '{n}/{max}',
       none: '没有模板',
     },
+    external: {
+      importedWithSkip: '已导入 {added} 个节点，跳过 {skipped} 个重复项',
+    },
   },
 }

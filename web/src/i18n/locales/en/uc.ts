@@ -247,5 +247,8 @@ export default {
       limit: '{n}/{max}',
       none: 'No templates',
     },
+    external: {
+      importedWithSkip: 'Imported {added} nodes, skipped {skipped} duplicates',
+    },
   },
 }

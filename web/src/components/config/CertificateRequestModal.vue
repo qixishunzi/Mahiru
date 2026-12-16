@@ -56,6 +56,9 @@ watch(
 )
 
 const hasWildcard = computed(() => domains.value.some((d) => d.startsWith('*.')))
+watch(hasWildcard, (w) => {
+  if (w && challenge.value === 'http-01') challenge.value = 'dns-01'
+})
 const caUrl = computed(() =>
   caKey.value === 'custom' ? caCustom.value.trim() : (CA_PRESETS.find((p) => p.key === caKey.value)?.url ?? ''),
 )

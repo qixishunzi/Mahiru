@@ -62,6 +62,6 @@ export const ucApi = {
   deleteExitBinding: (id: string) => userApi.del(`/exit-bindings/${encodeURIComponent(id)}`),
   externalNodes: (signal?: AbortSignal) =>
     userApi.get<ExternalNode[] | null>('/external-nodes', undefined, { signal }).then((v) => v ?? []),
-  importExternalNodes: (text: string) => userApi.post<{ created: number }>('/external-nodes', { text }),
+  importExternalNodes: (text: string) => userApi.post<{ created: number; skipped?: number }>('/external-nodes', { text }),
   deleteExternalNode: (id: string) => userApi.del(`/external-nodes/${encodeURIComponent(id)}`),
 }

@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, h, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NDataTable, NTabPane, NTabs, NTag, type DataTableColumns } from 'naive-ui'
-import { Copy, Gauge, Pencil } from '@lucide/vue'
+import { NButton, NDataTable, NSwitch, NTabPane, NTabs, NTag, type DataTableColumns } from 'naive-ui'
+import { Copy, Gauge, Pencil, Trash2 } from '@lucide/vue'
 import type { Inbound, Node, SpeedtestResult } from '@/api/types'
 import { resourceApi } from '@/api/resources'
 import { speedtestApi } from '@/api/ops'
 import { useAuthStore } from '@/stores/auth'
 import { useBreakpoint } from '@/composables/useBreakpoint'
+import { confirmResourceDelete } from '@/composables/useResourceDelete'
+import { feedback, reportError } from '@/services/feedback'
 import { enumLabel } from '@/utils/labels'
 import { formatLatency, formatLimitRate, formatNodeLatency, formatRatio } from '@/utils/format'
 import AsyncState from '@/components/common/AsyncState.vue'
@@ -26,7 +28,7 @@ import { stackColumns } from '@/utils/stackColumns'
 
 // One node: what it is and where it runs, its speed-test history and its
 // share link. Editing opens the node wizard (or the generic form).
-const props = defineProps<{ show: boolean; nodeId: string | null; tab: string }>()
+const props = defineProps<{ show: boolean; nodeId: string | null; tab: string; refreshKey?: number }>()
 const emit = defineEmits<{ 'update:show': [boolean]; 'update:tab': [string]; edit: [Node]; clone: [Node]; changed: [] }>()
 const { t } = useI18n()
 const auth = useAuthStore()
@@ -93,16 +95,46 @@ async function loadHistory() {
 }
 
 watch(
-  () => [props.show, props.nodeId] as const,
-  ([show, id]) => {
+  () => [props.show, props.nodeId, props.refreshKey] as const,
+  ([show, id], prev) => {
     if (!show || !id) return
-    node.value = null
-    history.value = []
+    const sameNode = !!prev && prev[0] && prev[1] === id && node.value?.id === id
+    if (!sameNode) {
+      node.value = null
+      history.value = []
+      void loadHistory()
+    }
     void load()
-    void loadHistory()
   },
   { immediate: true },
 )
+
+const toggling = ref(false)
+async function toggleEnabled(on: boolean) {
+  const n = node.value
+  if (!n || toggling.value) return
+  toggling.value = true
+  try {
+    node.value = await resourceApi.update<Node>('nodes', n.id, { enabled: on })
+    feedback.success(t('resource.updated'))
+    emit('changed')
+  } catch (e) {
+    reportError(e)
+  } finally {
+    toggling.value = false
+  }
+}
+
+async function remove() {
+  const n = node.value
+  if (!n) return
+  if (await confirmResourceDelete('nodes', n.id, n.name)) {
+    emit('changed')
+    emit('update:show', false)
+  }
+}
+
+defineExpose({ reload: load })
 
 const running = computed(() => !!props.nodeId && isRunning(props.nodeId))
 // refresh history and the stored health once a test of this node finishes
@@ -196,7 +228,7 @@ const flag = computed(() => countryFlag(node.value?.country_code))
 
     <AsyncState v-if="!node" :loading="loading" :error="error" :path="`/api/v1/admin/nodes/${nodeId ?? ''}`" @retry="load" />
     <template v-else>
-      <div class="mb-3 flex flex-wrap gap-2">
+      <div class="mb-3 flex flex-wrap items-center gap-2">
         <NButton v-if="auth.can('nodes:write')" size="small" secondary @click="emit('edit', node)">
           <template #icon><Pencil :size="14" /></template>
           {{ t('common.edit') }}
@@ -209,6 +241,16 @@ const flag = computed(() => countryFlag(node.value?.country_code))
           <template #icon><Copy :size="14" /></template>
           {{ t('nodew.clone') }}
         </NButton>
+        <div v-if="auth.can('nodes:write')" class="ml-auto flex items-center gap-2">
+          <label class="flex items-center gap-1.5 text-[12.5px] text-ink-2">
+            <NSwitch size="small" :value="node.enabled !== false" :loading="toggling" @update:value="toggleEnabled" />
+            <span>{{ node.enabled !== false ? t('common.enabled') : t('common.disabled') }}</span>
+          </label>
+          <NButton size="small" secondary type="error" @click="remove">
+            <template #icon><Trash2 :size="14" /></template>
+            {{ t('common.delete') }}
+          </NButton>
+        </div>
       </div>
 
       <NTabs :value="activeTab" type="line" :tabs-padding="0" @update:value="(v: string) => emit('update:tab', v)">

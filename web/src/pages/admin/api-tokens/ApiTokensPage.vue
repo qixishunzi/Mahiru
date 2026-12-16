@@ -5,8 +5,9 @@ import { NPopover, NTag } from 'naive-ui'
 import { Ban, Plus, RotateCw } from '@lucide/vue'
 import type { IssuedAPIToken, ResourceRow } from '@/api/types'
 import { systemApi } from '@/api/system'
+import { useAuthStore } from '@/stores/auth'
 import { useAsync } from '@/composables/useAsync'
-import { confirmDialog, feedback, reportError } from '@/services/feedback'
+import { confirmDialog, feedback } from '@/services/feedback'
 import { parseDate } from '@/utils/format'
 import StatusTag from '@/components/common/StatusTag.vue'
 import ResourcePage from '@/components/resource/ResourcePage.vue'
@@ -17,9 +18,10 @@ import ApiTokenCreateModal from '@/components/system/ApiTokenCreateModal.vue'
 import TokenRevealModal from '@/components/system/TokenRevealModal.vue'
 
 const { t } = useI18n()
+const auth = useAuthStore()
 
 const page = ref<InstanceType<typeof ResourcePage> | null>(null)
-const catalog = useAsync(() => systemApi.permissions())
+const catalog = useAsync(() => systemApi.permissions(), { immediate: auth.can('roles:read') })
 const createShow = ref(false)
 const reveal = ref<{ show: boolean; token: string; name: string; title: string }>({ show: false, token: '', name: '', title: '' })
 
@@ -52,10 +54,6 @@ const overrides = computed<ResourceOverrides>(() => ({
       primary: true,
       perm: 'api_tokens:write',
       handler: () => {
-        if (!catalog.data.value) {
-          reportError(catalog.error.value ?? new Error(t('adm.catalogFailed')))
-          return
-        }
         createShow.value = true
       },
     },
@@ -151,7 +149,6 @@ const overrides = computed<ResourceOverrides>(() => ({
   <div>
     <ResourcePage ref="page" resource="api-tokens" :title="t('tok.title')" :overrides="overrides" />
     <ApiTokenCreateModal
-      v-if="catalog.data.value"
       v-model:show="createShow"
       :catalog="catalog.data.value"
       @created="(issued) => showToken(issued, t('tok.revealTitle'))"

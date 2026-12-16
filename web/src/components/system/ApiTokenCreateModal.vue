@@ -10,7 +10,7 @@ import { reportError } from '@/services/feedback'
 import TagsInput from '@/components/resource/TagsInput.vue'
 import PermissionMatrix from './PermissionMatrix.vue'
 
-const props = defineProps<{ show: boolean; catalog: PermissionCatalog }>()
+const props = defineProps<{ show: boolean; catalog?: PermissionCatalog | null }>()
 const emit = defineEmits<{ 'update:show': [boolean]; created: [IssuedAPIToken] }>()
 const { t } = useI18n()
 
@@ -90,9 +90,10 @@ async function submit() {
       </NFormItem>
       <NFormItem required :validation-status="errors.scopes ? 'error' : undefined" :feedback="errors.scopes">
         <template #label><FieldLabel :text="t('tok.scopes')" :help="t('tok.scopesHint')" /></template>
-        <div class="max-h-[46vh] w-full overflow-y-auto pr-1">
+        <div v-if="catalog" class="max-h-[46vh] w-full overflow-y-auto pr-1">
           <PermissionMatrix v-model="scopes" :catalog="catalog" :allow-super="false" :allow-all="false" />
         </div>
+        <TagsInput v-else v-model="scopes" />
       </NFormItem>
       <NFormItem :label="t('tok.expires')" :validation-status="errors.expires_at ? 'error' : undefined" :feedback="errors.expires_at">
         <div class="flex w-full flex-col gap-2">

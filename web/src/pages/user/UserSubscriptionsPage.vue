@@ -17,6 +17,7 @@ import SubscriptionConfigDialog from '@/components/subscription/SubscriptionConf
 import SubscriptionGroupsDialog from '@/components/subscription/SubscriptionGroupsDialog.vue'
 import { subConfigApi } from '@/api/subconfig'
 import SubscriptionTemplateDialog from '@/components/templates/SubscriptionTemplateDialog.vue'
+import { summarizeChosenTemplates } from '@/components/templates/templateFamily'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -31,12 +32,7 @@ ucTemplateApi
   .then((r) => (templates.value = r.templates ?? []))
   .catch(() => undefined)
 function templateLine(s: UserSubscriptionView): string {
-  return Object.values(s.template_ids ?? {})
-    .map((id) => templates.value.find((x) => x.id === id)?.name)
-    .filter((n): n is string => !!n)
-    .map((n) => n.split(/[（(]/)[0]!.trim() || n) // "分地区（Surge）" → "分地区": one family
-    .filter((n, i, all) => all.indexOf(n) === i)
-    .join(' · ')
+  return summarizeChosenTemplates(Object.values(s.template_ids ?? {}), templates.value)
 }
 
 const qr = ref<{ text: string; title: string } | null>(null)
@@ -148,6 +144,7 @@ function onSaved() {
       :subscription-id="editing?.id"
       :name="editing?.name"
       :value="editing?.template_ids ?? null"
+      :own-config="!!editing?.own_config"
       @saved="onSaved"
     />
   </div>

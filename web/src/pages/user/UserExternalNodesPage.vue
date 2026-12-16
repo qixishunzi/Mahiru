@@ -28,11 +28,17 @@ const text = ref('')
 const importing = ref(false)
 
 async function submit() {
-  if (!text.value.trim()) return
+  if (importing.value || !text.value.trim()) return
   importing.value = true
   try {
     const r = await ucApi.importExternalNodes(text.value)
-    feedback.success(t('uc.self.external.imported', { n: r?.created ?? 0 }))
+    const added = r?.created ?? 0
+    const skipped = r?.skipped ?? 0
+    feedback.success(
+      skipped > 0
+        ? t('uc.external.importedWithSkip', { added, skipped })
+        : t('uc.self.external.imported', { n: added }),
+    )
     show.value = false
     text.value = ''
     await Promise.all([list.run(), ua.loadSelfPermissions()])

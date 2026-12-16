@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"mahiru/internal/access"
 	"mahiru/internal/audit"
 	"mahiru/internal/auth"
 	"mahiru/internal/avatar"
@@ -436,7 +437,8 @@ func (m *module) sharedLogin(c *gin.Context) error {
 	if err := httpx.Bind(c, &in); err != nil {
 		return err
 	}
-	admins, users := hostguard.LoginKinds(m.d.Settings.Site(), c.Request.Host)
+	site := m.d.Settings.Site()
+	admins, users := hostguard.LoginKinds(site, c.Request.Host)
 	a, u, sess, tok, err := m.d.Auth.Login(c, in, admins, users)
 	if err != nil {
 		return err
@@ -449,7 +451,8 @@ func (m *module) sharedLogin(c *gin.Context) error {
 		return nil
 	}
 	m.d.Auth.SetSessionCookie(c, auth.UserCookie, tok, m.d.Auth.UserTTL)
-	httpx.OK(c, gin.H{"kind": "user", "user": u.Self(), "csrf_token": sess.CSRFToken})
+	monitored := access.UserMonitored(m.d.DB, site.MonitorNotice, u.ID, time.Now().UTC())
+	httpx.OK(c, gin.H{"kind": "user", "user": u.Self(), "csrf_token": sess.CSRFToken, "traffic_monitor": monitored})
 	return nil
 }
 

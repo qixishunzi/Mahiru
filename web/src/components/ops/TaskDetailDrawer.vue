@@ -2,8 +2,9 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NAlert, NButton } from 'naive-ui'
+import { RotateCw } from '@lucide/vue'
 import type { AgentTask } from '@/api/types'
-import { taskApi, type TaskProgressEvent } from '@/api/ops'
+import { serverApi, taskApi, type TaskProgressEvent } from '@/api/ops'
 import { useAuthStore } from '@/stores/auth'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { confirmDialog, feedback, reportError } from '@/services/feedback'
@@ -28,6 +29,7 @@ const task = shallowRef<AgentTask | null>(null)
 const loading = ref(false)
 const error = shallowRef<unknown>(null)
 const cancelling = ref(false)
+const retrying = ref(false)
 
 async function load(id: string) {
   loading.value = true
@@ -69,13 +71,19 @@ const stream = useTaskStream(
     }
     if (isTaskTerminal(p.status)) {
       emit('changed')
-      if (props.taskId) void load(props.taskId)
+      if (task.value?.id) void load(task.value.id)
     }
   },
 )
 
 const terminal = computed(() => isTaskTerminal(task.value?.status))
 const canCancel = computed(() => !!task.value && !terminal.value && auth.can('tasks:write'))
+const canRetry = computed(
+  () =>
+    !!task.value?.server_id &&
+    ['failed', 'cancelled', 'timeout'].includes(task.value.status) &&
+    auth.can('servers:exec_task'),
+)
 
 async function cancel() {
   if (!task.value) return
@@ -91,6 +99,30 @@ async function cancel() {
     reportError(e)
   } finally {
     cancelling.value = false
+  }
+}
+
+async function retry() {
+  const x = task.value
+  if (!x || !x.server_id) return
+  retrying.value = true
+  try {
+    const created = await serverApi.createTask(x.server_id, {
+      kind: x.kind,
+      params: (x.params ?? {}) as Record<string, unknown>,
+      timeout_sec: x.timeout_sec || undefined,
+      max_attempts: x.max_attempts || undefined,
+    })
+    feedback.success(t('tasks.retried'))
+    emit('changed')
+    if (created?.id) {
+      task.value = created
+      void load(created.id)
+    }
+  } catch (e) {
+    reportError(e)
+  } finally {
+    retrying.value = false
   }
 }
 
@@ -121,7 +153,7 @@ const timeline = computed(() => {
       :error="task ? null : error"
       path="/api/v1/admin/tasks/{id}"
       compact
-      @retry="taskId && load(taskId)"
+      @retry="() => (task?.id ?? taskId) && load((task?.id ?? taskId)!)"
     >
       <div v-if="task" class="flex flex-col gap-5">
         <section>
@@ -194,6 +226,10 @@ const timeline = computed(() => {
     </AsyncState>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
+        <NButton v-if="canRetry" secondary :loading="retrying" @click="retry">
+          <template #icon><RotateCw :size="14" /></template>
+          {{ t('tasks.retry') }}
+        </NButton>
         <NButton v-if="canCancel" type="error" secondary :loading="cancelling" @click="cancel">{{ t('task.cancel') }}</NButton>
         <NButton @click="emit('update:show', false)">{{ t('common.close') }}</NButton>
       </div>

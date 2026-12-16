@@ -81,7 +81,7 @@ describe('api client', () => {
     expect(e.requestId).toBe('req_body')
   })
 
-  it('invokes onUnauthorized for 401 except totp_required and silent requests', async () => {
+  it('invokes onUnauthorized for 401 except totp_required, totp_invalid and silent requests', async () => {
     const onUnauthorized = vi.fn()
     const r401 = mockFetch(401, { error: { code: 'unauthenticated', message: 'login required' } })
     const c = createClient({ baseUrl: '/x', fetchImpl: r401.impl, onUnauthorized })
@@ -94,6 +94,44 @@ describe('api client', () => {
     const e = (await c2.post('/auth/login', {}).catch((x: unknown) => x)) as ApiError
     expect(e.code).toBe('totp_required')
     expect(onUnauthorized).toHaveBeenCalledTimes(1)
+    const totpInvalid = mockFetch(401, { error: { code: 'totp_invalid', message: 'invalid two-factor code' } })
+    const c3 = createClient({ baseUrl: '/x', fetchImpl: totpInvalid.impl, onUnauthorized })
+    const e2 = (await c3.post('/auth/totp/enable', { code: '000000' }).catch((x: unknown) => x)) as ApiError
+    expect(e2.code).toBe('totp_invalid')
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
+  })
+
+  it('refreshes CSRF token and retries once on 403 csrf_failed', async () => {
+    let tok = 'stale'
+    const calls: Call[] = []
+    const impl = vi.fn(async (url: string, init: RequestInit) => {
+      calls.push({ url, init })
+      if ((init.headers as Record<string, string>)['X-CSRF-Token'] === 'stale') {
+        return new Response(JSON.stringify({ error: { code: 'csrf_failed', message: 'bad csrf' } }), { status: 403 })
+      }
+      return new Response(JSON.stringify({ data: { ok: true } }), { status: 200 })
+    }) as unknown as typeof fetch
+    const onCsrfExpired = vi.fn(async () => {
+      tok = 'fresh'
+      return true
+    })
+    const c = createClient({ baseUrl: '/x', csrfToken: () => tok, onCsrfExpired, fetchImpl: impl })
+    const res = await c.post<{ ok: boolean }>('/items', { name: 'a' })
+    expect(res).toEqual({ ok: true })
+    expect(onCsrfExpired).toHaveBeenCalledTimes(1)
+    expect(calls).toHaveLength(2)
+    expect(headerOf(calls[0]!, 'X-CSRF-Token')).toBe('stale')
+    expect(headerOf(calls[1]!, 'X-CSRF-Token')).toBe('fresh')
+  })
+
+  it('does not loop infinitely when CSRF retry still returns csrf_failed', async () => {
+    const r403 = mockFetch(403, { error: { code: 'csrf_failed', message: 'bad csrf' } })
+    const onCsrfExpired = vi.fn(async () => true)
+    const c = createClient({ baseUrl: '/x', csrfToken: () => 'bad', onCsrfExpired, fetchImpl: r403.impl })
+    const err = (await c.post('/items', {}).catch((x: unknown) => x)) as ApiError
+    expect(err.code).toBe('csrf_failed')
+    expect(onCsrfExpired).toHaveBeenCalledTimes(1)
+    expect(r403.calls).toHaveLength(2)
   })
 
   it('marks missing endpoints as unavailable', async () => {

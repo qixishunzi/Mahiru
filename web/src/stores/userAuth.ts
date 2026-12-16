@@ -16,13 +16,15 @@ export const useUserAuthStore = defineStore('userAuth', () => {
 
   function apply(v: UserMe) {
     user.value = v.user
-    trafficMonitor.value = !!v.traffic_monitor
+    if (typeof v.traffic_monitor === 'boolean') trafficMonitor.value = v.traffic_monitor
     session.userCsrf = v.csrf_token
   }
 
   function clear() {
     user.value = null
     selfPerms.value = null
+    trafficMonitor.value = false
+    selfPermsError.value = false
     session.userCsrf = ''
   }
 
@@ -56,6 +58,7 @@ export const useUserAuthStore = defineStore('userAuth', () => {
     if (v && v.user && v.csrf_token) {
       apply(v as UserMe)
       checked.value = true
+      if (typeof v.traffic_monitor !== 'boolean') void fetchMe(true).catch(() => null)
       return v.user
     }
     return fetchMe(true)
@@ -89,6 +92,7 @@ export const useUserAuthStore = defineStore('userAuth', () => {
   function adopt(v: UserMe) {
     apply(v)
     checked.value = true
+    if (typeof v.traffic_monitor !== 'boolean') void fetchMe(true).catch(() => null)
   }
 
   /** Signs in from the Telegram Mini App with the launch data Telegram signed. */

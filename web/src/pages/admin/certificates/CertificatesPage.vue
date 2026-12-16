@@ -152,7 +152,7 @@ const overrides = computed<ResourceOverrides>(() => ({
       label: t('cert.renew'),
       icon: RefreshCw,
       perm: 'certificates:write',
-      show: (row: ResourceRow) => row.source === 'acme' && row.status !== 'revoked',
+      show: (row: ResourceRow) => row.source === 'acme' && !!row.cert_pem && row.status !== 'revoked',
       handler: (row: ResourceRow, ctx) => run(() => configApi.renewCertificate(row.id), t('cert.renewed'), ctx),
     },
     {

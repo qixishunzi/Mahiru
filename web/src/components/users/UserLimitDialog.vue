@@ -4,17 +4,20 @@ import { useI18n } from 'vue-i18n'
 import { NButton, NFormItem, NInputNumber, NModal, NSelect } from 'naive-ui'
 import { X } from '@lucide/vue'
 import type { Node, NodeLimitOverride, User } from '@/api/types'
+import type { EntitlementRow } from '@/api/users'
 import { resourceApi } from '@/api/resources'
 import { feedback, reportError } from '@/services/feedback'
+import { formatLimitRate } from '@/utils/format'
 import UnitInput from '@/components/resource/UnitInput.vue'
 import FieldLabel from '@/components/common/FieldLabel.vue'
 import NodeLimitFields from '@/components/billing/NodeLimitFields.vue'
 import { countryFlag } from '@/components/network/display'
+import { sortEntitlements } from './entitlement'
 
 // 限速 of one user: the user's general limits (0 = the plans decide) and
 // per-node limits above everything else (empty = inherit, 0 = unlimited).
 // Order: user per node → user general → plan per node → plan general.
-const props = defineProps<{ show: boolean; user: User | null }>()
+const props = defineProps<{ show: boolean; user: User | null; entitlements?: EntitlementRow[] | null }>()
 const emit = defineEmits<{ 'update:show': [boolean]; saved: [] }>()
 const { t } = useI18n()
 
@@ -46,6 +49,25 @@ watch(
 )
 
 const nodeName = computed(() => new Map(nodes.value.map((n) => [n.id, `${countryFlag(n.country_code) ?? ''} ${n.name}`.trim()])))
+const planLimitSummary = computed(() => {
+  const active = sortEntitlements((props.entitlements ?? []).filter((e) => e.status === 'active'))
+  if (!active.length) return ''
+  const pick = (fn: (e: EntitlementRow) => number) => {
+    const vals = active.map(fn)
+    return vals.some((v) => v <= 0) ? 0 : Math.max(...vals)
+  }
+  const pUp = pick((e) => e.overrides?.speed_up_bps ?? e.snapshot?.speed_up_bps ?? 0)
+  const pDown = pick((e) => e.overrides?.speed_down_bps ?? e.snapshot?.speed_down_bps ?? 0)
+  const pConn = pick((e) => e.overrides?.conn_limit ?? e.snapshot?.conn_limit ?? 0)
+  const pDev = pick((e) => e.overrides?.device_limit ?? e.snapshot?.device_limit ?? 0)
+  const parts: string[] = []
+  if (pUp) parts.push(`↑ ${formatLimitRate(pUp)}`)
+  if (pDown) parts.push(`↓ ${formatLimitRate(pDown)}`)
+  if (pConn) parts.push(`${t('fields.conn_limit')} ${pConn}`)
+  if (pDev) parts.push(`${t('fields.device_limit')} ${pDev}`)
+  if (!parts.length) return ''
+  return t('nlim.fromPlanSummary', { v: parts.join(' · ') })
+})
 const addOptions = computed(() =>
   nodes.value.filter((n) => !rows.value.some((r) => r.id === n.id)).map((n) => ({ value: n.id, label: nodeName.value.get(n.id) ?? n.id })),
 )
@@ -89,11 +111,13 @@ async function save() {
     @update:show="emit('update:show', $event)"
   >
     <div class="m-eyebrow mb-2"><FieldLabel :text="t('nlim.general')" :help="t('nlim.generalHint')" /></div>
+    <div v-if="planLimitSummary" class="mb-3 rounded-md bg-surface-2 px-3 py-1.5 text-[12px] text-ink-2">{{ planLimitSummary }}</div>
     <div class="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
       <NFormItem :label="t('fields.speed_up_bps')" :show-feedback="false" class="mb-2">
         <UnitInput
           kind="rate"
-          :model-value="up || null"
+          zero-unlimited
+          :model-value="up"
           :placeholder="t('nlim.fromPlan')"
           @update:model-value="(v: number | null) => (up = v ?? 0)"
         />
@@ -101,7 +125,8 @@ async function save() {
       <NFormItem :label="t('fields.speed_down_bps')" :show-feedback="false" class="mb-2">
         <UnitInput
           kind="rate"
-          :model-value="down || null"
+          zero-unlimited
+          :model-value="down"
           :placeholder="t('nlim.fromPlan')"
           @update:model-value="(v: number | null) => (down = v ?? 0)"
         />
@@ -112,6 +137,7 @@ async function save() {
           :value="conns || null"
           :min="0"
           :precision="0"
+          clearable
           :placeholder="t('nlim.fromPlan')"
           class="w-full"
           @update:value="(v: number | null) => (conns = v ?? 0)"
@@ -122,13 +148,15 @@ async function save() {
           :value="devices || null"
           :min="0"
           :precision="0"
+          clearable
           :placeholder="t('nlim.fromPlan')"
           class="w-full"
           @update:value="(v: number | null) => (devices = v ?? 0)"
         />
       </NFormItem>
     </div>
-    <div class="m-eyebrow mb-2 mt-2"><FieldLabel :text="t('nlim.perNode')" :help="t('nlim.order')" /></div>
+    <div class="m-eyebrow mb-1 mt-2"><FieldLabel :text="t('nlim.perNode')" :help="t('nlim.order')" /></div>
+    <p class="m-0 mb-2 text-[12px] text-ink-3">{{ t('nlim.perNodeHint') }}</p>
     <div v-if="rows.length" class="mb-2 flex flex-col divide-y divide-line rounded-md border border-line">
       <div v-for="(r, i) in rows" :key="r.id" class="flex items-center gap-2 px-3 py-1.5">
         <span class="min-w-0 flex-1 truncate text-[13px]">{{ nodeName.get(r.id) ?? r.id }}</span>

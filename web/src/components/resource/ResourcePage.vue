@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, h, inject, onMounted, reactive, ref, shallowRef, useSlots, watch, type VNodeChild } from 'vue'
+import { computed, defineAsyncComponent, h, inject, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useSlots, watch, type VNodeChild } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter, RouterLink } from 'vue-router'
 import {
@@ -133,6 +133,25 @@ function readBaseUrl() {
   state.order = q.order === 'asc' || q.order === 'desc' ? q.order : ''
 }
 
+const filterDrafts = reactive<Record<string, string>>({})
+const filterTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+function syncFilterDrafts(f: Record<string, string>) {
+  for (const k of Object.keys(filterDrafts)) {
+    if (!(k in f)) delete filterDrafts[k]
+  }
+  for (const [k, v] of Object.entries(f)) filterDrafts[k] = v
+}
+
+function clearPendingTimers() {
+  if (qTimer) {
+    clearTimeout(qTimer)
+    qTimer = null
+  }
+  for (const timer of filterTimers.values()) clearTimeout(timer)
+  filterTimers.clear()
+}
+
 function readFilterUrl() {
   if (props.embedded) return
   const q = route.query
@@ -142,6 +161,7 @@ function readFilterUrl() {
     if (typeof v === 'string' && v) f[field.name] = v
   }
   state.filters = f
+  syncFilterDrafts(f)
 }
 
 function writeUrl() {
@@ -180,7 +200,7 @@ async function loadMeta() {
 // ---------------------------------------------------------------------------
 let seq = 0
 /** `silent`: a background refresh that shows no spinner and keeps the rows on failure. */
-async function load(silent = false, allowWithoutMeta = false) {
+async function load(silent = false, allowWithoutMeta = false, clamped = false) {
   if (!meta.value && !allowWithoutMeta) return
   const my = ++seq
   if (!silent) {
@@ -201,6 +221,12 @@ async function load(silent = false, allowWithoutMeta = false) {
     }
     const r = await resourceApi.list(props.resource, query)
     if (my !== seq) return
+    if (!clamped && r.items.length === 0 && r.meta.total > 0 && state.page > 1) {
+      state.page = Math.max(1, Math.ceil(r.meta.total / state.pageSize))
+      writeUrl()
+      await load(silent, allowWithoutMeta, true)
+      return
+    }
     rows.value = r.items
     total.value = r.meta.total
     refStore.seed(props.resource, r.items)
@@ -233,15 +259,56 @@ function onSearch(v: string) {
 
 function setFilter(name: string, v: string | null | undefined) {
   const next = { ...state.filters }
-  if (v === null || v === undefined || v === '') delete next[name]
-  else next[name] = v
+  if (v === null || v === undefined || v === '') {
+    delete next[name]
+    delete filterDrafts[name]
+  } else {
+    next[name] = v
+    filterDrafts[name] = v
+  }
   state.filters = next
   state.page = 1
   writeUrl()
   void load()
 }
 
+function onFilterDraft(name: string, v: string) {
+  filterDrafts[name] = v
+  const prev = filterTimers.get(name)
+  if (prev) clearTimeout(prev)
+  filterTimers.set(
+    name,
+    setTimeout(() => {
+      filterTimers.delete(name)
+      if ((state.filters[name] ?? '') !== (filterDrafts[name] ?? '')) {
+        setFilter(name, filterDrafts[name] ?? '')
+      }
+    }, 300),
+  )
+}
+
+function commitFilterDraft(name: string) {
+  const prev = filterTimers.get(name)
+  if (prev) {
+    clearTimeout(prev)
+    filterTimers.delete(name)
+  }
+  const v = filterDrafts[name] ?? ''
+  if ((state.filters[name] ?? '') !== v) setFilter(name, v)
+}
+
+function clearFilterDraft(name: string) {
+  const prev = filterTimers.get(name)
+  if (prev) {
+    clearTimeout(prev)
+    filterTimers.delete(name)
+  }
+  setFilter(name, null)
+}
+
 function clearFilters() {
+  clearPendingTimers()
+  syncFilterDrafts({})
   state.filters = {}
   state.q = ''
   state.page = 1
@@ -314,8 +381,12 @@ function openEdit(row: ResourceRow) {
   formShow.value = true
 }
 
-function onSaved() {
+function onSaved(row: ResourceRow) {
+  const mode = formMode.value
   void load()
+  if (props.overrides?.afterSave) {
+    void Promise.resolve(props.overrides.afterSave(row, mode)).catch((e: unknown) => reportError(e))
+  }
 }
 
 // `?open=<id>` opens that object's drawer (also for embedded pages, e.g. the
@@ -437,8 +508,8 @@ function summarize(results: unknown) {
   reportError(new Error(`${t('resource.batchResult', { ok, fail: failed.length })}\n${lines.join('\n')}`), t('resource.batchFailures'))
 }
 
-async function runBatch(action: string, payload?: unknown) {
-  if (!checked.value.length) return
+async function runBatch(action: string, payload?: unknown): Promise<boolean> {
+  if (!checked.value.length || batchRunning.value) return false
   batchRunning.value = true
   try {
     const res = await resourceApi.batch<unknown>(props.resource, { action, ids: [...checked.value], payload })
@@ -446,8 +517,10 @@ async function runBatch(action: string, payload?: unknown) {
     summarize(res)
     checked.value = []
     void load()
+    return true
   } catch (e) {
     reportError(e)
+    return false
   } finally {
     batchRunning.value = false
   }
@@ -480,9 +553,10 @@ async function onBatch(action: string) {
 }
 
 async function submitBatchUpdate() {
-  if (!batchField.value) return
-  await runBatch('update', { [batchField.value]: batchValue.value })
-  batchUpdateShow.value = false
+  if (!batchField.value || batchRunning.value) return
+  if (await runBatch('update', { [batchField.value]: batchValue.value })) {
+    batchUpdateShow.value = false
+  }
 }
 
 function batchLabel(action: string): string {
@@ -538,6 +612,7 @@ async function onAction(row: ResourceRow, key: string) {
   } else if (key === 'copy') {
     const { copyText } = await import('@/utils/browser')
     if (await copyText(row.id)) feedback.success(t('resource.idCopied'))
+    else feedback.error(t('common.copyFailed'))
   } else if (key === 'delete') {
     await removeRow(row)
   } else if (key.startsWith('x:')) {
@@ -775,6 +850,8 @@ usePolling(() => {
 }, 30000)
 
 async function initLoad() {
+  clearPendingTimers()
+  syncFilterDrafts({})
   state.filters = {}
   readBaseUrl()
   if (!hasExtraQueryParams()) {
@@ -801,6 +878,7 @@ onMounted(async () => {
   if (!meta.value) return
   await openFromQuery()
 })
+onBeforeUnmount(clearPendingTimers)
 
 watch(
   () => props.resource,
@@ -961,11 +1039,13 @@ defineExpose({ reload, openCreate, openEdit, ctx })
               v-else
               size="small"
               clearable
-              :value="state.filters[f.name] ?? ''"
+              :value="filterDrafts[f.name] ?? ''"
               :placeholder="fieldLabel(f.name)"
               style="width: 140px"
-              @change="(v: string) => setFilter(f.name, v)"
-              @clear="setFilter(f.name, null)"
+              @update:value="(v: string) => onFilterDraft(f.name, v)"
+              @keydown.enter="commitFilterDraft(f.name)"
+              @blur="commitFilterDraft(f.name)"
+              @clear="clearFilterDraft(f.name)"
             />
           </template>
           <NButton v-if="extraFilterCount && !activeExtraFilters" size="small" quaternary @click="moreFilters = !moreFilters">
@@ -1085,6 +1165,7 @@ defineExpose({ reload, openCreate, openEdit, ctx })
         :row="formRow"
         :defaults="formDefaults"
         :overrides="overrides"
+        :readonly="formMode === 'edit' && !canEdit"
         @saved="onSaved"
       />
       <ReferencesDrawer

@@ -27,6 +27,14 @@ export const adminApi = createClient({
   baseUrl: '/api/v1/admin',
   csrfToken: () => session.adminCsrf,
   onUnauthorized: (e) => unauthorizedHandlers.admin.forEach((h) => h(e)),
+  onCsrfExpired: async () => {
+    try {
+      const { useAuthStore } = await import('@/stores/auth')
+      return !!(await useAuthStore().fetchMe(true))
+    } catch {
+      return false
+    }
+  },
 })
 
 /** User center API: `/api/v1/user`. */
@@ -34,6 +42,14 @@ export const userApi = createClient({
   baseUrl: '/api/v1/user',
   csrfToken: () => session.userCsrf,
   onUnauthorized: (e) => unauthorizedHandlers.user.forEach((h) => h(e)),
+  onCsrfExpired: async () => {
+    try {
+      const { useUserAuthStore } = await import('@/stores/userAuth')
+      return !!(await useUserAuthStore().fetchMe(true))
+    } catch {
+      return false
+    }
+  },
 })
 
 /** Public API: `/api/v1` (system info, setup, login endpoints). */

@@ -18,6 +18,7 @@ export class StreamConnection {
   private listeners = new Set<Listener>()
   private failures = 0
   private everOpened = false
+  private probedAuth = false
   private retryTimer: ReturnType<typeof setTimeout> | null = null
   private closeTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -67,6 +68,23 @@ export class StreamConnection {
     }
   }
 
+  private async probeAdminSession(): Promise<void> {
+    try {
+      const { useAuthStore } = await import('@/stores/auth')
+      const me = await useAuthStore().fetchMe(true)
+      if (!me) {
+        this.close()
+        const { router } = await import('@/router')
+        const cur = router.currentRoute.value
+        if (cur.path !== '/login') {
+          void router.push({ path: '/login', query: { redirect: cur.fullPath } })
+        }
+      }
+    } catch {
+      // transient network/server failure; keep scheduled stream retries
+    }
+  }
+
   private open() {
     if (typeof EventSource === 'undefined') {
       this.status.value = 'unavailable'
@@ -76,20 +94,33 @@ export class StreamConnection {
     const es = new EventSource(this.url, { withCredentials: true })
     this.es = es
     es.onopen = () => {
+      if (this.es !== es) return
       this.failures = 0
       this.everOpened = true
+      this.probedAuth = false
       this.status.value = 'open'
     }
-    es.onmessage = (e: MessageEvent<string>) => this.dispatch(e.data)
+    es.onmessage = (e: MessageEvent<string>) => {
+      if (this.es !== es) return
+      this.dispatch(e.data)
+    }
     for (const topic of KNOWN_TOPICS) {
-      es.addEventListener(topic, (e) => this.dispatch((e as MessageEvent<string>).data, topic))
+      es.addEventListener(topic, (e) => {
+        if (this.es !== es) return
+        this.dispatch((e as MessageEvent<string>).data, topic)
+      })
     }
     es.onerror = () => {
+      if (this.es !== es) return
       if (es.readyState === EventSource.CLOSED) {
         this.es = null
         this.failures++
         const giveUp = !this.everOpened && this.failures >= 3
         this.status.value = giveUp ? 'unavailable' : 'retrying'
+        if (this.failures >= 2 && !this.probedAuth && this.url.startsWith('/api/v1/admin/')) {
+          this.probedAuth = true
+          void this.probeAdminSession()
+        }
         const delay = Math.min(60000, 1000 * 2 ** Math.min(this.failures, 6))
         this.retryTimer = setTimeout(
           () => {
@@ -111,6 +142,9 @@ export class StreamConnection {
     this.retryTimer = null
     this.es?.close()
     this.es = null
+    this.failures = 0
+    this.everOpened = false
+    this.probedAuth = false
     this.status.value = 'idle'
   }
 }

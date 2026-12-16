@@ -11,7 +11,8 @@ import type { SetupInput } from '@/api/types'
 import { systemApi } from '@/api/system'
 import { useSystemStore } from '@/stores/system'
 import { useAuthStore } from '@/stores/auth'
-import { LOCALES, i18n } from '@/i18n'
+import { useUiStore } from '@/stores/ui'
+import { LOCALES, i18n, type Locale } from '@/i18n'
 import { feedback, reportError } from '@/services/feedback'
 import { errorMessage } from '@/utils/labels'
 import { meetsPasswordPolicy, passwordScore } from '@/utils/password'
@@ -28,10 +29,12 @@ const route = useRoute()
 const router = useRouter()
 const system = useSystemStore()
 const auth = useAuthStore()
+const ui = useUiStore()
 
 const token = String(route.query.token ?? '')
-// '' checking · 'ok' · 'missing' · 'bad'
-const tokenState = ref<'' | 'ok' | 'missing' | 'bad'>(token ? '' : 'missing')
+// '' checking · 'ok' · 'missing' · 'bad' · 'error'
+const tokenState = ref<'' | 'ok' | 'missing' | 'bad' | 'error'>(token ? '' : 'missing')
+const checkError = ref('')
 const step = ref(1)
 const errors = ref<Record<string, string>>({})
 const serverError = ref('')
@@ -58,18 +61,29 @@ async function check(): Promise<{ database: Driver; public_url: string } | null>
   try {
     return await publicApi.post<{ database: Driver; public_url: string }>('/setup/check', { token })
   } catch (e) {
-    if (isApiError(e) && e.status === 403) tokenState.value = 'bad'
+    if (isApiError(e) && e.status === 403) {
+      tokenState.value = 'bad'
+    } else {
+      tokenState.value = 'error'
+      checkError.value = errorMessage(e)
+    }
     return null
   }
 }
 
-onMounted(async () => {
+async function runCheck() {
   if (!token) return
+  tokenState.value = ''
+  checkError.value = ''
   const r = await check()
   if (!r) return
   tokenState.value = 'ok'
   currentDriver.value = r.database
   db.value.driver = r.database
+}
+
+onMounted(() => {
+  void runCheck()
 })
 
 // ---- step 1: database ----
@@ -95,6 +109,7 @@ function waitForRestart(driver: Driver): Promise<boolean> {
 }
 
 async function saveDatabase() {
+  if (busy.value) return
   const e: Record<string, string> = {}
   const d = db.value
   if (d.driver === 'postgres') {
@@ -186,6 +201,7 @@ const isUrl = (s: string) => {
 }
 
 async function finish() {
+  if (busy.value) return
   const e: Record<string, string> = {}
   if (!form.value.public_url || !isUrl(form.value.public_url)) e.public_url = t('setup.invalidUrl')
   if (!isUrl(form.value.agent_url)) e.agent_url = t('setup.invalidUrl')
@@ -217,6 +233,9 @@ async function finish() {
     return
   }
   system.markInitialized()
+  if (form.value.locale === 'zh-CN' || form.value.locale === 'en') {
+    await ui.changeLocale(form.value.locale as Locale).catch(() => undefined)
+  }
   try {
     await auth.login({ username, password: form.value.admin_password })
     if (iconFile.value) await systemApi.uploadIcon(iconFile.value)
@@ -253,6 +272,7 @@ const cloudSource = () => ({
 })
 
 async function listCloud() {
+  if (busy.value) return
   serverError.value = ''
   cloudFiles.value = null
   cloudPick.value = ''
@@ -289,6 +309,7 @@ async function waitRestored(): Promise<boolean> {
 }
 
 async function restoreBackup() {
+  if (busy.value) return
   if (restoreSource.value === 'file' ? !restoreFile.value : !cloudPick.value) return
   serverError.value = ''
   busy.value = true
@@ -321,6 +342,7 @@ async function restoreBackup() {
 }
 
 function next() {
+  if (busy.value) return
   serverError.value = ''
   if (step.value === 1) void saveDatabase()
   else if (step.value === 2 && validateAdmin()) step.value = 3
@@ -334,6 +356,12 @@ const fieldStatus = (k: string) => (errors.value[k] ? 'error' : undefined)
 <template>
   <AuthShell :title="t('setup.welcome')" wide>
     <div v-if="tokenState === ''" class="flex justify-center py-10"><NSpin /></div>
+    <div v-else-if="tokenState === 'error'" class="flex flex-col gap-3">
+      <NAlert type="error" :show-icon="false">{{ checkError || t('state.errorTitle') }}</NAlert>
+      <div>
+        <NButton secondary @click="runCheck">{{ t('common.retry') }}</NButton>
+      </div>
+    </div>
     <NAlert v-else-if="tokenState !== 'ok'" type="warning" :show-icon="false">
       {{ tokenState === 'missing' ? t('setup.noToken') : t('setup.badToken') }}
     </NAlert>

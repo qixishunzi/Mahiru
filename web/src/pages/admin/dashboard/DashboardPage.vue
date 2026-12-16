@@ -411,7 +411,7 @@ const recentEvents = computed<AlertEvent[]>(() => (s.value?.recent_events ?? [])
       </section>
     </div>
 
-    <TaskDetailDrawer v-model:show="drawerShow" :task-id="drawerTask?.id ?? null" :initial="drawerTask" />
+    <TaskDetailDrawer v-model:show="drawerShow" :task-id="drawerTask?.id ?? null" :initial="drawerTask" @changed="tasks.reload()" />
   </div>
 </template>
 

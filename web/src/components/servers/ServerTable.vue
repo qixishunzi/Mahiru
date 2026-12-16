@@ -5,6 +5,7 @@ import { RouterLink, useRoute } from 'vue-router'
 import { NTag } from 'naive-ui'
 import type { ResourceRow, Server } from '@/api/types'
 import { daysUntil, formatBytes } from '@/utils/format'
+import { maskAddress, useHideAddresses } from '@/composables/useHideAddresses'
 import ResourcePage from '@/components/resource/ResourcePage.vue'
 import type { ResourceOverrides } from '@/components/resource/types'
 import StatusTag from '@/components/common/StatusTag.vue'
@@ -13,14 +14,19 @@ import MeterBar from '@/components/common/MeterBar.vue'
 
 // The server list as a table (batch maintenance / resync); a name opens the
 // server drawer like a card does.
+const props = defineProps<{ status?: string }>()
 const { t } = useI18n()
 const route = useRoute()
+const hideAddresses = useHideAddresses()
 const page = ref<InstanceType<typeof ResourcePage> | null>(null)
 const asServer = (row: ResourceRow) => row as unknown as Server
 const drawerLink = (id: string) => ({ name: 'servers', query: { ...route.query, server: id } })
 const fixedQuery = computed(() => {
   const out: Record<string, string> = {}
-  if (typeof route.query.status === 'string' && route.query.status && route.query.status !== 'all') out.status = route.query.status
+  const s = props.status ?? (typeof route.query.status === 'string' ? route.query.status : '')
+  if (s && s !== 'all') {
+    out.status = s === 'other' ? 'pending' : s === 'offline' ? 'offline,error' : s
+  }
   if (typeof route.query.maintenance === 'string' && route.query.maintenance) out.maintenance = route.query.maintenance
   return out
 })
@@ -95,11 +101,13 @@ const overrides = computed<ResourceOverrides>(() => ({
       width: 170,
       render: (row) => {
         const s = asServer(row)
-        if (!s.public_ipv4 && !s.public_ipv6) return h('span', { class: 'text-ink-3' }, '—')
+        const v4 = s.public_ipv4 ? (hideAddresses.value ? maskAddress(s.public_ipv4) : s.public_ipv4) : ''
+        const v6 = s.public_ipv6 ? (hideAddresses.value ? maskAddress(s.public_ipv6) : s.public_ipv6) : ''
+        if (!v4 && !v6) return h('span', { class: 'text-ink-3' }, '—')
         return h('div', { class: 'flex flex-col gap-0.5 leading-snug' }, [
-          s.public_ipv4 ? h('span', { class: 'mono text-[12.5px]' }, s.public_ipv4) : null,
-          s.public_ipv6
-            ? h('span', { class: 'mono max-w-[160px] truncate text-[11px] text-ink-3', title: s.public_ipv6 }, s.public_ipv6)
+          v4 ? h('span', { class: 'mono text-[12.5px]' }, v4) : null,
+          v6
+            ? h('span', { class: 'mono max-w-[160px] truncate text-[11px] text-ink-3', title: hideAddresses.value ? undefined : v6 }, v6)
             : null,
         ])
       },

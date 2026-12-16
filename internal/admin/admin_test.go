@@ -19,6 +19,7 @@ import (
 	"mahiru/internal/events"
 	"mahiru/internal/httpx"
 	"mahiru/internal/model"
+	"mahiru/internal/settings"
 	"mahiru/pkg/secret"
 )
 
@@ -331,5 +332,89 @@ func TestSessionOnlyAuthEndpointsAndAPITokenEscalationGuards(t *testing.T) {
 	r.ServeHTTP(wSelf, reqSelf)
 	if wSelf.Code != 400 {
 		t.Fatalf("admin allowed to change own role_id: %d %s", wSelf.Code, wSelf.Body.String())
+	}
+}
+
+func TestSharedLoginReturnsTrafficMonitor(t *testing.T) {
+	db := testDB(t)
+	pwHash, err := auth.HashPassword("User-Pass-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := model.User{Username: "alice", PasswordHash: pwHash, Status: model.StatusActive}
+	if err := db.Create(&u).Error; err != nil {
+		t.Fatal(err)
+	}
+	srv := model.Server{Name: "jp-mon", Status: model.ServerOnline, TrafficMonitor: true}
+	if err := db.Create(&srv).Error; err != nil {
+		t.Fatal(err)
+	}
+	ib := model.Inbound{ServerID: srv.ID, Name: "ib1", Tag: "ib1", Protocol: "trojan", Port: 443, Enabled: true}
+	if err := db.Create(&ib).Error; err != nil {
+		t.Fatal(err)
+	}
+	nod := model.Node{Name: "n1", ServerID: &srv.ID, InboundID: &ib.ID, Enabled: true, Visible: true}
+	if err := db.Create(&nod).Error; err != nil {
+		t.Fatal(err)
+	}
+	ent := model.UserEntitlement{
+		UserID:    u.ID,
+		PlanID:    "pln_mon",
+		Status:    model.EntActive,
+		Unlimited: true,
+		StartsAt:  time.Now().UTC().Add(-time.Hour),
+		Snapshot:  model.J(model.PlanSnapshot{Name: "Mon", NodeIDs: []string{nod.ID}}),
+	}
+	if err := db.Create(&ent).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	st := settings.New(db)
+	site := st.Site()
+	site.MonitorNotice = true
+	if err := st.SetSite(site); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := auth.NewService(db, time.Hour, time.Hour)
+	r := gin.New()
+	pub := r.Group("/api/v1")
+	adm := pub.Group("/admin", svc.RequireAdmin())
+	Register(&deps.Deps{DB: db, Auth: svc, Settings: st, Bus: events.New(), Public: pub, Admin: adm})
+
+	login := func() (int, map[string]any) {
+		body, _ := json.Marshal(map[string]string{"username": "alice", "password": "User-Pass-123"})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		var out struct {
+			Data map[string]any `json:"data"`
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out.Data
+	}
+
+	code, data := login()
+	if code != http.StatusOK {
+		t.Fatalf("sharedLogin: %d %v", code, data)
+	}
+	if data["kind"] != "user" {
+		t.Fatalf("kind = %v, want user", data["kind"])
+	}
+	if mon, ok := data["traffic_monitor"].(bool); !ok || !mon {
+		t.Fatalf("expected traffic_monitor=true on sharedLogin, got %v", data["traffic_monitor"])
+	}
+
+	site.MonitorNotice = false
+	if err := st.SetSite(site); err != nil {
+		t.Fatal(err)
+	}
+	code, data = login()
+	if code != http.StatusOK {
+		t.Fatalf("sharedLogin notice off: %d %v", code, data)
+	}
+	if mon, ok := data["traffic_monitor"].(bool); !ok || mon {
+		t.Fatalf("expected traffic_monitor=false when MonitorNotice off, got %v", data["traffic_monitor"])
 	}
 }

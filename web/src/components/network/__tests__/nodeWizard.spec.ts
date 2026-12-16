@@ -69,6 +69,23 @@ describe('node wizard', () => {
     })
   })
 
+  it('preserves explicit 0x free ratio when denominator is positive', () => {
+    const n = {
+      id: 'nod_free',
+      name: 'Free',
+      ratio_up_num: 0,
+      ratio_up_den: 1,
+      ratio_down_num: 0,
+      ratio_down_den: 1,
+    } as unknown as Node
+    expect(nodeDraftFromNode(n)).toMatchObject({
+      ratio_up_num: 0,
+      ratio_up_den: 1,
+      ratio_down_num: 0,
+      ratio_down_den: 1,
+    })
+  })
+
   it('suggests a readable name', () => {
     expect(suggestName({ region: 'Tokyo', protocol: 'VLESS', security: 'REALITY' })).toBe('Tokyo VLESS REALITY')
     expect(suggestName({ server: 'srv-a', protocol: 'Shadowsocks', security: 'None' })).toBe('srv-a Shadowsocks')

@@ -7,6 +7,8 @@ export default {
     totp_invalid: '二次验证码错误',
     forbidden: '权限不足',
     csrf_failed: '安全校验失败，请刷新页面后重试',
+    captcha_failed: '人机验证未通过，请重试',
+    unsupported_media_type: '不支持的文件格式或请求类型',
     not_found: '资源不存在',
     conflict: '数据冲突',
     in_use: '资源正在被引用，无法删除',

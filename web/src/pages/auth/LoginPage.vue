@@ -37,12 +37,18 @@ const captchaOn = ref(false)
 const captchaToken = ref('')
 
 const redirect = computed(() => (typeof route.query.redirect === 'string' ? route.query.redirect : ''))
+const totpInvalid = computed(
+  () =>
+    step.value === 'totp' &&
+    (useRecovery.value ? !form.recovery_code.trim() : form.totp_code.trim().length < 6),
+)
 
 async function submit() {
   if (loading.value) return
   error.value = ''
   requestId.value = null
   if (!form.username || !form.password) return
+  if (totpInvalid.value) return
   loading.value = true
   try {
     const v = await publicApi.post<LoginAnswer>(
@@ -152,7 +158,7 @@ function back() {
         size="large"
         attr-type="submit"
         :loading="loading"
-        :disabled="!form.username || !form.password || (captchaOn && !captchaToken)"
+        :disabled="!form.username || !form.password || totpInvalid || (captchaOn && !captchaToken)"
       >
         {{ loading ? t('auth.loggingIn') : t('auth.login') }}
       </NButton>

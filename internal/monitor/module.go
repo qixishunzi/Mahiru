@@ -91,7 +91,7 @@ func Register(d *deps.Deps, logs *Ring) {
 	a.GET("/dashboard/summary", auth.Perm("dashboard:read"), httpx.Handler(m.summary))
 	a.GET("/dashboard/topology", auth.Perm("dashboard:read"), httpx.Handler(m.topology))
 	a.GET("/user-stats", auth.Perm("users:read"), httpx.Handler(m.userStats))
-	a.GET("/events/stream", auth.Perm("dashboard:read"), m.stream)
+	a.GET("/events/stream", m.stream)
 	a.GET("/traffic/series", auth.Perm("traffic:read"), httpx.Handler(m.series))
 	a.GET("/traffic/top", auth.Perm("traffic:read"), httpx.Handler(m.top))
 	a.GET("/traffic/daily", auth.Perm("traffic:read"), httpx.Handler(m.daily))
@@ -649,12 +649,108 @@ func (m *module) topology(c *gin.Context) error {
 	return nil
 }
 
-var streamTopics = []string{"server.", "task.", "deploy", "alert", "traffic.", "access.changed", "resource."}
+var streamTopics = []string{"server.", "task.", "deploy", "chain.", "alert", "traffic.", "live_conns", "access.changed", "resource."}
+
+var resourcePerms = map[string]string{
+	"roles":                  "roles:read",
+	"admins":                 "admins:read",
+	"api-tokens":             "api_tokens:read",
+	"backups":                "backups:read",
+	"certificates":           "certificates:read",
+	"dns-providers":          "dns:read",
+	"dns-policies":           "dns:read",
+	"domains":                "domains:read",
+	"dns-records":            "domains:read",
+	"external-subscriptions": "external:read",
+	"external-nodes":         "external:read",
+	"forward-rules":          "forwards:read",
+	"forward-chains":         "chains:read",
+	"inbounds":               "inbounds:read",
+	"private-links":          "private_links:read",
+	"wireguard-interfaces":   "wireguard:read",
+	"wireguard-peers":        "wireguard:read",
+	"nginx-services":         "nginx:read",
+	"nodes":                  "nodes:read",
+	"node-groups":            "node_groups:read",
+	"notification-channels":  "notifications:read",
+	"alert-rules":            "alerts:read",
+	"alert-events":           "alerts:read",
+	"announcements":          "announcements:read",
+	"outbounds":              "outbounds:read",
+	"routing-policies":       "routing:read",
+	"routing-rules":          "routing:read",
+	"user-exits":             "user_exits:read",
+	"lb-policies":            "lb_policies:read",
+	"rule-sets":              "rule_sets:read",
+	"server-groups":          "servers:read",
+	"servers":                "servers:read",
+	"server-addresses":       "servers:read",
+	"core-instances":         "cores:read",
+	"tasks":                  "tasks:read",
+	"speedtest-tasks":        "speedtests:read",
+	"speedtest-results":      "speedtests:read",
+	"subscriptions":          "subscriptions:read",
+	"subscription-templates": "sub_templates:read",
+	"users":                  "users:read",
+	"plans":                  "plans:read",
+}
+
+func resourceReadPerm(res string) string {
+	if p, ok := resourcePerms[res]; ok {
+		return p
+	}
+	if res == "" {
+		return ""
+	}
+	return strings.ReplaceAll(res, "-", "_") + ":read"
+}
+
+// allowStreamTopic reports whether principal p may receive an SSE event on topic.
+func allowStreamTopic(p *auth.Principal, topic string) bool {
+	if p == nil {
+		return false
+	}
+	matched := false
+	for _, prefix := range streamTopics {
+		if strings.HasPrefix(topic, prefix) {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return false
+	}
+	switch {
+	case topic == "traffic.monitor" || topic == "traffic.live" || topic == "live_conns" || strings.HasPrefix(topic, "live_conns."):
+		// what users visit is only for admins allowed to monitor traffic
+		return p.Has("traffic:monitor")
+	case strings.HasPrefix(topic, "traffic."):
+		return p.Has("traffic:read") || p.Has("traffic:monitor") || p.Has("dashboard:read")
+	case strings.HasPrefix(topic, "server."):
+		return p.Has("servers:read") || p.Has("dashboard:read")
+	case strings.HasPrefix(topic, "task."):
+		return p.Has("tasks:read") || p.Has("dashboard:read")
+	case topic == "deploy" || strings.HasPrefix(topic, "deploy.") || strings.HasPrefix(topic, "chain."):
+		if strings.HasPrefix(topic, "deploy.chain") || strings.HasPrefix(topic, "chain.") {
+			return p.Has("chains:read") || p.Has("dashboard:read")
+		}
+		return p.Has("chains:read") || p.Has("servers:read") || p.Has("dashboard:read")
+	case topic == "alert" || strings.HasPrefix(topic, "alert."):
+		return p.Has("alerts:read") || p.Has("dashboard:read")
+	case strings.HasPrefix(topic, "resource."):
+		res := strings.TrimPrefix(topic, "resource.")
+		if perm := resourceReadPerm(res); perm != "" && p.Has(perm) {
+			return true
+		}
+		return p.Has("dashboard:read")
+	default:
+		return p.Has("dashboard:read")
+	}
+}
 
 // stream pushes realtime events to the browser (SSE).
 func (m *module) stream(c *gin.Context) {
-	// what users visit is only for admins allowed to monitor traffic
-	canMonitor := auth.FromGin(c).Has("traffic:monitor")
+	principal := auth.FromGin(c)
 	ch, cancel := m.d.Bus.Subscribe("", 256)
 	defer cancel()
 	c.Header("Content-Type", "text/event-stream")
@@ -672,13 +768,7 @@ func (m *module) stream(c *gin.Context) {
 			fmt.Fprint(w, ": ping\n\n")
 			return true
 		case ev := <-ch:
-			ok := false
-			for _, p := range streamTopics {
-				if strings.HasPrefix(ev.Topic, p) {
-					ok = true
-				}
-			}
-			if !ok || ((ev.Topic == "traffic.monitor" || ev.Topic == "traffic.live") && !canMonitor) {
+			if !allowStreamTopic(principal, ev.Topic) {
 				return true
 			}
 			b, err := json.Marshal(map[string]any{"topic": ev.Topic, "at": ev.At, "data": ev.Data})

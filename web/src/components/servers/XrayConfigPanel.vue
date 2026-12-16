@@ -76,6 +76,7 @@ async function pollCoreTask(taskId: string | undefined, expectedRunning: boolean
 
 async function control(kind: 'core.start' | 'core.stop' | 'core.restart') {
   if (kind === 'core.stop' && !(await confirmDialog({ content: t('srv.xray.stopConfirm', { name: props.serverName }) }))) return
+  if (kind === 'core.restart' && !(await confirmDialog({ content: t('xray.confirmRestart'), danger: true }))) return
   acting.value = kind
   const prevSince = x.value?.core?.since ?? ''
   const expectedRunning = kind === 'core.start' ? true : kind === 'core.stop' ? false : null

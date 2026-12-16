@@ -37,6 +37,7 @@ const pwErrors = ref<Record<string, string>>({})
 const pwSaving = ref(false)
 
 async function changePassword() {
+  if (pwSaving.value) return
   const e: Record<string, string> = {}
   if (!pw.current) e.current_password = t('common.required')
   if (!meetsPasswordPolicy(pw.next)) e.new_password = t('auth.passwordWeak')
@@ -65,6 +66,7 @@ const recovery = ref<string[] | null>(null)
 const disableForm = reactive({ password: '', code: '' })
 
 async function startTotp() {
+  if (totpBusy.value) return
   totpBusy.value = true
   try {
     totpSetup.value = await adminApi.post<TotpSetup>('/auth/totp/setup', {})
@@ -77,9 +79,14 @@ async function startTotp() {
 }
 
 async function enableTotp() {
+  if (totpBusy.value || totpCode.value.trim().length < 6) return
   totpBusy.value = true
   try {
-    const r = await adminApi.post<{ recovery_codes: string[] }>('/auth/totp/enable', { code: totpCode.value.trim() })
+    const r = await adminApi.post<{ recovery_codes: string[] }>(
+      '/auth/totp/enable',
+      { code: totpCode.value.trim() },
+      { silent401: true },
+    )
     recovery.value = r.recovery_codes ?? []
     totpSetup.value = null
     await auth.fetchMe(true)
@@ -92,11 +99,16 @@ async function enableTotp() {
 }
 
 async function disableTotp() {
+  if (totpBusy.value || !disableForm.password || disableForm.code.trim().length !== 6) return
   const ok = await confirmDialog({ content: t('auth.totpDisableHint'), danger: true })
   if (!ok) return
   totpBusy.value = true
   try {
-    await adminApi.post('/auth/totp/disable', { password: disableForm.password, code: disableForm.code.trim() })
+    await adminApi.post(
+      '/auth/totp/disable',
+      { password: disableForm.password, code: disableForm.code.trim() },
+      { silent401: true },
+    )
     disableForm.password = disableForm.code = ''
     recovery.value = null
     await auth.fetchMe(true)
@@ -142,14 +154,21 @@ async function refreshTelegramStatus() {
 
 // --- sessions --------------------------------------------------------------
 const sessions = useAsync(() => adminApi.get<AdminSession[] | null>('/auth/sessions').then((v) => v ?? []))
+const revokingIds = reactive<Record<string, boolean>>({})
 
 async function revoke(s: AdminSession) {
+  if (revokingIds[s.id]) return
+  const ok = await confirmDialog({ content: t('profile.confirmRevokeSession'), danger: true })
+  if (!ok) return
+  revokingIds[s.id] = true
   try {
     await adminApi.del(`/auth/sessions/${encodeURIComponent(s.id)}`)
     feedback.success(t('auth.sessionRevoked'))
     void sessions.run()
   } catch (e) {
     reportError(e)
+  } finally {
+    delete revokingIds[s.id]
   }
 }
 
@@ -172,7 +191,20 @@ const sessionColumns = computed<DataTableColumns<AdminSession>>(() => [
     title: '',
     width: 90,
     render: (s) =>
-      s.current ? null : h(NButton, { size: 'tiny', secondary: true, type: 'error', onClick: () => revoke(s) }, () => t('auth.revoke')),
+      s.current
+        ? null
+        : h(
+            NButton,
+            {
+              size: 'tiny',
+              secondary: true,
+              type: 'error',
+              loading: !!revokingIds[s.id],
+              disabled: !!revokingIds[s.id],
+              onClick: () => revoke(s),
+            },
+            () => t('auth.revoke'),
+          ),
   },
 ])
 
@@ -335,7 +367,13 @@ onMounted(async () => {
               />
             </NFormItem>
             <NFormItem label=" ">
-              <NButton type="error" secondary attr-type="submit" :loading="totpBusy" :disabled="!disableForm.password">
+              <NButton
+                type="error"
+                secondary
+                attr-type="submit"
+                :loading="totpBusy"
+                :disabled="!disableForm.password || disableForm.code.trim().length !== 6"
+              >
                 {{ t('auth.totpDisable') }}
               </NButton>
             </NFormItem>

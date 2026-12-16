@@ -66,12 +66,16 @@ export default {
     forgotHint: '忘记密码请联系管理员重置',
     registrationClosed: '当前未开放注册',
     loginFailed: '登录失败',
+    captchaLoadFailed: '人机验证组件加载失败，请检查网络后重试',
+  },
+  profile: {
+    confirmRevokeSession: '确定注销此登录会话？',
   },
   tg: {
     title: 'Telegram',
     signingIn: '正在登录…',
     notTelegram: '请从 Telegram 机器人的菜单按钮打开',
-    notBound: '这个 Telegram 账号还没有绑定用户。在用户中心「个人资料」获取绑定码，发给机器人：/bind 绑定码',
+    notBound: '这个 Telegram 账号还没有绑定用户。在用户中心「账户」获取绑定码，发给机器人：/bind 绑定码',
     unavailable: 'Telegram Mini App 没有开启',
     inFrame: 'Telegram 网页版不能在这里保持登录',
     openBrowser: '在浏览器中打开用户中心',

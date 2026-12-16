@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NInput, NSwitch } from 'naive-ui'
+import { NAlert, NButton, NInput, NSwitch } from 'naive-ui'
 import { resourceApi } from '@/api/resources'
 import { useAuthStore } from '@/stores/auth'
 import { feedback, reportError } from '@/services/feedback'
@@ -10,7 +10,13 @@ import AdminTemplateChoice from '@/components/templates/AdminTemplateChoice.vue'
 
 // The administrator's own subscription: a new one or the name and templates
 // of an existing one.
-const props = defineProps<{ subscriptionId?: string; name?: string; value?: Record<string, string> | null; enabled?: boolean }>()
+const props = defineProps<{
+  subscriptionId?: string
+  name?: string
+  value?: Record<string, string> | null
+  enabled?: boolean
+  ownConfig?: boolean
+}>()
 const show = defineModel<boolean>('show', { required: true })
 const emit = defineEmits<{ saved: [] }>()
 const { t } = useI18n()
@@ -33,7 +39,7 @@ watch(
 
 const saving = ref(false)
 async function save() {
-  if (!subName.value.trim() || !auth.me) return
+  if (saving.value || !subName.value.trim() || !auth.me) return
   saving.value = true
   try {
     if (creating.value) {
@@ -66,7 +72,8 @@ async function save() {
   <AppDialog v-model:show="show" :title="creating ? t('uc.subs.create') : t('uc.subs.settings')" :width="480">
     <div class="flex flex-col gap-3">
       <NInput v-model:value="subName" :placeholder="t('uc.subs.name')" maxlength="128" />
-      <AdminTemplateChoice v-model="choice" />
+      <NAlert v-if="!creating && ownConfig" type="warning" :show-icon="false">{{ t('sub.ownConfigNotice') }}</NAlert>
+      <AdminTemplateChoice v-if="show" :key="subscriptionId ?? 'new'" v-model="choice" />
       <label v-if="!creating" class="flex items-center gap-2 text-[13px] text-ink-2">
         <NSwitch v-model:value="isEnabled" size="small" />
         {{ t('uc.subs.enabled') }}

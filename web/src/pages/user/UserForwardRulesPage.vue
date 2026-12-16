@@ -43,6 +43,7 @@ function openCreate() {
 }
 
 async function submit() {
+  if (saving.value) return
   const e: Record<string, string> = {}
   if (!form.value.server_id) e.server_id = t('common.required')
   if (!form.value.node_id) e.node_id = t('common.required')

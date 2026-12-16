@@ -36,12 +36,13 @@ const unread = computed(() => list.value.filter((a) => !a.read))
 const popup = computed(() => list.value.find((a) => a.popup && !a.read) ?? null)
 
 async function markRead(ids: string[]) {
-  if (!ids.length) return
-  list.value = list.value.map((a) => (ids.includes(a.id) ? { ...a, read: true } : a))
+  const targetIds = new Set(ids.filter((id) => list.value.some((a) => a.id === id && !a.read)))
+  if (!targetIds.size) return
+  list.value = list.value.map((a) => (targetIds.has(a.id) ? { ...a, read: true } : a))
   try {
-    await ucApi.readAnnouncements(ids)
+    await ucApi.readAnnouncements([...targetIds])
   } catch {
-    // marked read locally; the server learns it on the next open
+    list.value = list.value.map((a) => (targetIds.has(a.id) ? { ...a, read: false } : a))
   }
 }
 
@@ -53,7 +54,11 @@ function onShow(v: boolean) {
   shift.value = 0
   open.value = v
   if (!v) return
-  void markRead(unread.value.map((a) => a.id))
+  const displayedNonPopup = list.value
+    .slice(0, 8)
+    .filter((a) => !a.read && !a.popup)
+    .map((a) => a.id)
+  void markRead(displayedNonPopup)
   setTimeout(() => {
     const r = panelEl.value?.getBoundingClientRect()
     if (!r) return

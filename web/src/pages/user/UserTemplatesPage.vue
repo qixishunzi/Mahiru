@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NButton, NInput, NSelect, NTag } from 'naive-ui'
 import { Copy, Eye, Pencil, Plus, Trash2 } from '@lucide/vue'
@@ -26,29 +26,39 @@ const maxOwn = computed(() => state.data.value?.max_own ?? 10)
 // ---- editor dialog: new, edit (own) or view (offered) ----
 const show = ref(false)
 const mode = ref<'new' | 'edit' | 'view'>('new')
+const step = ref<'pick' | 'edit'>('pick')
 const editId = ref('')
 const draft = ref({ name: '', format: 'clash' as FileFormat, content: '' })
 const saving = ref(false)
+const openingId = ref<string | null>(null)
+const deletingIds = reactive<Record<string, boolean>>({})
 
 function openNew() {
   mode.value = 'new'
+  step.value = 'pick'
   editId.value = ''
   draft.value = { name: '', format: 'clash', content: '' }
   show.value = true
 }
 async function openTemplate(x: UserTemplate, m: 'edit' | 'view') {
+  if (openingId.value) return
+  openingId.value = x.id
   try {
     const full = await ucTemplateApi.get(x.id)
     mode.value = m
+    step.value = 'edit'
     editId.value = x.id
     draft.value = { name: full.name, format: full.format, content: full.content ?? '' }
     show.value = true
   } catch (e) {
     reportError(e)
+  } finally {
+    openingId.value = null
   }
 }
 function copyAsMine() {
   mode.value = 'new'
+  step.value = 'edit'
   editId.value = ''
   draft.value = { ...draft.value, name: t('uc.tpl.copyName', { name: draft.value.name }) }
 }
@@ -72,6 +82,7 @@ async function save() {
     else {
       const created = await ucTemplateApi.create(input)
       mode.value = 'edit'
+      step.value = 'edit'
       editId.value = created.id
     }
     feedback.success(t('uc.tpl.saved'))
@@ -83,13 +94,17 @@ async function save() {
   }
 }
 async function remove(x: UserTemplate) {
+  if (deletingIds[x.id]) return
   if (!(await confirmDialog({ content: t('uc.tpl.deleteConfirm', { name: x.name }), danger: true }))) return
+  deletingIds[x.id] = true
   try {
     await ucTemplateApi.remove(x.id)
     feedback.success(t('uc.tpl.deleted'))
     await state.run()
   } catch (e) {
     reportError(e)
+  } finally {
+    delete deletingIds[x.id]
   }
 }
 const dialogTitle = computed(() =>
@@ -121,11 +136,25 @@ const dialogTitle = computed(() =>
                   <TimeText :value="x.updated_at" />
                 </div>
               </div>
-              <NButton size="small" secondary @click="openTemplate(x, 'edit')">
+              <NButton
+                size="small"
+                secondary
+                :loading="openingId === x.id"
+                :disabled="!!openingId || !!deletingIds[x.id]"
+                @click="openTemplate(x, 'edit')"
+              >
                 <template #icon><Pencil :size="13" /></template>
                 {{ t('uc.tpl.edit') }}
               </NButton>
-              <NButton size="small" quaternary type="error" :aria-label="t('uc.tpl.delete')" @click="remove(x)">
+              <NButton
+                size="small"
+                quaternary
+                type="error"
+                :loading="!!deletingIds[x.id]"
+                :disabled="!!deletingIds[x.id] || openingId === x.id"
+                :aria-label="t('uc.tpl.delete')"
+                @click="remove(x)"
+              >
                 <template #icon><Trash2 :size="14" /></template>
               </NButton>
             </li>
@@ -146,7 +175,13 @@ const dialogTitle = computed(() =>
                   <span v-if="x.remark" class="min-w-0 truncate">{{ x.remark }}</span>
                 </div>
               </div>
-              <NButton size="small" secondary @click="openTemplate(x, 'view')">
+              <NButton
+                size="small"
+                secondary
+                :loading="openingId === x.id"
+                :disabled="!!openingId"
+                @click="openTemplate(x, 'view')"
+              >
                 <template #icon><Eye :size="13" /></template>
                 {{ t('uc.tpl.view') }}
               </NButton>
@@ -168,7 +203,13 @@ const dialogTitle = computed(() =>
             @update:value="onFormat"
           />
         </div>
-        <TemplateSourcePicker v-if="mode === 'new' && !draft.content" v-model:content="draft.content" :format="draft.format" @detected="onDetected" />
+        <TemplateSourcePicker
+          v-if="mode === 'new' && step === 'pick'"
+          v-model:content="draft.content"
+          :format="draft.format"
+          @detected="onDetected"
+          @ready="step = 'edit'"
+        />
         <TemplateCodeEditor
           v-else
           v-model:content="draft.content"
@@ -183,6 +224,9 @@ const dialogTitle = computed(() =>
           <NButton v-if="mode === 'view'" :disabled="own.length >= maxOwn" @click="copyAsMine">
             <template #icon><Copy :size="14" /></template>
             {{ t('uc.tpl.copy') }}
+          </NButton>
+          <NButton v-if="mode === 'new' && step === 'pick'" secondary :disabled="!draft.content.trim()" @click="step = 'edit'">
+            {{ t('common.next') }}
           </NButton>
           <NButton @click="show = false">{{ t('common.close') }}</NButton>
           <NButton v-if="mode !== 'view'" type="primary" :disabled="!canSave" :loading="saving" @click="save">{{ t('common.save') }}</NButton>

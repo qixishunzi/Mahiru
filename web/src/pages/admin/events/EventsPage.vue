@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, ref, shallowRef, watch } from 'vue'
+import { computed, h, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NButton, NDataTable, NSelect, type DataTableColumns } from 'naive-ui'
 import type { AlertEvent } from '@/api/types'
@@ -26,8 +26,8 @@ const page = ref(1)
 const pageSize = ref(20)
 const status = ref<string | null>(null)
 const severity = ref<string | null>(null)
-const prepended = ref<AlertEvent[]>([])
 const pendingNew = ref(0)
+let sseTimer: ReturnType<typeof setTimeout> | null = null
 
 const state = useAsync(
   (signal) =>
@@ -39,27 +39,39 @@ const state = useAsync(
 )
 
 function reload(resetPage = false) {
+  if (sseTimer) {
+    clearTimeout(sseTimer)
+    sseTimer = null
+  }
   if (resetPage) page.value = 1
-  prepended.value = []
   pendingNew.value = 0
   void state.run()
 }
 watch([status, severity], () => reload(true))
 
+function scheduleReload() {
+  if (sseTimer) return
+  sseTimer = setTimeout(() => {
+    sseTimer = null
+    if (page.value === 1) reload(false)
+  }, 1000)
+}
+onBeforeUnmount(() => {
+  if (sseTimer) clearTimeout(sseTimer)
+})
+
 useEventStream(['alert'], (ev) => {
-  const e = ev.data as unknown as AlertEvent
-  if (!e?.id) return
-  const matches = (!status.value || e.status === status.value) && (!severity.value || e.severity === severity.value)
+  const e = ev.data as Partial<AlertEvent> | null
+  if (!e) return
+  const matches =
+    (!status.value || !e.status || e.status === status.value) &&
+    (!severity.value || !e.severity || e.severity === severity.value)
   if (!matches) return
-  if (page.value === 1) prepended.value = [e, ...prepended.value.filter((x) => x.id !== e.id)].slice(0, 50)
+  if (page.value === 1) scheduleReload()
   else pendingNew.value++
 })
 
-const rows = computed<AlertEvent[]>(() => {
-  const base = state.data.value?.items ?? []
-  const ids = new Set(prepended.value.map((e) => e.id))
-  return [...prepended.value, ...base.filter((e) => !ids.has(e.id))]
-})
+const rows = computed<AlertEvent[]>(() => state.data.value?.items ?? [])
 
 const detail = shallowRef<AlertEvent | null>(null)
 const detailShow = ref(false)

@@ -104,6 +104,8 @@ export interface ResourceOverrides {
   edit?: (row: ResourceRow, ctx: ResourcePageContext) => void | boolean
   /** Final payload transformation before POST / PATCH. */
   transform?: (payload: FormModel, mode: FormMode, row: ResourceRow | null) => FormModel
+  /** Called after ResourceForm successfully saves a row. */
+  afterSave?: (row: ResourceRow, mode: FormMode) => void | Promise<void>
   defaults?: () => FormModel
   /** Field used as the row label (default name/username/title). */
   titleField?: string

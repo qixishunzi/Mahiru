@@ -35,7 +35,7 @@ function upgradeAgent() {
 }
 
 async function rotate() {
-  await rotateServerCredential(props.server)
+  if (await rotateServerCredential(props.server)) emit('changed')
 }
 async function revoke() {
   if (await revokeServerCredential(props.server)) emit('changed')

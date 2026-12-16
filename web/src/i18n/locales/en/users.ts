@@ -201,6 +201,8 @@ export default {
     planVersion: 'Plan version v{v}',
     priorityLabel: 'Priority {n}',
     nodesAll: 'No node restriction',
+    nodesNone: 'No nodes assigned',
+    zeroUnlimited: '0 = unlimited',
     nodesCount: '{n} nodes',
     groupsCount: '{n} node groups',
     nodesScope: 'Node scope',

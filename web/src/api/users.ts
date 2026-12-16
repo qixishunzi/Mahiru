@@ -12,6 +12,7 @@ import type {
   TrafficLedger,
   User,
   UserEntitlement,
+  UserSelf,
   UserStats,
 } from './types'
 
@@ -28,6 +29,15 @@ export interface UserInvite {
   url: string
 }
 
+export interface AcceptInviteResult {
+  id: ID
+  username: string
+  user?: UserSelf
+  csrf_token?: string
+  traffic_monitor?: boolean
+  logged_in?: boolean
+}
+
 export const invitesApi = {
   list: () => adminApi.get<UserInvite[]>('/user-invites'),
   create: (input: { expires_hours: number; remark?: string }) => adminApi.post<UserInvite>('/user-invites', input),
@@ -37,7 +47,7 @@ export const invitesApi = {
     publicApi.get<{ expires_at: string; site_name: string }>(`/user/auth/invites/${encodeURIComponent(token)}`, undefined, { silent401: true }),
   /** Public: creates the invited account. */
   accept: (token: string, input: { username: string; email?: string; password: string }) =>
-    publicApi.post<{ id: ID; username: string }>(`/user/auth/invites/${encodeURIComponent(token)}`, input, { silent401: true }),
+    publicApi.post<AcceptInviteResult>(`/user/auth/invites/${encodeURIComponent(token)}`, input, { silent401: true }),
 }
 
 /** Full link of an invite (the panel public URL, or this browser's origin). */

@@ -138,7 +138,7 @@ async function onUser(key: string) {
     try {
       await ua.logout()
     } finally {
-      await router.push({ name: 'user-login' })
+      await router.push({ name: 'user-login', query: { switch: '1' } })
     }
   } else if (key === 'profile') {
     await router.push({ name: 'user-profile' })

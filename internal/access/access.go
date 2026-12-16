@@ -743,3 +743,33 @@ func mostPermissive(user int64, vals []int64) int64 {
 	}
 	return m
 }
+
+// UserMonitored reports whether traffic monitoring is enabled on any server
+// where userID authenticates (the landing server of their accessible nodes),
+// provided the monitor notice setting is enabled.
+func UserMonitored(db *gorm.DB, noticeEnabled bool, userID string, now time.Time) bool {
+	if !noticeEnabled || db == nil || userID == "" {
+		return false
+	}
+	var on []string
+	db.Model(&model.Server{}).Where("traffic_monitor = ?", true).Pluck("id", &on)
+	if len(on) == 0 {
+		return false
+	}
+	snap, err := LoadForUser(db, userID, now)
+	if err != nil {
+		return false
+	}
+	watched := make(map[string]bool, len(on))
+	for _, id := range on {
+		watched[id] = true
+	}
+	for nid := range snap.UserNodes(userID) {
+		if n := snap.Nodes[nid]; n != nil {
+			if ib := snap.Inbounds[snap.ResolveInbound(n)]; ib != nil && watched[ib.ServerID] {
+				return true
+			}
+		}
+	}
+	return false
+}

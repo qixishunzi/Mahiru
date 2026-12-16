@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -162,11 +163,11 @@ func Register(d *deps.Deps) {
 			}
 			return nil
 		},
-		// Nodes added to or removed from a plan reach its current users at
-		// once; quota, limits and validity stay as assigned until the admin
-		// syncs them (POST /plans/{id}/sync).
+		// Nodes added to or removed from a plan (and their per-node limits)
+		// reach its current users at once; quota, limits and validity stay as
+		// assigned until the admin syncs them (POST /plans/{id}/sync).
 		AfterSave: func(c *crud.Ctx, tx *gorm.DB, p *model.Plan, old *model.Plan) error {
-			if old == nil || (slices.Equal(old.NodeIDs.V, p.NodeIDs.V) && slices.Equal(old.NodeGroupIDs.V, p.NodeGroupIDs.V)) {
+			if !planNodesChanged(old, p) {
 				return nil
 			}
 			return syncPlanNodes(tx, p)
@@ -933,8 +934,27 @@ func presentPlans(db *gorm.DB, items []model.Plan) []any {
 	return out
 }
 
-// syncPlanNodes copies a plan's node list and node groups into the snapshot
-// of its current entitlements (everything else in the snapshot is kept).
+// planNodesChanged reports whether a plan update changed its node scope or
+// per-node limits, which must propagate immediately to existing entitlements.
+func planNodesChanged(old, cur *model.Plan) bool {
+	if old == nil {
+		return false
+	}
+	return !slices.Equal(old.NodeIDs.V, cur.NodeIDs.V) ||
+		!slices.Equal(old.NodeGroupIDs.V, cur.NodeGroupIDs.V) ||
+		!nodeLimitsEqual(old.NodeLimits.V, cur.NodeLimits.V)
+}
+
+func nodeLimitsEqual(a, b map[string]model.NodeLimitOverride) bool {
+	if len(a) == 0 && len(b) == 0 {
+		return true
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+// syncPlanNodes copies a plan's node list, node groups and per-node limits
+// into the snapshot of its current entitlements (everything else in the
+// snapshot is kept).
 func syncPlanNodes(tx *gorm.DB, p *model.Plan) error {
 	var ents []model.UserEntitlement
 	if err := tx.Where("plan_id = ? AND status IN ?", p.ID, []string{model.EntActive, model.EntExhausted, model.EntPending, model.EntSuspended}).
@@ -943,7 +963,7 @@ func syncPlanNodes(tx *gorm.DB, p *model.Plan) error {
 	}
 	for _, e := range ents {
 		snap := e.Snapshot.V
-		snap.NodeIDs, snap.NodeGroupIDs = p.NodeIDs.V, p.NodeGroupIDs.V
+		snap.NodeIDs, snap.NodeGroupIDs, snap.NodeLimits = p.NodeIDs.V, p.NodeGroupIDs.V, p.NodeLimits.V
 		if err := tx.Model(&model.UserEntitlement{}).Where("id = ?", e.ID).Update("snapshot", model.J(snap)).Error; err != nil {
 			return err
 		}

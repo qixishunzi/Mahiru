@@ -7,6 +7,8 @@ export default {
     totp_invalid: 'Invalid two-factor code',
     forbidden: 'Permission denied',
     csrf_failed: 'Security check failed, reload the page and try again',
+    captcha_failed: 'Captcha verification failed, please try again',
+    unsupported_media_type: 'Unsupported media type',
     not_found: 'Not found',
     conflict: 'Conflict',
     in_use: 'The resource is referenced and cannot be deleted',

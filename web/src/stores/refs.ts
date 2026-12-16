@@ -17,7 +17,10 @@ interface Entry {
   status: 'loading' | 'ok' | 'missing' | 'error'
   label: string
   row?: ResourceRow
+  failedAt?: number
 }
+
+const ERROR_RETRY_MS = 15_000
 
 /**
  * Resolves referenced ids to display names with a per-resource cache. Each
@@ -45,7 +48,11 @@ export const useRefStore = defineStore('refs', () => {
         })
         .catch((e: unknown) => {
           const missing = isApiError(e) && e.status === 404
-          bucket(job.res)[job.id] = { status: missing ? 'missing' : 'error', label: job.id }
+          bucket(job.res)[job.id] = {
+            status: missing ? 'missing' : 'error',
+            label: job.id,
+            failedAt: missing ? undefined : Date.now(),
+          }
         })
         .finally(() => {
           active--
@@ -56,8 +63,13 @@ export const useRefStore = defineStore('refs', () => {
 
   function request(res: string, ids: Iterable<string | null | undefined>) {
     const b = bucket(res)
+    const now = Date.now()
     for (const id of ids) {
-      if (!id || b[id]) continue
+      if (!id) continue
+      const cur = b[id]
+      if (cur && (cur.status !== 'error' || (cur.failedAt !== undefined && now - cur.failedAt < ERROR_RETRY_MS))) {
+        continue
+      }
       b[id] = { status: 'loading', label: id }
       queue.push({ res, id })
     }

@@ -21,10 +21,12 @@ const props = withDefaults(
     /** px, or any CSS width; '100%' means as wide as the screen allows */
     width?: number | string
     maskClosable?: boolean
+    /** Allow Escape to trigger close (defaults to true even when maskClosable is false). */
+    closeOnEsc?: boolean
     /** Keep one height whatever the content (dialogs with tabs must not jump in size). */
     fixedHeight?: boolean
   }>(),
-  { title: '', width: 640, maskClosable: true },
+  { title: '', width: 640, maskClosable: true, closeOnEsc: true },
 )
 const emit = defineEmits<{ 'update:show': [boolean] }>()
 const { isMobile } = useBreakpoint()
@@ -49,7 +51,7 @@ watch(
 onBeforeUnmount(removeSelf)
 
 function onEsc() {
-  if (!props.maskClosable) return
+  if (!props.closeOnEsc) return
   if (openStack[openStack.length - 1] !== selfId) return
   if (typeof document !== 'undefined') {
     const visibleModals = Array.from(document.querySelectorAll('.n-modal')).filter((el) => el.getClientRects().length > 0).length

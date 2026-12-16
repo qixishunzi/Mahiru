@@ -606,6 +606,7 @@ export default {
     deployingForward: '正在下发转发配置…',
     doneForward: '已转发到 {target}',
     forwardUse: '只做端口转发，不生成节点：客户端沿用目标原来的配置，把地址换成上面的入口地址即可。',
+    deployTimeout: '部署超时，请检查服务器状态后重试',
   },
   nodew: {
     transportAdvanced: '进阶选项',

@@ -6,7 +6,7 @@ import { Search } from '@lucide/vue'
 import { ucApi } from '@/api/userCenter'
 import type { UserNodeView } from '@/api/types'
 import { useAsync, usePolling } from '@/composables/useAsync'
-import { formatLatency } from '@/utils/format'
+import { formatNodeLatency } from '@/utils/format'
 import { enumLabel } from '@/utils/labels'
 import PageHeader from '@/components/common/PageHeader.vue'
 import AsyncState from '@/components/common/AsyncState.vue'
@@ -40,10 +40,19 @@ const filtered = computed(() => {
   })
 })
 
-function latencyClass(ms: number): string {
-  if (!ms) return 'text-ink-3'
-  if (ms < 150) return 'text-ok'
-  if (ms < 300) return 'text-warn'
+function latencyText(n: UserNodeView): string {
+  return formatNodeLatency({
+    health: n.health,
+    health_at: n.health ? '1' : null,
+    latency_ms: n.latency_ms,
+  })
+}
+
+function latencyClass(n: UserNodeView): string {
+  if (!n.health && !n.latency_ms) return 'text-ink-3'
+  if (n.latency_ms <= 0) return n.health === 'healthy' ? 'text-ok' : 'text-ink-3'
+  if (n.latency_ms < 150) return 'text-ok'
+  if (n.latency_ms < 300) return 'text-warn'
   return 'text-bad'
 }
 </script>
@@ -80,7 +89,7 @@ function latencyClass(ms: number): string {
 
     <AsyncState
       :loading="state.loading.value && !state.data.value"
-      :error="state.error.value"
+      :error="state.data.value ? null : state.error.value"
       :empty="!!state.data.value && !all.length"
       :empty-title="t('uc.nodes.noNodes')"
       :empty-hint="t('uc.nodes.noNodesHint')"
@@ -107,7 +116,7 @@ function latencyClass(ms: number): string {
             <NTag v-for="tag in (n.tags ?? []).slice(0, 4)" :key="tag" size="small" :bordered="false">{{ tag }}</NTag>
             <span class="ml-auto inline-flex items-baseline gap-1 text-[12px]">
               <span class="text-ink-3">{{ t('uc.nodes.latency') }}</span>
-              <span class="num font-medium" :class="latencyClass(n.latency_ms)">{{ n.latency_ms ? formatLatency(n.latency_ms) : '—' }}</span>
+              <span class="num font-medium" :class="latencyClass(n)">{{ latencyText(n) }}</span>
             </span>
           </div>
         </li>

@@ -201,6 +201,8 @@ export default {
     planVersion: '套餐版本 v{v}',
     priorityLabel: '优先级 {n}',
     nodesAll: '未限定节点',
+    nodesNone: '无可用节点',
+    zeroUnlimited: '0 表示不限',
     nodesCount: '{n} 个节点',
     groupsCount: '{n} 个节点分组',
     nodesScope: '节点范围',

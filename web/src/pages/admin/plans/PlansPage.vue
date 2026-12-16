@@ -6,7 +6,7 @@ import { RefreshCw } from '@lucide/vue'
 import type { AutoLimitRule, NodeLimitOverride, Plan, PlanPermissions, ResetPolicy, ResourceRow } from '@/api/types'
 import { billingApi, type PlanSyncMode } from '@/api/billing'
 import { useMetaStore } from '@/stores/meta'
-import { feedback, reportError } from '@/services/feedback'
+import { confirmDialog, feedback, reportError } from '@/services/feedback'
 import { formatBytes, formatDate, formatLimitRate, formatRatio } from '@/utils/format'
 import { enumLabel } from '@/utils/labels'
 import ResourcePage from '@/components/resource/ResourcePage.vue'
@@ -141,6 +141,22 @@ const overrides = computed<ResourceOverrides>(() => ({
     { key: 'status', title: t('fields.status'), width: 104, render: (r) => h(StatusTag, { value: asPlan(r).status, field: 'status' }) },
   ],
   rowActions: [{ key: 'sync', label: t('plan.sync'), icon: RefreshCw, perm: 'plans:write', handler: (row) => openSync(row) }],
+  afterSave: async (row, mode) => {
+    if (mode !== 'edit') return
+    const plan = row as unknown as Plan & { users_count?: number }
+    const n = plan.users_count ?? 0
+    if (n <= 0) return
+    const ok = await confirmDialog({
+      title: t('plan.syncAfterEditTitle'),
+      content: t('plan.syncAfterEditBody', { n }),
+      positiveText: t('plan.syncNow'),
+      negativeText: t('plan.syncLater'),
+    })
+    if (!ok) return
+    const r = await billingApi.syncPlan(plan.id, 'existing')
+    feedback.success(typeof r?.updated === 'number' ? t('plan.syncedCount', { n: r.updated }) : t('plan.synced'))
+    await page.value?.reload()
+  },
   form: {
     type: {
       half: true,

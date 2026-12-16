@@ -160,6 +160,8 @@ export default {
     dragToReorder: 'Drag to reorder',
     noPermission: 'No permission',
     readOnly: 'Read only',
+    unsavedTitle: 'Unsaved changes',
+    unsavedLeave: 'Leaving will discard unsaved changes. Continue?',
   },
   state: {
     noMatches: 'Nothing matches the filters',

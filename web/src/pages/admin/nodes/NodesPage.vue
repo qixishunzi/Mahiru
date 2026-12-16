@@ -114,6 +114,7 @@ watch(
 // --- drawer (URL-synced) --------------------------------------------------------------
 const drawerId = computed(() => (typeof route.query.node === 'string' ? route.query.node : null))
 const drawerTab = computed(() => (typeof route.query.ntab === 'string' ? route.query.ntab : 'overview'))
+const drawerRefreshKey = ref(0)
 
 // --- dialogs ---------------------------------------------------------------------
 const shareShow = ref(false)
@@ -245,6 +246,10 @@ const overrides = computed<ResourceOverrides>(() => ({
   // "new node" is the wizard; other node types (relays, chains…) use the generic form
   canCreate: false,
   edit: (row, ctx) => edit(row, ctx),
+  afterSave: () => {
+    drawerRefreshKey.value++
+    void loadProtocols()
+  },
   // inbound / parent / owner links stay available as drill-down URLs, not as filters
   hideFilters: ['inbound_id', 'parent_node_id', 'owner_user_id', 'outbound_id', 'chain_id', 'region', 'country_code', 'health'],
   form: nodeFormOverrides(t),
@@ -359,9 +364,14 @@ const refResource: Record<string, string> = {
   server_id: 'servers',
 }
 
-function reload() {
+function reloadList() {
   void pageRef.value?.reload()
   void loadProtocols()
+}
+
+function reload() {
+  reloadList()
+  drawerRefreshKey.value++
 }
 </script>
 
@@ -408,11 +418,12 @@ function reload() {
       :show="!!drawerId"
       :node-id="drawerId"
       :tab="drawerTab"
+      :refresh-key="drawerRefreshKey"
       @update:show="(v: boolean) => !v && setQuery({ node: null, ntab: null })"
       @update:tab="(v: string) => setQuery({ ntab: v === 'overview' ? null : v })"
       @edit="(n: Node) => edit(n)"
       @clone="cloneSafely"
-      @changed="reload"
+      @changed="reloadList"
     />
     <NodeShareDialog v-if="shareMounted" v-model:show="shareShow" :node="current" />
     <NodeSpeedWorkbench v-if="workbenchMounted" />

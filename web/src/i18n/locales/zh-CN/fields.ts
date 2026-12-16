@@ -411,6 +411,9 @@ export default {
     down_bps: '下行速率',
     up_bps: '上行速率',
     detail: '详情',
+    auto_limits: '自动限速',
+    node_limits: '节点限速',
+    traffic_mode: '流量统计方式',
   },
   // Section titles for meta field groups (crud.Field.Group).
   fieldGroups: {

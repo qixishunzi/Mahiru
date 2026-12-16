@@ -84,6 +84,8 @@ async function start() {
   errors.value = {}
   error.value = ''
   chainId.value = ''
+  viaTunnel.value = false
+  tunnelInfo.value = null
   entry.value = ''
   node.value = null
   active.value = false
@@ -152,6 +154,7 @@ async function poll() {
     // keep waiting; a transient error is not a failed deployment
   }
   if (Date.now() < deadline) timer = setTimeout(poll, 2000)
+  else failed.value = t('relay.deployTimeout')
 }
 
 async function submit() {

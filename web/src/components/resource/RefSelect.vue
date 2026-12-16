@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NSelect, type SelectOption } from 'naive-ui'
 import { resourceApi } from '@/api/resources'
@@ -36,7 +36,13 @@ const rows = ref<ResourceRow[]>([])
 const loading = ref(false)
 const loadError = ref('')
 let seq = 0
+let loadedAt = 0
+const STALE_MS = 30_000
 let timer: ReturnType<typeof setTimeout> | null = null
+
+onBeforeUnmount(() => {
+  if (timer) clearTimeout(timer)
+})
 
 async function load(q = '') {
   const my = ++seq
@@ -46,10 +52,12 @@ async function load(q = '') {
     const r = await resourceApi.list(props.resource, { q, page_size: 50, ...(props.filters ?? {}) })
     if (my !== seq) return
     rows.value = r.items
+    loadedAt = Date.now()
     refs.seed(props.resource, r.items)
   } catch (e) {
     if (my !== seq) return
     rows.value = []
+    loadedAt = 0
     loadError.value = errorMessage(e)
   } finally {
     if (my === seq) loading.value = false
@@ -105,7 +113,10 @@ function onUpdate(v: string | string[] | null) {
 }
 
 function onFocus() {
-  if (!rows.value.length && !loading.value) void load()
+  if (loading.value) return
+  if (!rows.value.length || loadError.value || Date.now() - loadedAt > STALE_MS) {
+    void load()
+  }
 }
 </script>
 

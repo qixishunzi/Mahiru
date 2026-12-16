@@ -32,31 +32,55 @@ interface FormState {
 const state = useAsync((signal) => systemApi.telegram(signal))
 const siteState = useAsync((signal) => systemApi.site(signal))
 const form = ref<FormState | null>(null)
+const baseForm = ref<FormState | null>(null)
+const miniAppTouched = ref(false)
 const errors = ref<Record<string, string>>({})
 const saving = ref(false)
 
 const NOTIFY_KEYS = ['alerts', 'server_status', 'login', 'subscription', 'daily'] as const
 
+function buildNotify(v: TelegramSettings): TelegramNotify {
+  return {
+    alerts: v.notify?.alerts ?? true,
+    server_status: v.notify?.server_status ?? true,
+    login: !!v.notify?.login,
+    subscription: !!v.notify?.subscription,
+    daily: !!v.notify?.daily,
+    daily_at: v.notify?.daily_at || '20:00',
+  }
+}
+
 watch(
-  () => [state.data.value, siteState.data.value] as const,
-  ([v, site]) => {
+  () => state.data.value,
+  (v) => {
     if (!v) return
-    form.value = {
+    const miniApp = siteState.data.value ? !!siteState.data.value.telegram_mini_app : (form.value?.telegram_mini_app ?? false)
+    const snap: FormState = {
       enabled: !!v.enabled,
       bot_token: v.bot_token === MASKED ? '' : (v.bot_token ?? ''),
-      telegram_mini_app: site ? !!site.telegram_mini_app : (form.value?.telegram_mini_app ?? false),
-      notify: {
-        alerts: v.notify?.alerts ?? true,
-        server_status: v.notify?.server_status ?? true,
-        login: !!v.notify?.login,
-        subscription: !!v.notify?.subscription,
-        daily: !!v.notify?.daily,
-        daily_at: v.notify?.daily_at || '20:00',
-      },
+      telegram_mini_app: miniApp,
+      notify: buildNotify(v),
     }
+    form.value = { ...snap, notify: { ...snap.notify } }
+    baseForm.value = { ...snap, notify: { ...snap.notify } }
+    miniAppTouched.value = false
   },
   { immediate: true },
 )
+
+watch(
+  () => siteState.data.value,
+  (site) => {
+    if (!site) return
+    const miniApp = !!site.telegram_mini_app
+    if (baseForm.value) baseForm.value = { ...baseForm.value, telegram_mini_app: miniApp }
+    if (form.value && !miniAppTouched.value) form.value.telegram_mini_app = miniApp
+  },
+  { immediate: true },
+)
+
+const isDirty = computed(() => !!form.value && !!baseForm.value && JSON.stringify(form.value) !== JSON.stringify(baseForm.value))
+defineExpose({ isDirty })
 
 const tokenStored = computed(() => !!state.data.value?.bot_token)
 const botName = computed(() => state.data.value?.bot_name || '')
@@ -103,7 +127,10 @@ async function save() {
         </NFormItem>
         <NFormItem>
           <template #label><FieldLabel :text="t('fields.telegram_mini_app')" :help="t('sett.miniAppHint')" /></template>
-          <NSwitch v-model:value="form.telegram_mini_app" />
+          <NSwitch
+            :value="form.telegram_mini_app"
+            @update:value="(v: boolean) => { if (form) { form.telegram_mini_app = v; miniAppTouched = true } }"
+          />
         </NFormItem>
         <div class="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
           <NFormItem :validation-status="errors.bot_token ? 'error' : undefined" :feedback="errors.bot_token">

@@ -27,6 +27,8 @@ const props = defineProps<{
   title?: string
   /** Renders the form in place (e.g. a settings tab) instead of in a drawer. */
   inline?: boolean
+  /** Disables all fields and hides the Save action (used for read-only row viewing). */
+  readonly?: boolean
 }>()
 const emit = defineEmits<{ 'update:show': [boolean]; saved: [ResourceRow] }>()
 const { t } = useI18n()
@@ -194,11 +196,12 @@ watch(
 const dirty = computed(() => JSON.stringify(model.value) !== initial.value)
 
 async function close() {
+  if (saving.value) return
   if (props.inline) {
     reset()
     return
   }
-  if (dirty.value && !saving.value) {
+  if (!props.readonly && dirty.value) {
     const ok = await confirmDialog({ content: t('resource.unsavedChanges') })
     if (!ok) return
   }
@@ -254,6 +257,7 @@ function validateLocal(): boolean {
 }
 
 async function submit() {
+  if (props.readonly || saving.value) return
   if (!validateLocal()) return
   const payload = buildPayload()
   if (props.mode === 'edit' && Object.keys(payload).length === 0) {
@@ -292,7 +296,9 @@ const heading = computed(
     props.title ??
     (props.mode === 'create'
       ? t('resource.createTitle', { name: resourceLabel(props.resource) })
-      : t('resource.editTitle', { name: resourceLabel(props.resource) })),
+      : props.readonly
+        ? t('resource.detailTitle', { name: resourceLabel(props.resource) })
+        : t('resource.editTitle', { name: resourceLabel(props.resource) })),
 )
 const width = computed(() => (isMobile.value ? '100%' : (props.overrides?.drawerWidth ?? 560)))
 const groupLabel = (key: string) => (key ? tOr(`fieldGroups.${key}`, fieldLabel(key)) : '')
@@ -308,14 +314,14 @@ function titleRepeatsField(g: { key: string; fields: MetaField[] }): boolean {
     :inline="!!inline"
     :show="show"
     :width="width"
-    :dirty="dirty"
+    :dirty="dirty && !readonly"
     :heading="heading"
     @open="emit('update:show', true)"
     @close="close"
   >
     <template #default>
       <div v-if="!visibleFields.length" class="py-8 text-center text-ink-3">{{ t('resource.noFields') }}</div>
-      <NForm label-placement="top" require-mark-placement="right-hanging" @submit.prevent="submit">
+      <NForm :disabled="readonly" label-placement="top" require-mark-placement="right-hanging" @submit.prevent="submit">
         <template v-for="g in groups" :key="g.key">
           <section v-if="g.fields.some((f) => !isHidden(f))" class="mb-2">
           <!-- rarely used settings ("advanced" group) stay folded until opened or one of them has an error -->
@@ -348,7 +354,7 @@ function titleRepeatsField(g: { key: string; fields: MetaField[] }): boolean {
                       :field="f"
                       :mode="mode"
                       :original="row?.[f.name]"
-                      :disabled="mode === 'edit' && !!f.immutable"
+                      :disabled="readonly || (mode === 'edit' && !!f.immutable)"
                       :options="overrides?.form?.[f.name]?.options"
                       :ref-filters="overrides?.form?.[f.name]?.refFilters?.(model)"
                       @valid="(ok: boolean) => onValid(f.name, ok)"
@@ -379,7 +385,7 @@ function titleRepeatsField(g: { key: string; fields: MetaField[] }): boolean {
                   :field="f"
                   :mode="mode"
                   :original="row?.[f.name]"
-                  :disabled="mode === 'edit' && !!f.immutable"
+                  :disabled="readonly || (mode === 'edit' && !!f.immutable)"
                   :options="overrides?.form?.[f.name]?.options"
                   :ref-filters="overrides?.form?.[f.name]?.refFilters?.(model)"
                   @valid="(ok: boolean) => onValid(f.name, ok)"
@@ -395,8 +401,10 @@ function titleRepeatsField(g: { key: string; fields: MetaField[] }): boolean {
     </template>
     <template #footer>
       <div class="flex w-full items-center justify-end gap-2">
-        <NButton :disabled="inline && !dirty" @click="close">{{ inline ? t('common.reset') : t('common.cancel') }}</NButton>
-        <NButton type="primary" :loading="saving" :disabled="inline && !dirty" @click="submit">{{ t('common.save') }}</NButton>
+        <NButton :disabled="saving || (inline && !dirty)" @click="close">
+          {{ readonly ? t('common.close') : inline ? t('common.reset') : t('common.cancel') }}
+        </NButton>
+        <NButton v-if="!readonly" type="primary" :loading="saving" :disabled="inline && !dirty" @click="submit">{{ t('common.save') }}</NButton>
       </div>
     </template>
   </FormShell>

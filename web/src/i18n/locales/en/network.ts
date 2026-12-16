@@ -606,6 +606,7 @@ export default {
     deployingForward: 'Sending the forwarding config…',
     doneForward: 'Forwarding to {target}',
     forwardUse: "Port forwarding only, no node is created: clients keep the target's own settings and use the entry address above.",
+    deployTimeout: 'Deployment timed out; check server status and retry',
   },
   nodew: {
     transportAdvanced: 'Advanced options',

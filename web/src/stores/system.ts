@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { publicApi } from '@/api'
 import type { SystemInfo } from '@/api/types'
+import { applyDefaultLocale } from '@/i18n'
 
 export const useSystemStore = defineStore('system', () => {
   const info = ref<SystemInfo | null>(null)
@@ -12,9 +13,10 @@ export const useSystemStore = defineStore('system', () => {
     if (!pending || force) {
       pending = publicApi
         .get<SystemInfo>('/system/info')
-        .then((v) => {
+        .then(async (v) => {
           info.value = v
           if (v.name && typeof document !== 'undefined') document.title = v.name
+          await applyDefaultLocale(v.default_locale).catch(() => undefined)
           return v
         })
         .finally(() => {

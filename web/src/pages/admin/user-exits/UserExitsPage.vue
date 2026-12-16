@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, h } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NTag } from 'naive-ui'
+import { NSelect, NTag } from 'naive-ui'
 import type { ResourceRow, RouteMatch, UserExitBinding } from '@/api/types'
 import { enumLabel } from '@/utils/labels'
 import { tOr } from '@/i18n'
@@ -66,7 +66,20 @@ const overrides = computed<ResourceOverrides>(() => ({
     },
   },
   form: {
-    subject_kind: { help: t('uexit.subjectKindHint') },
+    subject_kind: {
+      help: t('uexit.subjectKindHint'),
+      render: (c) =>
+        h(NSelect, {
+          value: val(c, 'subject_kind') || null,
+          disabled: c.mode === 'edit' && !!c.field.immutable,
+          options: (c.field.enum ?? ['user', 'plan']).map((v) => ({ label: enumLabel(v, c.field.name), value: v })),
+          onUpdateValue: (v: string | null) => {
+            const next = v ?? ''
+            if (next !== c.model.subject_kind) c.model.subject_id = null
+            c.model.subject_kind = next
+          },
+        }),
+    },
     subject_id: {
       label: t('uexit.subject'),
       render: (c) =>
@@ -79,7 +92,23 @@ const overrides = computed<ResourceOverrides>(() => ({
           },
         }),
     },
-    exit_kind: { help: t('uexit.exitKindHint') },
+    exit_kind: {
+      help: t('uexit.exitKindHint'),
+      render: (c) =>
+        h(NSelect, {
+          value: val(c, 'exit_kind') || null,
+          disabled: c.mode === 'edit' && !!c.field.immutable,
+          options: (c.field.enum ?? ['outbound', 'node', 'chain', 'egress_ip', 'interface']).map((v) => ({
+            label: tOr(`uexit.exitKinds.${v}`, enumLabel(v, c.field.name)),
+            value: v,
+          })),
+          onUpdateValue: (v: string | null) => {
+            const next = v ?? ''
+            if (next !== c.model.exit_kind) c.model.exit_ref_id = null
+            c.model.exit_kind = next
+          },
+        }),
+    },
     exit_ref_id: {
       label: t('uexit.exit'),
       hidden: (c) => !EXIT_RES[val(c, 'exit_kind')],

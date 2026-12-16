@@ -160,6 +160,8 @@ export default {
     dragToReorder: '拖拽排序',
     noPermission: '无权限',
     readOnly: '只读',
+    unsavedTitle: '有未保存的更改',
+    unsavedLeave: '离开将丢失未保存的更改，确定继续？',
   },
   state: {
     noMatches: '没有符合筛选条件的结果',

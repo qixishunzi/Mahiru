@@ -121,10 +121,12 @@ func (m *module) stateDir() string {
 
 // updaterState is what the panel knows about the updater on this machine.
 type updaterState struct {
-	Installed bool   `json:"installed"` // mahiru-update.path present (installed by `mahiru update` / install)
-	Pending   bool   `json:"pending"`   // a request waits for the updater
-	Status    string `json:"status"`    // "" | running | ok | failed (last run)
-	Log       string `json:"log"`
+	Installed   bool       `json:"installed"` // mahiru-update.path present (installed by `mahiru update` / install)
+	Pending     bool       `json:"pending"`   // a request waits for the updater
+	Status      string     `json:"status"`    // "" | queued | running | ok | failed (last run)
+	Log         string     `json:"log"`
+	RequestedAt *time.Time `json:"requested_at,omitempty"` // when the current/last panel update was requested
+	FinishedAt  *time.Time `json:"finished_at,omitempty"`  // when the updater wrote its terminal status
 }
 
 func (m *module) updater() updaterState {
@@ -133,15 +135,48 @@ func (m *module) updater() updaterState {
 	if _, err := os.Stat(filepath.Join(state, ".enabled")); err == nil {
 		st.Installed = true
 	}
-	if _, err := os.Lstat(filepath.Join(dir, "request")); err == nil {
+	reqPath := filepath.Join(dir, "request")
+	if info, err := os.Lstat(reqPath); err == nil {
 		st.Pending = true
+		t := info.ModTime().UTC()
+		st.RequestedAt = &t
+	} else if b, err := os.ReadFile(filepath.Join(dir, "requested_at")); err == nil {
+		if t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(b))); err == nil {
+			u := t.UTC()
+			st.RequestedAt = &u
+		}
 	}
-	if b, err := os.ReadFile(filepath.Join(state, "status")); err == nil {
-		st.Status = strings.TrimSpace(string(b))
+	var rawStatus string
+	var statusMod time.Time
+	hasStatus := false
+	statusPath := filepath.Join(state, "status")
+	if info, err := os.Stat(statusPath); err == nil {
+		if b, err := os.ReadFile(statusPath); err == nil {
+			rawStatus = strings.TrimSpace(string(b))
+			statusMod = info.ModTime().UTC()
+			hasStatus = true
+		}
 	}
-	if st.Pending && st.Status != "running" {
-		st.Status = "queued" // what is on disk belongs to the previous request
-		return st
+	stale := hasStatus && st.RequestedAt != nil && statusMod.Before(*st.RequestedAt)
+	if st.Pending {
+		if rawStatus == "running" && !stale {
+			st.Status = "running"
+		} else {
+			st.Status = "queued" // what is on disk belongs to a previous request
+			return st
+		}
+	} else if hasStatus {
+		if (rawStatus == "ok" || rawStatus == "failed") && stale {
+			// request file was removed before status updated; suppress prior run's terminal state
+			st.Pending = true
+			st.Status = "queued"
+			return st
+		}
+		st.Status = rawStatus
+		if rawStatus == "ok" || rawStatus == "failed" {
+			t := statusMod
+			st.FinishedAt = &t
+		}
 	}
 	if b, err := os.ReadFile(filepath.Join(state, "log")); err == nil {
 		if len(b) > 64<<10 {
@@ -159,7 +194,11 @@ func stripANSI(s string) string { return reANSI.ReplaceAllString(s, "") }
 // panelStatus: current version, the latest release and the updater.
 func (m *module) panelStatus(c *gin.Context) error {
 	force := c.Query("refresh") == "1"
-	out := gin.H{"current": version.Version, "updater": m.updater()}
+	st := m.updater()
+	out := gin.H{"current": version.Version, "updater": st}
+	if st.RequestedAt != nil {
+		out["requested_at"] = st.RequestedAt
+	}
 	rel, err := latestRelease(c.Request.Context(), ReleaseAPI, force)
 	if err != nil {
 		out["check_error"] = err.Error()
@@ -272,13 +311,21 @@ func (m *module) panelUpdate(c *gin.Context) error {
 		return httpx.Conflict("an update is already running")
 	}
 	dir := m.updateDir()
+	reqPath := filepath.Join(dir, "request")
 	err := os.MkdirAll(dir, 0o750)
 	tmp := filepath.Join(dir, ".request.tmp")
 	if err == nil {
 		err = os.WriteFile(tmp, []byte(v+"\n"), 0o640)
 	}
 	if err == nil {
-		err = os.Rename(tmp, filepath.Join(dir, "request"))
+		err = os.Rename(tmp, reqPath)
+	}
+	if err == nil {
+		reqAt := time.Now().UTC()
+		if info, statErr := os.Lstat(reqPath); statErr == nil {
+			reqAt = info.ModTime().UTC()
+		}
+		_ = os.WriteFile(filepath.Join(dir, "requested_at"), []byte(reqAt.Format(time.RFC3339Nano)+"\n"), 0o640)
 	}
 	audit.Record(c.Request.Context(), m.d.DB, audit.Entry{Action: "updates.panel", ResourceType: "system", Summary: updateSummary(v), Err: err})
 	if err != nil {

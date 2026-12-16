@@ -34,7 +34,7 @@ async function sync(row: ResourceRow) {
   try {
     await networkApi.syncExternalSubscription(row.id)
     feedback.success(t('ext.synced', { name: String(row.name ?? '') }))
-    await subsRef.value?.reload()
+    await Promise.all([subsRef.value?.reload(), nodesRef.value?.reload()])
   } catch (e) {
     reportError(e, t('ext.syncFailed'))
   }
