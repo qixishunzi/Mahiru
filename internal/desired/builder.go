@@ -73,11 +73,26 @@ type Builder struct {
 	timer         *time.Timer
 	accessTimer   *time.Timer
 	accessPending bool
+	accessGen     uint64
+	accessRunning bool
+	accessAgain   bool
 	closed        bool
+	ctx           context.Context
+	cancel        context.CancelFunc
+	wg            sync.WaitGroup
 	building      sync.Mutex
+	accessMu      sync.Mutex
 }
 
-// Close stops pending rebuild and access-refresh timers.
+func (b *Builder) asyncCtxLocked() context.Context {
+	if b.ctx == nil {
+		b.ctx, b.cancel = context.WithCancel(context.Background())
+	}
+	return b.ctx
+}
+
+// Close stops pending rebuild and access-refresh timers and waits for any
+// in-flight asynchronous rebuild or access push to finish.
 func (b *Builder) Close() {
 	b.mu.Lock()
 	b.closed = true
@@ -90,7 +105,14 @@ func (b *Builder) Close() {
 		b.accessTimer = nil
 	}
 	b.accessPending = false
+	b.accessAgain = false
+	b.accessGen++
+	cancel := b.cancel
 	b.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	b.wg.Wait()
 }
 
 // New creates a builder.
@@ -128,6 +150,33 @@ func (b *Builder) schedule() {
 	b.timer = time.AfterFunc(500*time.Millisecond, b.flush)
 }
 
+// PushAccessNow immediately triggers a coalesced, non-blocking TypeAccess push
+// to every server without waiting for the debounced full bundle rebuild.
+func (b *Builder) PushAccessNow() {
+	b.mu.Lock()
+	if b.closed || b.Pusher == nil {
+		b.mu.Unlock()
+		return
+	}
+	// An immediate push supersedes any delayed traffic-driven access refresh.
+	b.accessGen++
+	if b.accessTimer != nil {
+		b.accessTimer.Stop()
+		b.accessTimer = nil
+	}
+	b.accessPending = false
+	if b.accessRunning {
+		b.accessAgain = true
+		b.mu.Unlock()
+		return
+	}
+	b.accessRunning = true
+	ctx := b.asyncCtxLocked()
+	b.wg.Add(1)
+	b.mu.Unlock()
+	go b.runAccessLoop(ctx)
+}
+
 // ScheduleAccessRefresh schedules a coalesced lightweight access-budget push
 // across servers without resetting an already pending timer (so continuous
 // traffic batches never starve refreshes).
@@ -141,19 +190,53 @@ func (b *Builder) ScheduleAccessRefresh() {
 	if delay <= 0 {
 		delay = 15 * time.Second
 	}
+	b.accessGen++
+	gen := b.accessGen
 	b.accessPending = true
-	b.accessTimer = time.AfterFunc(delay, b.flushAccess)
+	b.accessTimer = time.AfterFunc(delay, func() { b.flushAccess(gen) })
 }
 
-func (b *Builder) flushAccess() {
+func (b *Builder) flushAccess(gen uint64) {
 	b.mu.Lock()
-	b.accessPending = false
-	closed := b.closed
-	b.mu.Unlock()
-	if closed || b.Pusher == nil {
+	if b.closed || b.Pusher == nil || gen != b.accessGen {
+		b.mu.Unlock()
 		return
 	}
-	b.RefreshAccessAll(context.Background())
+	b.accessPending = false
+	b.accessTimer = nil
+	if b.accessRunning {
+		b.accessAgain = true
+		b.mu.Unlock()
+		return
+	}
+	b.accessRunning = true
+	ctx := b.asyncCtxLocked()
+	b.wg.Add(1)
+	b.mu.Unlock()
+	b.runAccessLoop(ctx)
+}
+
+func (b *Builder) runAccessLoop(ctx context.Context) {
+	defer b.wg.Done()
+	for {
+		if ctx.Err() != nil {
+			b.mu.Lock()
+			b.accessRunning = false
+			b.accessAgain = false
+			b.mu.Unlock()
+			return
+		}
+		b.RefreshAccessAll(ctx)
+		b.mu.Lock()
+		if b.closed || !b.accessAgain {
+			b.accessRunning = false
+			b.accessAgain = false
+			b.mu.Unlock()
+			return
+		}
+		b.accessAgain = false
+		b.mu.Unlock()
+	}
 }
 
 // RefreshAccessAll computes access budgets once from a shared snapshot and
@@ -162,23 +245,38 @@ func (b *Builder) RefreshAccessAll(ctx context.Context) {
 	if b.Pusher == nil {
 		return
 	}
+	b.accessMu.Lock()
+	defer b.accessMu.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
 	db := b.DB.WithContext(ctx)
 	now := time.Now().UTC()
+	ver := nextAccessVersion(now)
 	site := b.Settings.Site()
 	snap, err := access.Load(db, now)
 	if err != nil {
-		slog.Error("access refresh snapshot failed", "err", err)
+		if ctx.Err() == nil {
+			slog.Error("access refresh snapshot failed", "err", err)
+		}
 		return
 	}
 	var servers []model.Server
 	if err := db.Select("id", "offline_grace_sec").Find(&servers).Error; err != nil {
-		slog.Error("access refresh servers failed", "err", err)
+		if ctx.Err() == nil {
+			slog.Error("access refresh servers failed", "err", err)
+		}
 		return
 	}
 	for _, srv := range servers {
-		acc, err := buildAccessWithSnap(db, snap, site, srv, now)
+		if ctx.Err() != nil {
+			return
+		}
+		acc, err := buildAccessWithSnap(db, snap, site, srv, ver)
 		if err != nil {
-			slog.Error("access refresh build failed", "server_id", srv.ID, "err", err)
+			if ctx.Err() == nil {
+				slog.Error("access refresh build failed", "server_id", srv.ID, "err", err)
+			}
 			continue
 		}
 		b.Pusher.PushAccess(srv.ID, acc)
@@ -194,14 +292,16 @@ func (b *Builder) BuildAccess(ctx context.Context, serverID string) (*agentproto
 		return nil, err
 	}
 	now := time.Now().UTC()
+	ver := nextAccessVersion(now)
+	site := b.Settings.Site()
 	snap, err := access.Load(db, now)
 	if err != nil {
 		return nil, err
 	}
-	return buildAccessWithSnap(db, snap, b.Settings.Site(), srv, now)
+	return buildAccessWithSnap(db, snap, site, srv, ver)
 }
 
-func buildAccessWithSnap(db *gorm.DB, snap *access.Snapshot, site settings.Site, srv model.Server, now time.Time) (*agentproto.Access, error) {
+func buildAccessWithSnap(db *gorm.DB, snap *access.Snapshot, site settings.Site, srv model.Server, ver int64) (*agentproto.Access, error) {
 	acc := &agentproto.Access{
 		Policy: agentproto.AccessPolicy{
 			OfflineGraceSec:    srv.OfflineGraceSec,
@@ -253,7 +353,7 @@ func buildAccessWithSnap(db *gorm.DB, snap *access.Snapshot, site settings.Site,
 	sort.Slice(acc.Identities, func(i, j int) bool {
 		return acc.Identities[i].Identity < acc.Identities[j].Identity
 	})
-	acc.Version = nextAccessVersion(now)
+	acc.Version = ver
 	return acc, nil
 }
 
@@ -305,10 +405,18 @@ func (b *Builder) flush() {
 	}
 	all := b.all
 	b.dirty, b.all = map[string]bool{}, false
+	ctx := b.asyncCtxLocked()
+	b.wg.Add(1)
 	b.mu.Unlock()
+	defer b.wg.Done()
 	if all {
 		var servers []model.Server
-		b.DB.Select("id").Find(&servers)
+		if err := b.DB.WithContext(ctx).Select("id").Find(&servers).Error; err != nil {
+			if ctx.Err() == nil {
+				slog.Error("desired state server list failed", "err", err)
+			}
+			return
+		}
 		ids = ids[:0]
 		for _, s := range servers {
 			ids = append(ids, s.ID)
@@ -316,7 +424,10 @@ func (b *Builder) flush() {
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
-		if _, _, err := b.Rebuild(context.Background(), id, "配置变更"); err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		if _, _, err := b.Rebuild(ctx, id, "配置变更"); err != nil && ctx.Err() == nil {
 			slog.Error("desired state rebuild failed", "server_id", id, "err", err)
 		}
 	}
@@ -329,7 +440,9 @@ func (b *Builder) Rebuild(ctx context.Context, serverID, reason string) (*model.
 	defer b.building.Unlock()
 	bundle, warnings, err := b.Build(ctx, serverID)
 	if err != nil {
-		b.DB.Model(&model.Server{}).Where("id = ?", serverID).Update("last_apply_error", truncate("compile: "+err.Error(), 1000))
+		if ctx.Err() == nil {
+			b.DB.Model(&model.Server{}).Where("id = ?", serverID).Update("last_apply_error", truncate("compile: "+err.Error(), 1000))
+		}
 		return nil, false, err
 	}
 	for _, w := range warnings {
@@ -531,7 +644,9 @@ type buildCtx struct {
 // Build compiles the desired state of a server without persisting it.
 func (b *Builder) Build(ctx context.Context, serverID string) (*agentproto.Bundle, []string, error) {
 	db := b.DB.WithContext(ctx)
-	bc := &buildCtx{db: db, now: time.Now().UTC(), site: b.Settings.Site(), certs: map[string]*model.Certificate{}, outbounds: map[string]*model.Outbound{}}
+	now := time.Now().UTC()
+	accessVer := nextAccessVersion(now)
+	bc := &buildCtx{db: db, now: now, site: b.Settings.Site(), certs: map[string]*model.Certificate{}, outbounds: map[string]*model.Outbound{}}
 	if err := db.Where("id = ?", serverID).Take(&bc.server).Error; err != nil {
 		return nil, nil, err
 	}
@@ -638,7 +753,7 @@ func (b *Builder) Build(ctx context.Context, serverID string) (*agentproto.Bundl
 	sort.Slice(bundle.Access.Identities, func(i, j int) bool {
 		return bundle.Access.Identities[i].Identity < bundle.Access.Identities[j].Identity
 	})
-	bundle.Access.Version = nextAccessVersion(bc.now)
+	bundle.Access.Version = accessVer
 	bundle.Digest = bundle.ComputeDigest()
 	return bundle, bc.warnings, nil
 }

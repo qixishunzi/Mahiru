@@ -139,6 +139,12 @@ func planCluster(reports map[string]usageReport, prev map[string]map[string][2]i
 		lim := list[0].use.Limit
 		var up, down []demand
 		for _, o := range list {
+			// A server reporting only recently-seen grace IPs (no open connections
+			// and no traffic in this interval) still contributes to RemoteIPs for
+			// cross-server MaxIPs, but must not dilute active servers' speed shares.
+			if o.use.Conns <= 0 && o.use.Up <= 0 && o.use.Down <= 0 {
+				continue
+			}
 			sec := o.interval.Seconds()
 			up = append(up, demand{o.server, float64(o.use.Up) * 8 / sec})
 			down = append(down, demand{o.server, float64(o.use.Down) * 8 / sec})
@@ -192,7 +198,7 @@ type demand struct {
 // equal part, so a new connection there is not unlimited until the next round.
 func speedShares(limit int64, list []demand, online []string, prev map[string]map[string][2]int64, uid string, dir int) map[string]int64 {
 	out := map[string]int64{}
-	if limit <= 0 {
+	if limit <= 0 || len(list) == 0 {
 		return out
 	}
 	type srv struct {

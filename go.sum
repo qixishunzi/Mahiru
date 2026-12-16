@@ -142,7 +142,7 @@ github.com/pires/go-proxyproto v0.16.0/go.mod h1:n7yhg8yIfNl3KgYDCwBzmeUHNpKTVnU
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/pquerna/otp v1.5.0 h1:NMMR+WrmaqXU4EzdGJEE1aUUI0AMRzsp96fFFWNPwxs=
 github.com/pquerna/otp v1.5.0/go.mod h1:dkJfzwRKNiegxyNb54X/3fLwhCynbMspSyWKnvi1AEg=
-github.com/qixishunzi/Mahiru-Agent v0.1.1 h1:qfeoJGbOTbjjCB0N8R/YUoj2Xq/qbkmrI647RZx+xk4=
+github.com/qixishunzi/Mahiru-Agent v0.1.1 h1:rj+ff5lIHX6ikZ/zwgh4kNEHJ8l4sdrVZBtyXFMWMc4=
 github.com/qixishunzi/Mahiru-Agent v0.1.1/go.mod h1:ubmWKZ7fzgXG0IZCyEwNW8myVNB3ivLg90GD6ixqc48=
 github.com/qixishunzi/Xray-core v0.0.0-20261214183754-4ba41841502c h1:199STvPk4wiVHvrO61zU6elWrCQAo/U0ycFomHSu1+w=
 github.com/qixishunzi/Xray-core v0.0.0-20261214183754-4ba41841502c/go.mod h1:hRVbFFiaHPJ4WY+YhrnVaWFb0sfF5AMdgaWR96Ke1mA=

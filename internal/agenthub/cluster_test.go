@@ -114,3 +114,54 @@ func TestClusterSkipsUsersWithoutLimits(t *testing.T) {
 		t.Fatalf("nothing on other servers: %+v", out["srv_a"].Users)
 	}
 }
+
+func TestClusterGraceIPsDoNotSplitSpeed(t *testing.T) {
+	lim := agentproto.UserLimit{MaxIPs: 2, UpBps: 10_000_000, DownBps: 10_000_000}
+
+	// 1) Active server + server carrying only grace IPs (Conns=0, Up=0, Down=0):
+	// RemoteIPs must propagate, while the active server keeps its full speed in both directions.
+	reports := map[string]usageReport{
+		"srv_a": report(map[string]agentproto.UserUse{"usr1": {Limit: lim, IPs: []string{"2.2.2.2"}, Conns: 1, Down: bps(9_000_000)}}),
+		"srv_b": report(map[string]agentproto.UserUse{"usr1": {Limit: lim, IPs: []string{"1.1.1.1"}, Conns: 0, Up: 0, Down: 0}}),
+	}
+	out := planCluster(reports, nil, []string{"srv_a", "srv_b", "srv_c"})
+	a, b, c := out["srv_a"].Users["usr1"], out["srv_b"].Users["usr1"], out["srv_c"].Users["usr1"]
+	if !slices.Equal(a.RemoteIPs, []string{"1.1.1.1"}) || a.RemoteConns != 0 {
+		t.Fatalf("srv_a remote state = %+v, want RemoteIPs=[1.1.1.1] RemoteConns=0", a)
+	}
+	if a.UpBps != 0 || a.DownBps != 0 {
+		t.Fatalf("grace-IP server must not cut active server's speed share: srv_a=%+v", a)
+	}
+	if !slices.Equal(b.RemoteIPs, []string{"2.2.2.2"}) || b.UpBps != 5_000_000 || b.DownBps != 5_000_000 {
+		t.Fatalf("srv_b = %+v, want RemoteIPs=[2.2.2.2] and precautionary half speed", b)
+	}
+	if !slices.Equal(c.RemoteIPs, []string{"1.1.1.1", "2.2.2.2"}) || c.UpBps != 5_000_000 || c.DownBps != 5_000_000 {
+		t.Fatalf("srv_c = %+v, want both RemoteIPs and precautionary half speed", c)
+	}
+
+	// 2) Active server with an open idle connection (Conns=1, Up=0, Down=0) + grace-IP server:
+	// the active server must still keep full speed (not be split 50/50 with the grace-IP server).
+	idleReports := map[string]usageReport{
+		"srv_a": report(map[string]agentproto.UserUse{"usr1": {Limit: lim, IPs: []string{"2.2.2.2"}, Conns: 1}}),
+		"srv_b": report(map[string]agentproto.UserUse{"usr1": {Limit: lim, IPs: []string{"1.1.1.1"}, Conns: 0}}),
+	}
+	out2 := planCluster(idleReports, nil, []string{"srv_a", "srv_b"})
+	a2 := out2["srv_a"].Users["usr1"]
+	if !slices.Equal(a2.RemoteIPs, []string{"1.1.1.1"}) || a2.UpBps != 0 || a2.DownBps != 0 {
+		t.Fatalf("idle active server must keep full speed alongside grace-IP server: %+v", a2)
+	}
+
+	// 3) Only grace-IP server reporting (no active traffic anywhere):
+	// RemoteIPs propagates to other servers without emitting phantom speed caps.
+	graceOnly := map[string]usageReport{
+		"srv_b": report(map[string]agentproto.UserUse{"usr1": {Limit: lim, IPs: []string{"1.1.1.1"}, Conns: 0}}),
+	}
+	out3 := planCluster(graceOnly, nil, []string{"srv_a", "srv_b"})
+	a3 := out3["srv_a"].Users["usr1"]
+	if !slices.Equal(a3.RemoteIPs, []string{"1.1.1.1"}) || a3.UpBps != 0 || a3.DownBps != 0 {
+		t.Fatalf("grace-only propagation to srv_a = %+v, want RemoteIPs=[1.1.1.1] with full speed", a3)
+	}
+	if _, ok := out3["srv_b"].Users["usr1"]; ok {
+		t.Fatalf("grace-only server should not receive self entry: %+v", out3["srv_b"].Users["usr1"])
+	}
+}

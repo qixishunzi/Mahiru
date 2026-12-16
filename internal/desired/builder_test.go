@@ -661,3 +661,145 @@ func TestRebuildAndLatestNeverServeStaleAccess(t *testing.T) {
 		prevVer = acc.Version
 	}
 }
+
+// Editing user limits, entitlement overrides or site settings must push
+// TypeAccess immediately without waiting for the 500ms debounced full Rebuild,
+// while still scheduling InvalidateAll to keep DB revisions in sync.
+func TestFastAccessPushOnLimitAndSettingsChanges(t *testing.T) {
+	kr, _ := secret.NewKeyring(1, map[int][]byte{1: make([]byte, 32)})
+	secret.SetDefault(kr)
+	dir := t.TempDir()
+	db, err := database.Open(database.Options{Driver: "sqlite", DSN: filepath.Join(dir, "t.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s, _ := db.DB(); s.Close() })
+	if err := database.Migrate(db, dir); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := model.Server{Name: "s1", Status: model.ServerOnline}
+	db.Create(&srv)
+	ci := model.CoreInstance{ServerID: srv.ID, Kind: "xray", Name: "x", Enabled: true}
+	db.Create(&ci)
+	ib := model.Inbound{ServerID: srv.ID, CoreInstanceID: ci.ID, Tag: "in-vless", Name: "vless", Protocol: "vless", Listen: "0.0.0.0", Port: 443, Enabled: true}
+	db.Create(&ib)
+	n := model.Node{Name: "n1", Type: model.NodeDirect, ServerID: &srv.ID, InboundID: &ib.ID, Enabled: true, BillingPoint: true,
+		RatioUpNum: 1, RatioUpDen: 1, RatioDownNum: 1, RatioDownDen: 1}
+	db.Create(&n)
+	u := model.User{Username: "alice", Status: model.StatusActive, RatioNum: 1, RatioDen: 1}
+	db.Create(&u)
+	exp := time.Now().UTC().Add(24 * time.Hour)
+	ent := model.UserEntitlement{
+		UserID: u.ID, PlanID: "pln_1", TrafficLimit: 50 << 30,
+		StartsAt: time.Now().UTC().Add(-time.Hour), ExpiresAt: &exp, Status: model.EntActive,
+		Snapshot: model.J(model.PlanSnapshot{NodeIDs: []string{n.ID}, RatioNum: 1, RatioDen: 1, DeviceLimit: 5}),
+	}
+	db.Create(&ent)
+
+	st := settings.New(db)
+	bus := events.New()
+	p := &recordPusher{}
+	b := New(db, st)
+	b.Pusher = p
+	t.Cleanup(b.Close)
+	b.Watch(bus)
+
+	waitAccess := func(desc string, check func(*agentproto.Access) bool) *agentproto.Access {
+		t.Helper()
+		deadline := time.Now().Add(400 * time.Millisecond)
+		for time.Now().Before(deadline) {
+			p.mu.Lock()
+			got := p.access[srv.ID]
+			p.mu.Unlock()
+			if got != nil && check(got) {
+				return got
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		p.mu.Lock()
+		got := p.access[srv.ID]
+		p.mu.Unlock()
+		t.Fatalf("%s: timed out waiting for fast PushAccess (last=%+v)", desc, got)
+		return nil
+	}
+	assertRebuildScheduledAndClearTimer := func(desc string) {
+		t.Helper()
+		b.mu.Lock()
+		all := b.all
+		if b.timer != nil {
+			b.timer.Stop()
+			b.timer = nil
+		}
+		b.all = false
+		b.mu.Unlock()
+		if !all {
+			t.Fatalf("%s: expected InvalidateAll to also be scheduled", desc)
+		}
+	}
+
+	// 1) resource.users update -> immediate TypeAccess with new device_limit & speed_down_bps.
+	if err := db.Model(&u).Updates(map[string]any{"device_limit": 2, "speed_down_bps": int64(20_000_000)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	uAfter := u
+	uAfter.DeviceLimit = 2
+	uAfter.SpeedDownBps = 20_000_000
+	bus.Publish("resource.users", events.ResourceChange{Resource: "users", Op: "update", ID: u.ID, Before: &u, After: &uAfter})
+
+	acc1 := waitAccess("resource.users update", func(a *agentproto.Access) bool {
+		lim := a.Limits.Users[u.ID]
+		return lim.MaxIPs == 2 && lim.DownBps == 20_000_000
+	})
+	assertRebuildScheduledAndClearTimer("resource.users update")
+	p.mu.Lock()
+	if p.desired != 0 {
+		t.Fatalf("resource.users fast push must not wait on or trigger PushDesired (got %d)", p.desired)
+	}
+	p.mu.Unlock()
+
+	// 2) access.changed (entitlement override) -> immediate TypeAccess with higher Version.
+	upOverride := int64(5_000_000)
+	if err := db.Model(&ent).Update("overrides", model.J(model.EntitlementOverrides{SpeedUpBps: &upOverride})).Error; err != nil {
+		t.Fatal(err)
+	}
+	bus.Publish("access.changed", map[string]any{"reason": "entitlement updated"})
+
+	acc2 := waitAccess("access.changed", func(a *agentproto.Access) bool {
+		return a.Version > acc1.Version && a.Limits.Users[u.ID].UpBps == upOverride
+	})
+	assertRebuildScheduledAndClearTimer("access.changed")
+
+	// 3) settings.site -> immediate TypeAccess with new OfflineBudgetBytes and AutoLimits.
+	site := st.Site()
+	site.OfflineBudgetBytes = 3 << 30
+	site.AutoLimits = []model.AutoLimitRule{{Trigger: "sustained", ThresholdBps: 200_000_000, LimitBps: 20_000_000, DurationSec: 10, LimitSec: 60}}
+	if err := st.SetSite(site); err != nil {
+		t.Fatal(err)
+	}
+	bus.Publish("settings.site", site)
+
+	waitAccess("settings.site", func(a *agentproto.Access) bool {
+		return a.Version > acc2.Version &&
+			a.Policy.OfflineBudgetBytes == 3<<30 &&
+			len(a.Limits.Auto[u.ID]) == 1 &&
+			a.Limits.Auto[u.ID][0].Trigger == "sustained"
+	})
+	assertRebuildScheduledAndClearTimer("settings.site")
+
+	// 4) Burst + Close() must drain cleanly and ignore subsequent PushAccessNow calls.
+	for i := 0; i < 10; i++ {
+		b.PushAccessNow()
+	}
+	b.Close()
+	p.mu.Lock()
+	afterCloseN := p.accessN
+	p.mu.Unlock()
+	b.PushAccessNow()
+	time.Sleep(20 * time.Millisecond)
+	p.mu.Lock()
+	if p.accessN != afterCloseN {
+		t.Fatalf("PushAccessNow after Close() pushed %d extra times", p.accessN-afterCloseN)
+	}
+	p.mu.Unlock()
+}

@@ -62,6 +62,9 @@ func (b *Builder) Watch(bus *events.Bus) {
 		ch, ok := ev.Data.(events.ResourceChange)
 		if !ok {
 			// domain services publish map payloads; rebuild everything to be safe
+			if ev.Topic == "resource.users" {
+				b.PushAccessNow()
+			}
 			b.InvalidateAll()
 			return
 		}
@@ -84,12 +87,21 @@ func (b *Builder) Watch(bus *events.Bus) {
 				return
 			}
 		}
+		if ch.Resource == "users" {
+			b.PushAccessNow()
+		}
 		b.InvalidateAll()
 	})
 	// access changes (entitlements, traffic exhaustion, user status) affect all servers
-	bus.Handle("access.changed", func(events.Event) { b.InvalidateAll() })
+	bus.Handle("access.changed", func(events.Event) {
+		b.PushAccessNow()
+		b.InvalidateAll()
+	})
 	// limited user traffic billed: refresh remaining budgets across servers promptly
 	bus.Handle("traffic.billed", func(events.Event) { b.ScheduleAccessRefresh() })
 	// site settings feed every server (offline budget, default 自动限速 rules)
-	bus.Handle("settings.site", func(events.Event) { b.InvalidateAll() })
+	bus.Handle("settings.site", func(events.Event) {
+		b.PushAccessNow()
+		b.InvalidateAll()
+	})
 }

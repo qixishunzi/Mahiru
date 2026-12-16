@@ -52,7 +52,7 @@ export default defineConfig({
             },
             {
               name: 'vendor-echarts',
-              test: /[\\/]node_modules[\\/](echarts|zrender|vue-echarts|resize-detector)[\\/]/,
+              test: /[\\/]node_modules[\\/](echarts|zrender|vue-echarts|resize-detector|tslib)[\\/]/,
               priority: 35,
               includeDependenciesRecursively: false,
             },
@@ -81,12 +81,6 @@ export default defineConfig({
               includeDependenciesRecursively: false,
             },
             {
-              name: 'naive-locale-en',
-              test: /[\\/]node_modules[\\/](naive-ui[\\/]es[\\/]locales[\\/](common|date)[\\/]enUS|date-fns[\\/]locale[\\/]en-US)/,
-              priority: 32,
-              includeDependenciesRecursively: false,
-            },
-            {
               // Only Naive UI modules statically imported by the initial entry (App.vue providers).
               name: 'vendor-naive-core',
               test: NAIVE_RE,
@@ -107,97 +101,6 @@ export default defineConfig({
               test: /[\\/]src[\\/]/,
               tags: ['$initial'],
               priority: 18,
-              includeDependenciesRecursively: false,
-            },
-            {
-              // Shared UI primitives, composables, and non-initial API/util helpers across lazy pages.
-              name: 'app-shared',
-              test: (id) =>
-                (/[\\/]src[\\/](components[\\/]common|composables|api|utils)[\\/]/.test(id) ||
-                  /[\\/]src[\\/](layouts[\\/]hub|router[\\/]links)\.ts/.test(id)) &&
-                !/[\\/]src[\\/](utils[\\/]chainGraph|api[\\/]subconfig)/.test(id),
-              priority: 15,
-              includeDependenciesRecursively: false,
-            },
-            {
-              // Generic CRUD ResourcePage + form/field/ref helpers loaded together by admin CRUD pages.
-              name: 'admin-resource',
-              test: /[\\/]src[\\/]components[\\/]resource[\\/]/,
-              priority: 15,
-              includeDependenciesRecursively: false,
-            },
-            {
-              // Lightweight ops + dashboard helpers (keeps heavy drawers and @vue-flow strictly out).
-              name: 'admin-ops',
-              test: (id) =>
-                (/[\\/]src[\\/]components[\\/]ops[\\/]/.test(id) && !/TopologyNodeCard/.test(id)) ||
-                /[\\/]src[\\/]components[\\/]users[\\/](OnlinePopover|userDisplay)/.test(id),
-              priority: 14,
-              includeDependenciesRecursively: false,
-            },
-            {
-              name: 'admin-servers',
-              test: /[\\/]src[\\/]components[\\/]servers[\\/]/,
-              priority: 12,
-              includeDependenciesRecursively: false,
-            },
-            {
-              name: 'admin-config',
-              test: /[\\/]src[\\/]components[\\/](system|config|templates)[\\/]/,
-              priority: 12,
-              includeDependenciesRecursively: false,
-            },
-            {
-              name: 'admin-network',
-              test: /[\\/]src[\\/]components[\\/](network|routing)[\\/]/,
-              priority: 12,
-              includeDependenciesRecursively: false,
-            },
-            {
-              name: 'admin-users',
-              test: /[\\/]src[\\/]components[\\/](users|billing)[\\/]/,
-              priority: 12,
-              includeDependenciesRecursively: false,
-            },
-            {
-              // User center pages + helpers grouped into one lightweight lazy bundle.
-              name: 'user-pages',
-              test: /[\\/]src[\\/](pages[\\/]user|components[\\/]user)[\\/]/,
-              priority: 10,
-              includeDependenciesRecursively: false,
-            },
-            {
-              // Small hub section pages grouped by admin sidebar section.
-              name: 'admin-system',
-              test: /[\\/]src[\\/]pages[\\/]admin[\\/](settings|updates|admins|api-tokens|alerts|backups|tasks|rule-sets|logs|announcements|profile)[\\/]/,
-              priority: 10,
-              includeDependenciesRecursively: false,
-            },
-            {
-              name: 'admin-certs',
-              test: /[\\/]src[\\/]pages[\\/]admin[\\/](certificates|domains|dns|nginx)[\\/]/,
-              priority: 10,
-              includeDependenciesRecursively: false,
-            },
-            {
-              name: 'admin-nodes-extra',
-              test: /[\\/]src[\\/]pages[\\/]admin[\\/](node-groups|outbounds|external|ip|speedtests)[\\/]/,
-              priority: 10,
-              includeDependenciesRecursively: false,
-            },
-            {
-              name: 'admin-forward',
-              test: (id) =>
-                /[\\/]src[\\/]pages[\\/]admin[\\/](private-links|lb|forward)[\\/]/.test(id) ||
-                /[\\/]src[\\/]pages[\\/]admin[\\/]chains[\\/](ForwardChainsPage|ProxyChainsPage)/.test(id) ||
-                /[\\/]src[\\/]components[\\/]chains[\\/]ChainDeploymentCard/.test(id),
-              priority: 10,
-              includeDependenciesRecursively: false,
-            },
-            {
-              name: 'admin-subs',
-              test: /[\\/]src[\\/](pages[\\/]admin[\\/](subscriptions|sub-templates)|components[\\/]subscription|api[\\/]subconfig)[\\/]/,
-              priority: 10,
               includeDependenciesRecursively: false,
             },
           ],
