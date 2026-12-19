@@ -64,7 +64,15 @@ jobs:
           case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
           # notes: this version's section of CHANGELOG.md
           awk -v v="## $GITHUB_REF_NAME" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md | sed '/./,$!d' > notes.md
-          if [ -s notes.md ]; then notes="--notes-file notes.md"; else notes="--generate-notes"; fi
-          gh release create "$GITHUB_REF_NAME" $pre --title "Mahiru $GITHUB_REF_NAME" $notes \
-            dist/mahiru-panel-linux-amd64 dist/mahiru-panel-linux-arm64 \
-            dist/mahiru.sh dist/SHA256SUMS
+          assets=(dist/mahiru-panel-linux-amd64 dist/mahiru-panel-linux-arm64 dist/mahiru.sh)
+          # A superseded build must never replace a newer tag's downloads.
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null; then
+            gh release upload "$GITHUB_REF_NAME" --clobber "${assets[@]}"
+            gh release upload "$GITHUB_REF_NAME" --clobber dist/SHA256SUMS
+            if [ -s notes.md ]; then gh release edit "$GITHUB_REF_NAME" --notes-file notes.md; fi
+          else
+            if [ -s notes.md ]; then notes="--notes-file notes.md"; else notes="--generate-notes"; fi
+            gh release create "$GITHUB_REF_NAME" $pre --title "Mahiru $GITHUB_REF_NAME" $notes \
+              "${assets[@]}" dist/SHA256SUMS
+          fi

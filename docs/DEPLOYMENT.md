@@ -275,6 +275,8 @@ MAHIRU_FROM=$PWD/dist bash scripts/mahiru.sh install
 2. 面板 `go get github.com/qixishunzi/Mahiru-Agent@<标签>`。
 3. 面板推 `vX.Y.Z` 标签，`.github/workflows/release.yml` 发布面板二进制、`SHA256SUMS`、`mahiru.sh`。
 
+同版本修复时，先在 `CHANGELOG.md` 的对应版本下补充更新说明。标签更新后，发布流程会核对标签仍指向本次构建的提交，再更新原发布页的文件、校验和与说明。已安装同版本的面板可用 `mahiru update --force` 重新安装。
+
 带 `-` 的标签（如 `v0.1.0-rc1`）是预发布，不算 latest。
 
 ## 升级 Agent
