@@ -143,6 +143,7 @@ func Register(d *deps.Deps) {
 	a.GET("/node-protocols", auth.Perm("nodes:read"), httpx.Handler(m.protocols))
 	a.GET("/nodes/:id/share", auth.Perm("users:credentials"), httpx.Handler(m.share))
 	a.POST("/nodes/:id/sub-nodes", auth.Perm("nodes:write"), httpx.Handler(m.subNode))
+	a.GET("/nodes/:id/landing-options", auth.Perm("nodes:write"), auth.Perm("outbounds:write"), httpx.Handler(m.landingOptions))
 	a.POST("/nodes/:id/exits", auth.Perm("nodes:write"), httpx.Handler(m.exits))
 	a.GET("/nodes/:id/relations", auth.Perm("nodes:read"), httpx.Handler(m.relations))
 	a.GET("/node-groups/:id/members", auth.Perm("node_groups:read"), httpx.Handler(m.groupMembers))

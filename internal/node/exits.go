@@ -22,8 +22,8 @@ import (
 //     users who get a sub-node (through their plan) leave through its target,
 //     the others keep the node's route.
 //
-// A target is a landing node on another server (a landing link from this
-// server is created, or reused), an outbound of this server (a WARP or proxy
+// A target is a managed or imported landing node (an outbound from this
+// server is created or reused), an outbound of this server (a WARP or proxy
 // outbound, a load-balancing group…) or, for sub-nodes, a routing policy.
 type exitsInput struct {
 	Scope           string   `json:"scope"`
@@ -40,6 +40,48 @@ type exitsInput struct {
 
 type exitTarget struct {
 	outboundID, policyID, label string
+}
+
+// The picker only needs labels, never the proxy credentials or subscription URL.
+type landingOption struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	CountryCode  string `json:"country_code"`
+	Protocol     string `json:"protocol,omitempty"`
+	Subscription string `json:"subscription,omitempty"`
+	External     bool   `json:"external"`
+}
+
+func externalLandings(db *gorm.DB) *gorm.DB {
+	return db.Model(&model.ExternalNode{}).
+		Where("external_nodes.owner_user_id IS NULL AND external_nodes.enabled = ? AND external_nodes.missing = ?", true, false)
+}
+
+func (m *module) landingOptions(c *gin.Context) error {
+	db := m.d.DB.WithContext(c.Request.Context())
+	var parent model.Node
+	if err := db.Select("server_id").Where("id = ?", c.Param("id")).Take(&parent).Error; err != nil {
+		return err
+	}
+	options := []landingOption{}
+	if err := db.Model(&model.Node{}).Select("nodes.id, nodes.name, nodes.country_code, i.protocol").
+		Joins("JOIN inbounds i ON i.id = nodes.inbound_id AND i.server_id = nodes.server_id").
+		Where("nodes.server_id <> ? AND nodes.server_id <> '' AND nodes.parent_node_id IS NULL", model.Deref(parent.ServerID)).
+		Order("nodes.sort, nodes.name, nodes.id").Scan(&options).Error; err != nil {
+		return err
+	}
+	if auth.FromGin(c).Has("external:read") {
+		var imported []landingOption
+		if err := externalLandings(db).
+			Select("external_nodes.id, external_nodes.name, external_nodes.country_code, external_nodes.protocol, s.name AS subscription, TRUE AS external").
+			Joins("LEFT JOIN external_subscriptions s ON s.id = external_nodes.subscription_id").
+			Order("s.name, external_nodes.name, external_nodes.id").Scan(&imported).Error; err != nil {
+			return err
+		}
+		options = append(options, imported...)
+	}
+	httpx.OK(c, options)
+	return nil
 }
 
 func (m *module) exits(c *gin.Context) error {
@@ -94,7 +136,30 @@ func (m *module) exits(c *gin.Context) error {
 	var created []model.Node
 	err := m.d.DB.Transaction(func(tx *gorm.DB) error {
 		var ts []exitTarget
+		seen := make(map[string]bool)
 		for _, lid := range in.LandingNodeIDs {
+			if seen[lid] {
+				return httpx.InvalidField("landing_node_ids", "duplicate landing node")
+			}
+			seen[lid] = true
+			if strings.HasPrefix(lid, (model.ExternalNode{}).IDPrefix()+"_") {
+				if !auth.FromGin(c).Has("external:read") {
+					return httpx.Forbidden("selecting an external landing node requires external:read")
+				}
+				var en model.ExternalNode
+				if err := externalLandings(tx).Where("id = ?", lid).Take(&en).Error; err != nil {
+					if model.IsNotFound(err) {
+						return httpx.InvalidField("landing_node_ids", "external node unavailable")
+					}
+					return err
+				}
+				o, err := outbound.EnsureExternal(tx, serverID, &en)
+				if err != nil {
+					return err
+				}
+				ts = append(ts, exitTarget{outboundID: o.ID, label: en.Name})
+				continue
+			}
 			var land model.Node
 			if err := tx.Where("id = ?", lid).Take(&land).Error; err != nil {
 				return httpx.InvalidField("landing_node_ids", "landing node not found")

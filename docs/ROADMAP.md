@@ -74,6 +74,7 @@
 - “自己配置反代”节点，给出 Nginx / Caddy / Cloudflare Tunnel / Lucky 配置
 - XHTTP 进阶选项
 - 节点落地 / 路由出站（整个节点或子节点）
+- ✅ 外部订阅和手动导入节点可直接作为落地出口。`TestImportedLanding` 覆盖权限隔离、混合多选、出站复用、事务回滚和订阅参数变更后的 Xray 配置生成。未实测第三方线路连通性。
 - 节点测速工作台：速度、延迟、出口 IP
   - 延迟检测（站点设置）：在节点所在服务器上测到目标的延迟，TCP（默认）/ ICMP / HTTP；目标留空为面板服务器（面板自查公网 IP，不受 CDN 影响）
   - 测速来源（站点设置）：Speedtest（默认，离节点出口最近的 Ookla 服务器，不可用时退到 Cloudflare、OVH）/ Cloudflare 100 MB 文件 / 面板服务器（`/speedtest/download`，一次性令牌）

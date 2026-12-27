@@ -131,7 +131,8 @@
 | `GET /node-protocols` | `[{protocol, count}]`（SS2022 = `shadowsocks2022`） |
 | `GET /nodes/{id}/share?user_id=` | `{uri, qr_text, granted}`（需 `users:credentials`） |
 | `POST /nodes/{id}/sub-nodes` | `{name, type?, outbound_id?, routing_policy_id?, ratio_num?, ratio_den?, tags?, speed_limit_bps?}` → 201 `Node` |
-| `POST /nodes/{id}/exits` | `{scope:"node"/"sub", landing_node_ids?, outbound_id?, routing_policy_id?, clear?, …}` → `{node}` / 201 `{nodes}` |
+| `GET /nodes/{id}/landing-options` | 返回 `{id, name, country_code, external, protocol?, subscription?}[]`。需要 `nodes:write` 和 `outbounds:write`，有 `external:read` 时还包含管理员已启用且未下线的外部节点。 |
+| `POST /nodes/{id}/exits` | `{scope:"node"/"sub", landing_node_ids?, outbound_id?, routing_policy_id?, clear?, …}` → `{node}` / 201 `{nodes}`。按顺序提交落地候选 ID，支持受管节点和外部节点（`exn_…`）。整个节点单选，子节点最多 20 个，权限同候选列表。 |
 | `GET /nodes/{id}/relations` | `{node, server?, inbound?, outbound?, children, plans, groups, users_count}` |
 | `GET /nodes/{id}/related` | 同入站节点 `[{id, name, parent_node_id, country_code}]` |
 | `POST /nodes/relay` | 见下 |

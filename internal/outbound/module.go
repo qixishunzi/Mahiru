@@ -434,6 +434,29 @@ func CreateLanding(tx *gorm.DB, in LandingInput) (*model.Outbound, error) {
 	return &out, nil
 }
 
+// EnsureExternal links the entry to the imported record so later subscription
+// updates take effect without copying credentials or creating a public node.
+func EnsureExternal(tx *gorm.DB, entryServerID string, en *model.ExternalNode) (*model.Outbound, error) {
+	if err := ValidateProxySpec(en.Spec.V); err != nil {
+		return nil, err
+	}
+	var o model.Outbound
+	err := tx.Where("kind = ? AND server_id = ? AND external_node_id = ? AND enabled = ? AND via_outbound_id IS NULL",
+		model.OutboundExternal, entryServerID, en.ID, true).Order("created_at, id").Take(&o).Error
+	if err == nil {
+		return &o, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	o = model.Outbound{Name: "出口 → " + en.Name, Tag: "o-" + id.Token(5), Kind: model.OutboundExternal,
+		ServerID: &entryServerID, ExternalNodeID: &en.ID, Enabled: true}
+	if err := tx.Create(&o).Error; err != nil {
+		return nil, err
+	}
+	return &o, nil
+}
+
 // EnsureLanding returns the landing outbound on entryServerID that reaches
 // inboundID, creating it when there is none.
 func EnsureLanding(tx *gorm.DB, entryServerID, inboundID, name string) (*model.Outbound, error) {

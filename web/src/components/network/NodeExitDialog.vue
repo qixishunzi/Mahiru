@@ -4,25 +4,29 @@ import { useI18n } from 'vue-i18n'
 import { NAlert, NButton, NCheckbox, NInput, NRadio, NRadioGroup, NSelect, NTabPane, NTabs } from 'naive-ui'
 import type { Node, Outbound } from '@/api/types'
 import { resourceApi } from '@/api/resources'
-import { networkApi } from '@/api/network'
+import { networkApi, type LandingOption } from '@/api/network'
+import { useAuthStore } from '@/stores/auth'
 import { isApiError } from '@/api/client'
 import { feedback } from '@/services/feedback'
 import { errorMessage } from '@/utils/labels'
 import AppDialog from '@/components/common/AppDialog.vue'
-import { countryFlag } from './display'
+import { countryFlag, protocolName } from './display'
 
 // 落地 / 路由出站 for one node. "整个节点": every user of the node leaves
 // through one exit. "子节点": routed sub-nodes on the node's inbound, one per
 // exit; only users given a sub-node (through their plan) leave through it.
-// An exit is a landing node on another server (the landing link is created
-// for you), an outbound of this server (WARP, proxies…) or a load balancer.
+// Managed and imported landing nodes share a single ordered selection.
 const props = defineProps<{ show: boolean; node: Node | null }>()
 const emit = defineEmits<{ 'update:show': [boolean]; saved: [] }>()
 const { t } = useI18n()
+const auth = useAuthStore()
+const canLand = computed(() => auth.can('outbounds:write'))
 
 const scope = ref<'node' | 'sub'>('sub')
 const tab = ref<'landing' | 'outbound' | 'balancer'>('landing')
-const nodes = ref<Node[]>([])
+const nodes = ref<LandingOption[]>([])
+const source = ref<'all' | 'managed' | 'external'>('all')
+const loading = ref(false)
 const outbounds = ref<Outbound[]>([])
 const picked = ref<string[]>([])
 const outboundId = ref<string | null>(null)
@@ -33,40 +37,50 @@ const busy = ref(false)
 const error = ref('')
 
 watch(
-  () => props.show,
-  async (s) => {
-    if (!s || !props.node) return
+  () => props.show && props.node?.id,
+  async (id, _, onCleanup) => {
+    if (!id) return
+    let stale = false
+    onCleanup(() => { stale = true })
     scope.value = 'sub'
-    tab.value = 'landing'
+    tab.value = canLand.value ? 'landing' : 'outbound'
+    source.value = 'all'
+    nodes.value = []
+    outbounds.value = []
     picked.value = []
     outboundId.value = balancerId.value = null
     name.value = search.value = error.value = ''
+    loading.value = true
     try {
       const [ns, os] = await Promise.all([
-        resourceApi.list<Node>('nodes', { page_size: 500 }),
-        resourceApi.list<Outbound>('outbounds', { page_size: 500 }),
+        canLand.value ? networkApi.landingOptions(id) : [],
+        auth.can('outbounds:read') ? resourceApi.all<Outbound>('outbounds') : [],
       ])
-      nodes.value = ns.items
-      outbounds.value = os.items
+      if (stale) return
+      nodes.value = ns
+      outbounds.value = os
     } catch (e) {
-      error.value = errorMessage(e)
+      if (!stale) error.value = errorMessage(e)
+    } finally {
+      if (!stale) loading.value = false
     }
   },
   { immediate: true },
 )
 
 const serverId = computed(() => props.node?.server_id ?? null)
-// landing nodes: real inbounds on another managed server
-const landingNodes = computed(() =>
-  nodes.value.filter(
-    (n) =>
-      n.inbound_id &&
-      n.server_id &&
-      n.server_id !== serverId.value &&
-      !n.parent_node_id &&
-      (!search.value.trim() || n.name.toLowerCase().includes(search.value.trim().toLowerCase())),
-  ),
-)
+const sources = computed(() => [
+  { label: t('common.all'), value: 'all' },
+  { label: t('nodeExit.managed'), value: 'managed' },
+  { label: t('ext.tabs.nodes'), value: 'external' },
+])
+const landingNodes = computed(() => {
+  const q = search.value.trim().toLowerCase()
+  return nodes.value.filter((n) =>
+    (source.value === 'all' || n.external === (source.value === 'external')) &&
+    (!q || [n.name, n.subscription, protocolName(n.protocol)].some((s) => s?.toLowerCase().includes(q))),
+  )
+})
 const here = (o: Outbound) => !o.server_id || o.server_id === serverId.value
 const outboundOptions = computed(() =>
   outbounds.value
@@ -130,19 +144,28 @@ async function submit(clear = false) {
     </div>
 
     <NTabs v-model:value="tab" type="line" size="small" class="mt-2">
-      <NTabPane name="landing" :tab="t('nodeExit.tabLanding')">
-        <NInput v-model:value="search" size="small" clearable :placeholder="t('nodeExit.search')" class="mb-2" />
+      <NTabPane v-if="canLand" name="landing" :tab="t('nodeExit.tabLanding')">
+        <div class="mb-2 flex gap-2">
+          <NInput v-model:value="search" size="small" clearable :placeholder="t('nodeExit.search')" class="min-w-0" />
+          <NSelect v-if="auth.can('external:read')" v-model:value="source" size="small" :options="sources" style="width: 140px; flex: none" />
+        </div>
         <ul class="m-0 max-h-[300px] list-none overflow-y-auto rounded-md border border-line p-0">
           <li v-for="n in landingNodes" :key="n.id" class="border-b border-line last:border-b-0">
             <label class="flex cursor-pointer items-center gap-2.5 px-3 py-2 hover:bg-surface-2">
-              <NCheckbox :checked="picked.includes(n.id)" @update:checked="(v: boolean) => toggle(n.id, v)" />
+              <NCheckbox :checked="picked.includes(n.id)" :disabled="scope === 'sub' && picked.length >= 20 && !picked.includes(n.id)" @update:checked="(v: boolean) => toggle(n.id, v)" />
               <span class="flex-none">{{ countryFlag(n.country_code) }}</span>
-              <span class="min-w-0 flex-1 truncate text-[13px]">{{ n.name }}</span>
+              <span class="min-w-0 flex-1">
+                <span class="block truncate text-[13px]" :title="n.name">{{ n.name }}</span>
+                <span v-if="n.external" class="block truncate text-[11.5px] text-ink-3">
+                  {{ [t('ext.tabs.nodes'), protocolName(n.protocol), n.subscription].filter(Boolean).join(' · ') }}
+                </span>
+              </span>
               <span v-if="picked.includes(n.id) && scope === 'sub'" class="num text-[11.5px] text-ink-3">#{{ picked.indexOf(n.id) + 1 }}</span>
             </label>
           </li>
-          <li v-if="!landingNodes.length" class="px-3 py-6 text-center text-[12.5px] text-ink-3">{{ t('nodeExit.noLanding') }}</li>
+          <li v-if="!landingNodes.length" class="px-3 py-6 text-center text-[12.5px] text-ink-3">{{ t(loading ? 'common.loading' : 'nodeExit.noLanding') }}</li>
         </ul>
+        <div v-if="scope === 'sub'" class="mt-2 text-[12px] text-ink-3">{{ t('nodeExit.landingHint') }}</div>
       </NTabPane>
       <NTabPane name="outbound" :tab="t('nodeExit.tabOutbound')">
         <NSelect v-model:value="outboundId" :options="outboundOptions" filterable clearable :placeholder="t('nodeExit.pickOutbound')" />

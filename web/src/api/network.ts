@@ -82,6 +82,15 @@ export interface SubNodeRequest {
   speed_limit_bps?: number
 }
 
+export interface LandingOption {
+  id: string
+  name: string
+  country_code: string
+  external: boolean
+  protocol?: string
+  subscription?: string
+}
+
 /** POST /nodes/{id}/exits: the node's own exit ("node") or routed sub-nodes ("sub"). */
 export interface NodeExitsRequest {
   scope: 'node' | 'sub'
@@ -178,6 +187,7 @@ export const networkApi = {
   /** Nodes sharing the node's inbound (its parent, routed sub-nodes) that can follow a relay together. */
   relatedNodes: (id: string) =>
     adminApi.get<{ id: string; name: string; parent_node_id: string | null; country_code: string }[] | null>(`/nodes/${enc(id)}/related`),
+  landingOptions: (id: string) => adminApi.get<LandingOption[]>(`/nodes/${enc(id)}/landing-options`),
   nodeExits: (id: string, input: NodeExitsRequest) => adminApi.post<{ node?: Node; nodes?: Node[] }>(`/nodes/${enc(id)}/exits`, input),
   nodeRelations: (id: string) => adminApi.get<NodeRelationsView>(`/nodes/${enc(id)}/relations`),
   groupMembers: (id: string) => adminApi.get<Node[] | null>(`/node-groups/${enc(id)}/members`),
