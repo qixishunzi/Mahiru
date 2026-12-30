@@ -25,26 +25,26 @@ watch(
   () => props.node?.id,
   () => {
     userId.value = null
-    share.value = null
-    error.value = ''
   },
 )
 
-async function load() {
-  if (!props.node || !userId.value) return
-  loading.value = true
+watch([() => props.node?.id, userId], async ([id, uid], _, onCleanup) => {
   error.value = ''
   share.value = null
+  loading.value = false
+  if (!id || !uid) return
+  let active = true
+  onCleanup(() => { active = false })
+  loading.value = true
   try {
-    share.value = await networkApi.nodeShare(props.node.id, userId.value)
+    const result = await networkApi.nodeShare(id, uid)
+    if (active) share.value = result
   } catch (e) {
-    error.value = errorMessage(e)
+    if (active) error.value = errorMessage(e)
   } finally {
-    loading.value = false
+    if (active) loading.value = false
   }
-}
-
-watch(userId, () => void load())
+})
 </script>
 
 <template>

@@ -25,6 +25,7 @@ import (
 	"github.com/qixishunzi/Mahiru-Agent/agent"
 	"github.com/qixishunzi/Mahiru-Agent/agent/xrayrt"
 	"mahiru/internal/model"
+	"mahiru/internal/node"
 	"mahiru/internal/server"
 	"mahiru/pkg/secret"
 )
@@ -241,6 +242,62 @@ func (l *lab) fetch(n int) (int64, time.Duration, error) {
 
 // apply rebuilds the server's state after a change made in the database.
 func (l *lab) apply() { l.p.app.Desired.Invalidate(l.srv.ID) }
+
+// Use the shared address verbatim as an HTTP client's proxy. This catches
+// links that only change the scheme but leave the credentials Base64-encoded.
+func TestSOCKS5ShareConnection(t *testing.T) {
+	l := newLab(t, 10<<20)
+	db := l.p.app.DB
+	var entry model.Inbound
+	if err := db.Take(&entry, "id = ?", *l.node.InboundID).Error; err != nil {
+		t.Fatal(err)
+	}
+	ib := model.Inbound{ServerID: l.srv.ID, CoreInstanceID: entry.CoreInstanceID, Name: "SOCKS5", Tag: "in-socks", Protocol: "socks",
+		Listen: "127.0.0.1", Port: freePort(t), Enabled: true, Transport: model.J(model.TransportSpec{Type: "raw"}),
+		Security: model.J(model.SecuritySpec{Type: "none"}), Settings: model.J(map[string]any{"udp": true})}
+	if err := db.Create(&ib).Error; err != nil {
+		t.Fatal(err)
+	}
+	n := model.Node{Name: "SOCKS5", Type: model.NodeDirect, ServerID: &l.srv.ID, InboundID: &ib.ID, Enabled: true, Visible: true,
+		BillingPoint: true, RatioUpNum: 1, RatioUpDen: 1, RatioDownNum: 1, RatioDownDen: 1, Host: ib.Listen, Port: ib.Port}
+	if err := db.Create(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	l.ent.Snapshot.V.NodeIDs = append(l.ent.Snapshot.V.NodeIDs, n.ID)
+	if err := db.Model(&l.ent).Update("snapshot", l.ent.Snapshot).Error; err != nil {
+		t.Fatal(err)
+	}
+	spec, name, err := node.BuildForUser(db, n.ID, l.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, err := node.ShareURI(name, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(link)
+	if err != nil || u.Scheme != "socks5" || u.User == nil || u.Fragment != "" || u.Host != net.JoinHostPort(ib.Listen, strconv.Itoa(ib.Port)) {
+		t.Fatal("invalid SOCKS5 proxy URL")
+	}
+	l.apply()
+	waitFor(t, "SOCKS5 inbound", 20*time.Second, func() bool {
+		c, err := net.DialTimeout("tcp", u.Host, 300*time.Millisecond)
+		if err != nil {
+			return false
+		}
+		c.Close()
+		return true
+	})
+	client := http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(u), DisableKeepAlives: true}, Timeout: 5 * time.Second}
+	resp, err := client.Get(l.origin.URL + "/?n=1024")
+	if err != nil {
+		t.Fatal("SOCKS5 proxy request failed")
+	}
+	defer resp.Body.Close()
+	if size, err := io.Copy(io.Discard, resp.Body); err != nil || size != 1024 {
+		t.Fatal("incomplete response through shared SOCKS5 proxy")
+	}
+}
 
 // TestPanelAgentProxyBillingAndLimits drives the whole product path with the
 // Xray built into the agent: a VLESS + TLS node created in the panel, a user

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { protocolName } from '@/components/network/display'
 import FieldLabel from '@/components/common/FieldLabel.vue'
 import { computed, h, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -176,7 +177,7 @@ const columns = computed<DataTableColumns<UserForwardRule>>(() => [
             v-model:value="form.node_id"
             filterable
             :loading="nodes.loading.value"
-            :options="(nodes.data.value ?? []).map((n) => ({ label: `${n.name} · ${n.protocol}`, value: n.id }))"
+            :options="(nodes.data.value ?? []).map((n) => ({ label: `${n.name} · ${protocolName(n.protocol)}`, value: n.id }))"
           />
         </NFormItem>
         <NFormItem :label="t('uc.self.forward.protocol')">

@@ -6,6 +6,7 @@ import { Layers, LogIn, LogOut, Repeat, Search, Server, Waypoints, Globe, ArrowD
 import type { ResourceRow } from '@/api/types'
 import { resourceApi } from '@/api/resources'
 import { useRefStore, displayName } from '@/stores/refs'
+import { protocolName } from '@/components/network/display'
 import { errorMessage } from '@/utils/labels'
 import { toneColor, toneOf } from '@/utils/status'
 import { PALETTE_MIME, encodePaletteItem, type PaletteItem } from './chainModel'
@@ -91,9 +92,9 @@ function sub(r: ResourceRow): string {
     case 'nodes':
       return [s('type'), s('region')].filter(Boolean).join(' · ')
     case 'external-nodes':
-      return [s('protocol'), s('server') ? `${s('server')}:${String(r.port ?? '')}` : ''].filter(Boolean).join(' · ')
+      return [protocolName(s('protocol')), s('server') ? `${s('server')}:${String(r.port ?? '')}` : ''].filter(Boolean).join(' · ')
     case 'inbounds':
-      return [s('protocol'), r.port ? `:${String(r.port)}` : ''].filter(Boolean).join(' ')
+      return [protocolName(s('protocol')), r.port ? `:${String(r.port)}` : ''].filter(Boolean).join(' ')
   }
   return ''
 }

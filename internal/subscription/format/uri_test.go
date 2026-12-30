@@ -3,6 +3,7 @@ package format
 import (
 	"encoding/base64"
 	"encoding/json"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -80,6 +81,31 @@ func TestURIRoundTrip(t *testing.T) {
 		}
 		if !reflect.DeepEqual(got, n) {
 			t.Errorf("%s: round trip mismatch\n uri  %s\n got  %+v\n want %+v", n.Name, u, got.Spec, n.Spec)
+		}
+	}
+}
+
+func TestSOCKS5ShareLinks(t *testing.T) {
+	for _, s := range []model.ProxySpec{
+		{Protocol: "socks", Server: "198.51.100.5", Port: 1080, Username: "alice", Password: "a:b@c/+#?%"},
+		{Protocol: "socks", Server: "2001:db8::5", Port: 1080, Username: "a:b@c", Password: "密 码"},
+		{Protocol: "socks", Server: "proxy.example.org", Port: 1080},
+	} {
+		link, err := ToURI(Node{Name: "HK #1", Spec: s})
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := url.Parse(link)
+		if err != nil || u.Scheme != "socks5" || u.Hostname() != s.Server || u.Port() != "1080" || u.Fragment != "HK #1" {
+			t.Fatal("invalid SOCKS5 proxy address")
+		}
+		pass, hasPassword := u.User.Password()
+		if u.User.Username() != s.Username || pass != s.Password || hasPassword != (s.Username != "") {
+			t.Fatal("proxy URL credentials did not round trip")
+		}
+		parsed, err := ParseURI(link)
+		if err != nil || parsed.Spec.Username != s.Username || parsed.Spec.Password != s.Password || parsed.Spec.Protocol != "socks" {
+			t.Fatal("failed to reimport SOCKS5 URL")
 		}
 	}
 }

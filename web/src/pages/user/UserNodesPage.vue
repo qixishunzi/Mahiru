@@ -36,7 +36,7 @@ const filtered = computed(() => {
     if (protocol.value && n.protocol !== protocol.value) return false
     if (healthyOnly.value && (n.health !== 'healthy' || n.maintenance)) return false
     if (!needle) return true
-    return [n.name, n.region, n.country_code, n.protocol, ...(n.tags ?? [])].some((s) => s?.toLowerCase().includes(needle))
+    return [n.name, n.region, n.country_code, n.protocol, protocolName(n.protocol), ...(n.tags ?? [])].some((s) => s?.toLowerCase().includes(needle))
   })
 })
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { protocolName } from './display'
 import { computed, shallowRef, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NTag } from 'naive-ui'
@@ -72,7 +73,7 @@ const lists = computed(() => {
             <dd>
               <template v-if="data.inbound">
                 <RefLink :id="data.inbound.id" resource="inbounds" :label="data.inbound.name" />
-                <span class="ml-1.5 text-[12px] text-ink-3">{{ data.inbound.protocol }} · {{ data.inbound.port }}</span>
+                <span class="ml-1.5 text-[12px] text-ink-3">{{ protocolName(data.inbound.protocol) }} · {{ data.inbound.port }}</span>
               </template>
               <span v-else class="text-ink-3">—</span>
             </dd>

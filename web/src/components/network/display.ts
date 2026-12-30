@@ -47,6 +47,12 @@ export function protocolName(p: string | null | undefined): string {
   return p ? (PROTOCOL_NAMES[p] ?? p.toUpperCase()) : ''
 }
 
+/** The API filters by protocol ID, while the table shows labels such as SOCKS5. */
+export function protocolFilterValue(input: string): string {
+  const key = input.trim().toLowerCase()
+  return Object.keys(PROTOCOL_NAMES).find((id) => protocolName(id).toLowerCase() === key) ?? key
+}
+
 /** What a node runs on besides its protocol, e.g. "REALITY", "WS · TLS" ("" for plain TCP). Hysteria 2 always uses TLS, so it is not repeated. */
 export function protocolDetail(p: string | null | undefined, transport: string | null | undefined, security: string | null | undefined): string {
   const parts = [TRANSPORT_NAMES[transport ?? ''] ?? '', p === 'hysteria2' ? '' : (SECURITY_NAMES[security ?? ''] ?? '')]

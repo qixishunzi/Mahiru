@@ -280,7 +280,14 @@ func ToURI(n Node) (string, error) {
 			return "", fmt.Errorf("%s over TLS has no standard share link", p)
 		}
 		auth := ""
-		if s.Username != "" { // v2rayN style: base64(user:pass)
+		if p == "socks" {
+			// Generic SOCKS5 proxy parsers expect separate user and password fields.
+			if s.Username != "" {
+				auth = pctEncode(s.Username) + ":" + pctEncode(s.Password) + "@"
+			}
+			return "socks5://" + auth + hp + frag, nil
+		}
+		if s.Username != "" {
 			auth = base64.StdEncoding.EncodeToString([]byte(s.Username+":"+s.Password)) + "@"
 		}
 		return p + "://" + auth + hp + frag, nil
@@ -993,7 +1000,11 @@ func parseSocksHTTP(scheme, rest string) (Node, error) {
 			s.TLS = model.SecuritySpec{Type: "tls", SNI: p.q.get("sni", "peer"), AllowInsecure: p.q.flag("insecure", "allowInsecure")}
 		}
 	}
-	if user := unesc(p.user); user != "" {
+	if user, pass, ok := strings.Cut(p.user, ":"); ok {
+		// Split before decoding so a percent-encoded colon in the username
+		// cannot be mistaken for the credential separator.
+		s.Username, s.Password = unesc(user), unesc(pass)
+	} else if user := unesc(p.user); user != "" {
 		if !strings.Contains(user, ":") {
 			if raw, err := decodeB64(user); err == nil && utf8.Valid(raw) && strings.Contains(string(raw), ":") {
 				user = string(raw)

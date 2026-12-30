@@ -212,7 +212,9 @@ async function load(silent = false, allowWithoutMeta = false, clamped = false) {
       page: state.page,
       page_size: state.pageSize,
       ...(props.fixedQuery ?? {}),
-      ...state.filters,
+    }
+    for (const [name, value] of Object.entries(state.filters)) {
+      query[name] = props.overrides?.columns?.[name]?.filterValue?.(value) ?? value
     }
     if (state.q) query.q = state.q
     if (state.sort) {

@@ -47,6 +47,8 @@ export interface BatchActionDef {
 }
 
 export interface ColumnOverride {
+  /** Convert a displayed filter value to the API value without changing the input. */
+  filterValue?: (value: string) => string
   title?: string
   width?: number
   minWidth?: number

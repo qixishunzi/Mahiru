@@ -85,7 +85,8 @@ export function emptyProxySpec(protocol = ''): ProxySpec {
 /** Short human summary: "vless://host:443 · ws · reality". */
 export function proxySummary(spec: ProxySpec | null | undefined): string {
   if (!spec || !spec.server) return ''
-  const parts = [`${spec.protocol || '?'}://${spec.server}${spec.port ? `:${spec.port}` : ''}`]
+  const scheme = spec.protocol === 'socks' ? 'socks5' : spec.protocol || '?'
+  const parts = [`${scheme}://${spec.server}${spec.port ? `:${spec.port}` : ''}`]
   const tr = spec.transport?.type
   if (tr && tr !== 'raw' && tr !== 'tcp') parts.push(tr)
   if (spec.tls?.type && spec.tls.type !== 'none') parts.push(spec.tls.type)

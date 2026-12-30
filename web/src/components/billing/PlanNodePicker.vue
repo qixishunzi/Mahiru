@@ -50,7 +50,7 @@ const groups = computed(() => {
   const term = q.value.trim().toLowerCase()
   const by = new Map<string, Node[]>()
   for (const n of nodes.value) {
-    const hay = `${n.name} ${n.protocol ?? ''} ${n.connect ?? ''} ${serverNames.value[n.server_id ?? ''] ?? ''}`.toLowerCase()
+    const hay = `${n.name} ${n.protocol ?? ''} ${protocolName(n.protocol)} ${n.connect ?? ''} ${serverNames.value[n.server_id ?? ''] ?? ''}`.toLowerCase()
     if (term && !hay.includes(term)) continue
     const key = n.server_id ?? ''
     by.set(key, [...(by.get(key) ?? []), n])

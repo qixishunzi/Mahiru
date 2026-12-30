@@ -1,9 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { countryFlag, hostPort, ratioPair, usagePercent } from '../display'
+import { countryFlag, hostPort, protocolFilterValue, protocolName, ratioPair, usagePercent } from '../display'
 import { authFields, clientSettings, outboundProtocols, outboundSecurities, outboundTransports, proxySummary, randomSecret, supportsShadowTLS } from '../proxySpec'
 import type { CoreSupport, ProtocolDef, ProtocolRegistry } from '@/api/types'
 
 describe('display helpers', () => {
+  it('displays SOCKS5 and filters by its stored protocol ID', () => {
+    expect(protocolName('socks')).toBe('SOCKS5')
+    for (const label of ['SOCKS5', 'socks5', ' socks ']) expect(protocolFilterValue(label)).toBe('socks')
+    expect(protocolFilterValue(protocolName('shadowsocks'))).toBe('shadowsocks')
+    expect(protocolFilterValue('socks4')).toBe('socks4')
+  })
+  it('shows socks5 in the outbound summary without altering the proxy spec', () => {
+    const spec = { protocol: 'socks', server: 'example.com', port: 1080, transport: { type: 'raw' }, tls: { type: 'none' }, udp: true }
+    expect(proxySummary(spec)).toBe('socks5://example.com:1080')
+    expect(spec.protocol).toBe('socks')
+  })
   it('renders country flags', () => {
     expect(countryFlag('jp')).toBe('🇯🇵')
     expect(countryFlag('US')).toBe('🇺🇸')

@@ -17,7 +17,7 @@ import RefSelect from '@/components/resource/RefSelect.vue'
 import GroupFilterEditor from '@/components/network/GroupFilterEditor.vue'
 import ProxySpecEditor from '@/components/network/ProxySpecEditor.vue'
 import ImportTextDialog from '@/components/network/ImportTextDialog.vue'
-import { countryFlag, hostPort } from '@/components/network/display'
+import { countryFlag, hostPort, protocolFilterValue, protocolName } from '@/components/network/display'
 import type { ResourceOverrides } from '@/components/resource/types'
 
 const { t } = useI18n()
@@ -95,6 +95,10 @@ const nodeOverrides = computed<ResourceOverrides>(() => ({
   drawerWidth: 640,
   defaults: () => ({ enabled: true }),
   columns: {
+    protocol: {
+      render: (row) => protocolName(asNode(row).protocol) || '—',
+      filterValue: protocolFilterValue,
+    },
     server: {
       title: t('ext.address'),
       render: (row) => h('span', { class: 'mono text-[12px]' }, hostPort(String(row.server ?? ''), Number(row.port ?? 0)) || '—'),

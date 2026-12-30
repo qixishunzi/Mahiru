@@ -6,6 +6,7 @@ import { Plus } from '@lucide/vue'
 import type { Inbound, ResourceRow } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { enumLabel } from '@/utils/labels'
+import { protocolName } from '@/components/network/display'
 import { formatNodeLatency } from '@/utils/format'
 import ResourcePage from '@/components/resource/ResourcePage.vue'
 import type { ResourceOverrides } from '@/components/resource/types'
@@ -82,7 +83,7 @@ const inboundOverrides = computed<ResourceOverrides>(() => ({
   hideFilters: ['core_instance_id', 'protocol', 'internal', 'enabled'],
   edit: (row) => editInbound(row.id),
   columns: {
-    protocol: { width: 120, render: (row) => h('span', null, enumLabel(asInbound(row).protocol)) },
+    protocol: { width: 120, render: (row) => h('span', null, protocolName(asInbound(row).protocol)) },
     port: { width: 90, render: (row) => h('span', { class: 'mono' }, String(asInbound(row).port)) },
     internal: {
       width: 90,

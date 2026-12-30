@@ -67,6 +67,11 @@ type cached struct {
 func Register(d *deps.Deps) *Service {
 	s := &Service{d: d, limiter: ratelimit.NewKeyed(float64(max(d.Settings.Site().SubRatePerMin, 10)), 10), cache: map[string]cached{}}
 	node.ShareURI = func(name string, spec model.ProxySpec) (string, error) {
+		if spec.Protocol == "socks" {
+			// A proxy address can be pasted into clients that reject URL fragments.
+			// Subscription lists still use the node name.
+			name = ""
+		}
 		return format.ToURI(format.Node{Name: name, Spec: spec})
 	}
 	crud.Register(d.Admin, d.CRUD(), &crud.Resource[model.Subscription]{

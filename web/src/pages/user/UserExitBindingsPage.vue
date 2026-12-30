@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { protocolName } from '@/components/network/display'
 import FieldLabel from '@/components/common/FieldLabel.vue'
 import { computed, h, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -192,7 +193,7 @@ const columns = computed<DataTableColumns<UserExitBinding>>(() => [
             v-model:value="form.external_node_id"
             filterable
             :loading="externals.loading.value"
-            :options="(externals.data.value ?? []).map((n) => ({ label: `${n.name} · ${n.protocol}`, value: n.id, disabled: n.missing }))"
+            :options="(externals.data.value ?? []).map((n) => ({ label: `${n.name} · ${protocolName(n.protocol)}`, value: n.id, disabled: n.missing }))"
           />
         </NFormItem>
         <NFormItem :label="t('uc.self.exits.scope')">
