@@ -864,6 +864,9 @@ func TestPollingLoopResetsOffsetOnBotTokenChange(t *testing.T) {
 	cancel()
 	<-done
 
+	// A cancelled poll may still be finishing in the test HTTP handler.
+	env.tg.mu.Lock()
+	defer env.tg.mu.Unlock()
 	if len(pollOffsets) < 3 {
 		t.Fatalf("expected >= 3 polls, got %d", len(pollOffsets))
 	}
