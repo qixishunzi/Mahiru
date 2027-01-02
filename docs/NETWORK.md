@@ -113,7 +113,7 @@ SOCKS5 节点在列表中显示为 `SOCKS5`，协议筛选框接受 `SOCKS5` 和
 - 服务器的规则对这台服务器上的全部用户生效，不加用户条件。
 - 动作“指定节点”（`{"type":"node","node_id":…}`）只需选节点，像“从节点创建出站”：保存规则时面板自动建好到该节点的出站。另一台受管服务器的节点建落地出站（内部链路凭据，命名“落地 → 节点”），外部节点建外部出站（“出口 → 节点”）。服务器作用域的出站只属于这台服务器，其他作用域的出站所有服务器可用。不能选同一台服务器上的节点。
 - 快速添加里的“AI 分流”“流媒体分流”“TikTok 解锁”只弹出选择节点；“防止送中”（google、meta）和“测速分流”（category-speedtest）走本机 WARP，需先安装 WARP。
-- 快速添加里的“必应搜索 / Rewards 直连”匹配 `bing.com`、`bing.net`、`bingapis.com`，并自动排在 AI 分流前面。这样 Bing 搜索、Rewards 和积分请求使用正常出口，GitHub 仍可另建 `github.com` 规则选择节点。
+- 默认订阅模板单独提供「🎁 必应 / Rewards」代理组。订阅用户可以在客户端选择 `DIRECT`、`REJECT` 或任意节点。GitHub 仍匹配独立的 `🚀 节点选择` 组，两者互不覆盖。
 - “屏蔽回国”“屏蔽内网”同时按域名（geosite cn / private）和 IP（geoip）匹配：客户端多半发域名，只按 IP 的规则看不到它们。
 - 出站页“全部测试”从这台服务器测试它的全部出站（出站组、拒绝、DNS 除外）。
 - “AI 分流”匹配 geosite：openai、anthropic、google-gemini、xai、perplexity、category-ai-!cn。

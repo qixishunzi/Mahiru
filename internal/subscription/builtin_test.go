@@ -360,10 +360,23 @@ func TestDefaultTemplateBingAndDNS(t *testing.T) {
 	if !mDoc.Sniffer.Enable || !mDoc.Sniffer.OverrideDestination {
 		t.Fatalf("mihomo sniffer not enabled: %+v", mDoc.Sniffer)
 	}
+	bingGroupFound := false
 	for _, g := range mDoc.ProxyGroups {
+		if g.Name == "🎁 必应 / Rewards" {
+			bingGroupFound = true
+			joined := strings.Join(g.Proxies, "\n")
+			for _, want := range append([]string{"🚀 节点选择", "DIRECT", "REJECT"}, allNames...) {
+				if !strings.Contains(joined, want) {
+					t.Errorf("Bing group missing %q: %v", want, g.Proxies)
+				}
+			}
+		}
 		if (g.Name == "Ⓜ️ Microsoft" || g.Name == "🎮 游戏服务") && (len(g.Proxies) == 0 || g.Proxies[0] != "🚀 节点选择") {
 			t.Errorf("%s first proxy = %v, want 🚀 节点选择", g.Name, g.Proxies)
 		}
+	}
+	if !bingGroupFound {
+		t.Error("Mihomo output is missing the Bing / Rewards group")
 	}
 	ruleIdx := func(rule string) int {
 		for i, r := range mDoc.Rules {
@@ -380,7 +393,7 @@ func TestDefaultTemplateBingAndDNS(t *testing.T) {
 			t.Errorf("want %q (%d) before %q (%d)", a, ia, b, ib)
 		}
 	}
-	assertBefore("GEOSITE,bing,Ⓜ️ Microsoft", "GEOSITE,microsoft@cn,DIRECT")
+	assertBefore("GEOSITE,bing,🎁 必应 / Rewards", "GEOSITE,microsoft@cn,DIRECT")
 	assertBefore("GEOSITE,microsoft@cn,DIRECT", "GEOSITE,microsoft,Ⓜ️ Microsoft")
 	assertBefore("GEOSITE,github,🚀 节点选择", "GEOSITE,microsoft,Ⓜ️ Microsoft")
 	assertBefore("GEOSITE,steam@cn,DIRECT", "GEOSITE,steam,🎮 游戏服务")
@@ -478,6 +491,10 @@ func TestSyncDefaultTemplateUpgradesGroupsAndDNS(t *testing.T) {
 	db.Take(&got, "id = ?", tpl.ID)
 	for _, g := range got.Groups.V {
 		switch g.Name {
+		case "🎁 必应 / Rewards":
+			if len(g.Proxies) != 3 || g.Proxies[0] != "🚀 节点选择" || g.Proxies[1] != "DIRECT" || g.Proxies[2] != "REJECT" || !g.IncludeAll {
+				t.Errorf("Bing group not added correctly: %+v", g)
+			}
 		case "🎮 游戏服务", "Ⓜ️ Microsoft":
 			if len(g.Proxies) < 2 || g.Proxies[0] != "🚀 节点选择" || g.Proxies[1] != "DIRECT" {
 				t.Errorf("%s not upgraded: %v", g.Name, g.Proxies)
@@ -499,7 +516,7 @@ func TestSyncDefaultTemplateUpgradesGroupsAndDNS(t *testing.T) {
 		t.Errorf("DNS direct-nameserver missing: %+v", got.DNS.V)
 	}
 	joined := strings.Join(got.Rules.V, "\n")
-	for _, want := range []string{"GEOSITE,bing,Ⓜ️ Microsoft", "GEOSITE,github,🚀 节点选择", "GEOSITE,steam@cn,DIRECT"} {
+	for _, want := range []string{"GEOSITE,bing,🎁 必应 / Rewards", "GEOSITE,github,🚀 节点选择", "GEOSITE,steam@cn,DIRECT"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("upgraded rules missing %q", want)
 		}
@@ -509,6 +526,17 @@ func TestSyncDefaultTemplateUpgradesGroupsAndDNS(t *testing.T) {
 	customDNS := map[string]any{"enable": true, "nameserver": []any{"10.0.0.1"}}
 	if _, changed := upgradeDefaultDNS(customDNS); changed {
 		t.Fatal("custom DNS must not be overwritten")
+	}
+}
+
+func TestAddBingRewardsGroupKeepsExistingGroups(t *testing.T) {
+	have := []model.ProxyGroupSpec{{Name: "🎁 必应 / Rewards", Type: "select", Proxies: []string{"DIRECT"}}}
+	got, changed := addBingRewardsGroup(have)
+	if changed {
+		t.Fatal("existing Bing group should not be changed")
+	}
+	if len(got) != 1 || got[0].Name != have[0].Name || len(got[0].Proxies) != 1 || got[0].Proxies[0] != "DIRECT" {
+		t.Fatalf("existing groups were lost: %+v", got)
 	}
 }
 

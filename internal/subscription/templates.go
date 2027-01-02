@@ -25,6 +25,7 @@ func builtinGroups() []model.ProxyGroupSpec {
 		{Name: "🎮 游戏服务", Type: "select", Proxies: []string{sel, "DIRECT"}, IncludeAll: true},
 		{Name: "💬 即时通信", Type: "select", Proxies: []string{sel, "DIRECT"}, IncludeAll: true},
 		{Name: "🌐 社交平台", Type: "select", Proxies: []string{sel, "DIRECT"}, IncludeAll: true},
+		{Name: "🎁 必应 / Rewards", Type: "select", Proxies: []string{sel, "DIRECT", "REJECT"}, IncludeAll: true},
 		{Name: "Ⓜ️ Microsoft", Type: "select", Proxies: []string{sel, "DIRECT"}, IncludeAll: true},
 		{Name: "🍎 Apple", Type: "select", Proxies: []string{"DIRECT", sel}, IncludeAll: true},
 		{Name: "🔍 Google", Type: "select", Proxies: []string{sel, "DIRECT"}, IncludeAll: true},
@@ -83,12 +84,10 @@ func builtinRules() []string {
 		"GEOSITE,twitter,🌐 社交平台",
 		"GEOSITE,facebook,🌐 社交平台",
 		"GEOSITE,instagram,🌐 社交平台",
+		"GEOSITE,bing,🎁 必应 / Rewards",
 		// GitHub sits inside geosite:microsoft; keep it on the main proxy group
 		// even if the user later switches Microsoft to DIRECT.
 		"GEOSITE,github,"+sel,
-		// Keep all Bing hosts (www.bing.com, cn.bing.com, r.bing.com, th.bing.com)
-		// on one consistent path above microsoft@cn so search never split-brains.
-		"GEOSITE,bing,Ⓜ️ Microsoft",
 		"GEOSITE,microsoft@cn,DIRECT",
 		"GEOSITE,microsoft,Ⓜ️ Microsoft",
 		"GEOSITE,apple@cn,DIRECT",
@@ -139,7 +138,8 @@ func builtinDNS() map[string]any {
 //   - 3: Bing / GitHub / @cn split rules, Microsoft & Game groups default to
 //     proxy, and DNS respect-rules + direct-nameserver so DIRECT never stalls
 //     on blocked overseas DoH servers
-const defaultRulesVersion = 3
+//   - 4: Bing / Rewards gets its own client-selectable group
+const defaultRulesVersion = 4
 
 const defaultRulesKey = "subscription.default_rules_version"
 
@@ -158,10 +158,20 @@ func (s *Service) syncDefaultTemplateRules() {
 	}
 	for i := range tpls {
 		updates := map[string]any{}
-		if merged, changed := mergeRules(tpls[i].Rules.V, builtinRules()); changed {
-			updates["rules"] = model.J(merged)
+		rules, rulesChanged := upgradeBingRule(tpls[i].Rules.V)
+		if merged, changed := mergeRules(rules, builtinRules()); changed {
+			rules, rulesChanged = merged, true
 		}
-		if groups, changed := upgradeDefaultGroups(tpls[i].Groups.V); changed {
+		if rulesChanged {
+			updates["rules"] = model.J(rules)
+		}
+		groups, groupsChanged := upgradeDefaultGroups(tpls[i].Groups.V)
+		var groupChanged bool
+		groups, groupChanged = addBingRewardsGroup(groups)
+		if groupChanged {
+			groupsChanged = true
+		}
+		if groupsChanged {
 			updates["groups"] = model.J(groups)
 		}
 		if dns, changed := upgradeDefaultDNS(tpls[i].DNS.V); changed {
@@ -178,6 +188,37 @@ func (s *Service) syncDefaultTemplateRules() {
 	if err := s.d.Settings.Set(defaultRulesKey, defaultRulesVersion); err != nil {
 		slog.Error("default template rules", "err", err)
 	}
+}
+
+func upgradeBingRule(have []string) ([]string, bool) {
+	const oldRule = "GEOSITE,bing,Ⓜ️ Microsoft"
+	const newRule = "GEOSITE,bing,🎁 必应 / Rewards"
+	out := slices.Clone(have)
+	changed := false
+	for i, line := range out {
+		if strings.ToLower(strings.ReplaceAll(line, " ", "")) == strings.ToLower(strings.ReplaceAll(oldRule, " ", "")) {
+			out[i] = newRule
+			changed = true
+		}
+	}
+	return out, changed
+}
+
+func addBingRewardsGroup(have []model.ProxyGroupSpec) ([]model.ProxyGroupSpec, bool) {
+	for _, g := range have {
+		if g.Name == "🎁 必应 / Rewards" {
+			return have, false
+		}
+	}
+	g := model.ProxyGroupSpec{Name: "🎁 必应 / Rewards", Type: "select", Proxies: []string{"🚀 节点选择", "DIRECT", "REJECT"}, IncludeAll: true}
+	out := slices.Clone(have)
+	for i, existing := range out {
+		if existing.Name == "Ⓜ️ Microsoft" {
+			out = append(out[:i+1], append([]model.ProxyGroupSpec{g}, out[i+1:]...)...)
+			return out, true
+		}
+	}
+	return append(out, g), true
 }
 
 // upgradeDefaultGroups flips Ⓜ️ Microsoft and 🎮 游戏服务 from the old seeded

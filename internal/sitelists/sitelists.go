@@ -7,11 +7,6 @@ package sitelists
 // AI is the geosite lists of AI 分流.
 var AI = []string{"openai", "anthropic", "google-gemini", "xai", "perplexity", "category-ai-!cn"}
 
-// BingDirect covers the search and Rewards endpoints that must keep the
-// user's normal egress. It is intentionally separate from AIExtra, which
-// carries Copilot endpoints used by the AI quick rule.
-var BingDirect = []string{"bing.com", "bing.net", "bingapis.com"}
-
 // Streaming is the geosite lists of 流媒体分流.
 var Streaming = []string{
 	"netflix", "disney", "hbo", "youtube", "tiktok", "primevideo", "hulu", "apple-tvplus", "discoveryplus", "dazn",

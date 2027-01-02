@@ -275,22 +275,6 @@ func TestSimulateGeo(t *testing.T) {
 	}
 }
 
-func TestBingDirectDoesNotCaptureGitHubNodeRule(t *testing.T) {
-	res := &Result{FinalTag: "foreign", Rules: []core.Rule{
-		{Name: "bing direct", Match: model.RouteMatch{DomainSuffix: []string{"bing.com", "bing.net", "bingapis.com"}}, OutboundTag: "direct"},
-		{Name: "github node", Match: model.RouteMatch{DomainSuffix: []string{"github.com"}}, OutboundTag: "github-node"},
-	}}
-	if got := Simulate(res, nil, SimInput{Domain: "rewards.bing.com"}); got.Action != "direct" {
-		t.Fatalf("Bing Rewards should stay direct: %+v", got)
-	}
-	if got := Simulate(res, nil, SimInput{Domain: "www.bing.com"}); got.Action != "direct" {
-		t.Fatalf("Bing Search should stay direct: %+v", got)
-	}
-	if got := Simulate(res, nil, SimInput{Domain: "github.com"}); got.Action != "github-node" {
-		t.Fatalf("GitHub should keep its selected node: %+v", got)
-	}
-}
-
 // A rule whose sites partly sit in an earlier, wider list is flagged.
 func TestAnalyzeOverlap(t *testing.T) {
 	warp := model.RouteAction{Type: "outbound", OutboundID: "warp"}

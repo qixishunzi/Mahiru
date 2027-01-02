@@ -37,7 +37,6 @@ export default {
       noPrivate: 'Block private networks',
       noAds: 'Block ads',
       openaiDirect: 'OpenAI direct',
-      bingDirect: 'Bing Search / Rewards direct',
       ai: 'AI services (choose a node)',
       streaming: 'Streaming (choose a node)',
       tiktok: 'TikTok unlock (choose a node)',
