@@ -143,6 +143,9 @@ const AI_EXTRA = [
   'claude.site', 'featuregates.org', 'statsigapi.net', 'sydney.bing.com', 'edgeservices.bing.com',
   'assistant-s3-pa.googleapis.com', 'character.ai', 'suno.com',
 ]
+// Bing search / Rewards should keep the normal egress. This is separate from
+// the Copilot endpoints in AI_EXTRA, so GitHub can still use a selected node.
+const BING_DIRECT = ['bing.com', 'bing.net', 'bingapis.com']
 const TIKTOK_EXTRA = ['ibytedtos.com', 'ibyteimg.com', 'byteoversea.net']
 const STREAMING_EXTRA = [
   'atv-ps.amazon.com', 'atv-ps-eu.amazon.com', 'atv-ps-fe.amazon.com', 'atv-ext.amazon.com', 'atv-ext-eu.amazon.com',
@@ -163,6 +166,7 @@ const QUICK: { key: string; match: RouteMatch; action: RouteAction; ask?: boolea
   { key: 'noPrivate', match: { geosite: ['private'], geoip: ['private'] }, action: { type: 'block' } },
   { key: 'noAds', match: { geosite: ['category-ads-all'] }, action: { type: 'block' } },
   { key: 'openaiDirect', match: { geosite: ['openai'] }, action: { type: 'direct' } },
+  { key: 'bingDirect', match: { domain_suffix: BING_DIRECT }, action: { type: 'direct' } },
   { key: 'ai', match: { geosite: AI, domain_suffix: AI_EXTRA }, action: { type: 'outbound' }, ask: true },
   { key: 'streaming', match: { geosite: STREAMING, domain_suffix: STREAMING_EXTRA }, action: { type: 'outbound' }, ask: true },
   { key: 'tiktok', match: { geosite: ['tiktok'], domain_suffix: TIKTOK_EXTRA }, action: { type: 'outbound' }, ask: true },
@@ -209,7 +213,7 @@ async function quickAdd(key: string) {
   try {
     const action = q.warp ? { type: 'outbound', outbound_id: warp.value?.outbound_id } : q.action
     const r = await routingApi.createRule({ policy_id: p.id, name, enabled: true, match: q.match, action })
-    await placeBeforeWider(p.id, r)
+    await (q.key === 'bingDirect' ? placeBeforeBing(p.id, r) : placeBeforeWider(p.id, r))
     feedback.success(t('route.saved'))
     highlight.value = r.id
     void load()
@@ -277,6 +281,26 @@ async function placeBeforeWider(policyId: string, added: RoutingRule) {
     if (!x.enabled || x.id === added.id) return false
     if (g.length > sites.length && sites.every((s) => g.includes(s))) return true
     return g.some((w) => !sites.includes(w) && (WIDER[w] ?? []).some((s) => sites.includes(s)))
+  })
+  if (i < 0) return
+  const ids = rules.value.map((x) => x.id)
+  ids.splice(i, 0, added.id)
+  try {
+    await routingApi.reorder(policyId, ids)
+  } catch (e) {
+    reportError(e, t('route.reorderFailed'))
+  }
+}
+
+// Existing AI rules may already contain sydney.bing.com and edgeservices.bing.com.
+// Put the direct Bing rule before them so adding it fixes an already configured
+// server too. GitHub rules remain independent and keep their selected node.
+async function placeBeforeBing(policyId: string, added: RoutingRule) {
+  const i = rules.value.findIndex((x) => {
+    if (!x.enabled || x.id === added.id) return false
+    const g = x.match.geosite ?? []
+    const d = x.match.domain_suffix ?? []
+    return g.some((s) => AI.includes(s)) || d.some((s) => s === 'sydney.bing.com' || s === 'edgeservices.bing.com')
   })
   if (i < 0) return
   const ids = rules.value.map((x) => x.id)

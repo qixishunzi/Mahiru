@@ -36,6 +36,7 @@ export default {
       noPrivate: '禁止内网访问',
       noAds: '屏蔽广告',
       openaiDirect: 'OpenAI 直连',
+      bingDirect: '必应搜索 / Rewards 直连',
       ai: 'AI 分流（选择节点）',
       streaming: '流媒体分流（选择节点）',
       tiktok: 'TikTok 解锁（选择节点）',
