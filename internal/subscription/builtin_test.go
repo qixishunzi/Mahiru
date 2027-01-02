@@ -333,7 +333,7 @@ func TestDefaultTemplateBingAndDNS(t *testing.T) {
 		}
 	}
 
-	// Mihomo: DNS, sniffer, rule order, and Microsoft/Game proxy defaults.
+	// Mihomo: DNS, sniffer, rule order, and Game proxy defaults.
 	mihomoOut, _ := format.Generate("mihomo", nodes, opt)
 	var mDoc struct {
 		DNS struct {
@@ -371,7 +371,10 @@ func TestDefaultTemplateBingAndDNS(t *testing.T) {
 				}
 			}
 		}
-		if (g.Name == "Ⓜ️ Microsoft" || g.Name == "🎮 游戏服务") && (len(g.Proxies) == 0 || g.Proxies[0] != "🚀 节点选择") {
+		if g.Name == "Ⓜ️ Microsoft" {
+			t.Error("Mihomo output still contains the redundant Microsoft group")
+		}
+		if g.Name == "🎮 游戏服务" && (len(g.Proxies) == 0 || g.Proxies[0] != "🚀 节点选择") {
 			t.Errorf("%s first proxy = %v, want 🚀 节点选择", g.Name, g.Proxies)
 		}
 	}
@@ -394,8 +397,8 @@ func TestDefaultTemplateBingAndDNS(t *testing.T) {
 		}
 	}
 	assertBefore("GEOSITE,bing,🎁 必应 / Rewards", "GEOSITE,microsoft@cn,DIRECT")
-	assertBefore("GEOSITE,microsoft@cn,DIRECT", "GEOSITE,microsoft,Ⓜ️ Microsoft")
-	assertBefore("GEOSITE,github,🚀 节点选择", "GEOSITE,microsoft,Ⓜ️ Microsoft")
+	assertBefore("GEOSITE,microsoft@cn,DIRECT", "GEOSITE,microsoft,🚀 节点选择")
+	assertBefore("GEOSITE,github,🚀 节点选择", "GEOSITE,microsoft,🚀 节点选择")
 	assertBefore("GEOSITE,steam@cn,DIRECT", "GEOSITE,steam,🎮 游戏服务")
 	assertBefore("GEOSITE,apple@cn,DIRECT", "GEOSITE,apple,🍎 Apple")
 
@@ -495,10 +498,12 @@ func TestSyncDefaultTemplateUpgradesGroupsAndDNS(t *testing.T) {
 			if len(g.Proxies) != 3 || g.Proxies[0] != "🚀 节点选择" || g.Proxies[1] != "DIRECT" || g.Proxies[2] != "REJECT" || !g.IncludeAll {
 				t.Errorf("Bing group not added correctly: %+v", g)
 			}
-		case "🎮 游戏服务", "Ⓜ️ Microsoft":
+		case "🎮 游戏服务":
 			if len(g.Proxies) < 2 || g.Proxies[0] != "🚀 节点选择" || g.Proxies[1] != "DIRECT" {
 				t.Errorf("%s not upgraded: %v", g.Name, g.Proxies)
 			}
+		case "Ⓜ️ Microsoft":
+			t.Error("default Microsoft group should be removed")
 		case "🍎 Apple":
 			if len(g.Proxies) < 2 || g.Proxies[0] != "DIRECT" {
 				t.Errorf("Apple changed unexpectedly: %v", g.Proxies)
@@ -516,10 +521,13 @@ func TestSyncDefaultTemplateUpgradesGroupsAndDNS(t *testing.T) {
 		t.Errorf("DNS direct-nameserver missing: %+v", got.DNS.V)
 	}
 	joined := strings.Join(got.Rules.V, "\n")
-	for _, want := range []string{"GEOSITE,bing,🎁 必应 / Rewards", "GEOSITE,github,🚀 节点选择", "GEOSITE,steam@cn,DIRECT"} {
+	for _, want := range []string{"GEOSITE,bing,🎁 必应 / Rewards", "GEOSITE,github,🚀 节点选择", "GEOSITE,microsoft,🚀 节点选择", "GEOSITE,steam@cn,DIRECT"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("upgraded rules missing %q", want)
 		}
+	}
+	if strings.Contains(joined, "GEOSITE,microsoft,Ⓜ️ Microsoft") {
+		t.Error("old Microsoft rule target should be removed")
 	}
 
 	// Custom DNS (without the old seeded geosite:geolocation-!cn policy) must not be overwritten.
@@ -537,6 +545,21 @@ func TestAddBingRewardsGroupKeepsExistingGroups(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].Name != have[0].Name || len(got[0].Proxies) != 1 || got[0].Proxies[0] != "DIRECT" {
 		t.Fatalf("existing groups were lost: %+v", got)
+	}
+}
+
+func TestRemoveDefaultMicrosoftGroupPreservesCustomGroups(t *testing.T) {
+	have := []model.ProxyGroupSpec{
+		{Name: "Ⓜ️ Microsoft", Type: "select", Proxies: []string{"🚀 节点选择", "DIRECT"}, IncludeAll: true},
+		{Name: "自定义 Microsoft", Type: "select", Proxies: []string{"Ⓜ️ Microsoft"}, IncludeAll: false},
+		{Name: "Ⓜ️ Microsoft", Type: "select", Proxies: []string{"自定义节点"}, IncludeAll: true},
+	}
+	got, changed := removeDefaultMicrosoftGroup(have)
+	if !changed || len(got) != 2 {
+		t.Fatalf("default Microsoft group was not removed: changed=%v groups=%+v", changed, got)
+	}
+	if got[0].Name != "自定义 Microsoft" || got[1].Name != "Ⓜ️ Microsoft" {
+		t.Fatalf("custom groups were changed: %+v", got)
 	}
 }
 

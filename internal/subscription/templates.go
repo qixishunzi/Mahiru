@@ -26,7 +26,6 @@ func builtinGroups() []model.ProxyGroupSpec {
 		{Name: "💬 即时通信", Type: "select", Proxies: []string{sel, "DIRECT"}, IncludeAll: true},
 		{Name: "🌐 社交平台", Type: "select", Proxies: []string{sel, "DIRECT"}, IncludeAll: true},
 		{Name: "🎁 必应 / Rewards", Type: "select", Proxies: []string{sel, "DIRECT", "REJECT"}, IncludeAll: true},
-		{Name: "Ⓜ️ Microsoft", Type: "select", Proxies: []string{sel, "DIRECT"}, IncludeAll: true},
 		{Name: "🍎 Apple", Type: "select", Proxies: []string{"DIRECT", sel}, IncludeAll: true},
 		{Name: "🔍 Google", Type: "select", Proxies: []string{sel, "DIRECT"}, IncludeAll: true},
 		{Name: "🛑 广告拦截", Type: "select", Proxies: []string{"REJECT", "DIRECT"}},
@@ -86,10 +85,10 @@ func builtinRules() []string {
 		"GEOSITE,instagram,🌐 社交平台",
 		"GEOSITE,bing,🎁 必应 / Rewards",
 		// GitHub sits inside geosite:microsoft; keep it on the main proxy group
-		// even if the user later switches Microsoft to DIRECT.
+		// instead of letting the wider Microsoft rule catch it.
 		"GEOSITE,github,"+sel,
 		"GEOSITE,microsoft@cn,DIRECT",
-		"GEOSITE,microsoft,Ⓜ️ Microsoft",
+		"GEOSITE,microsoft,"+sel,
 		"GEOSITE,apple@cn,DIRECT",
 		"GEOSITE,apple,🍎 Apple",
 		"GEOSITE,google-play@cn,DIRECT",
@@ -139,7 +138,9 @@ func builtinDNS() map[string]any {
 //     proxy, and DNS respect-rules + direct-nameserver so DIRECT never stalls
 //     on blocked overseas DoH servers
 //   - 4: Bing / Rewards gets its own client-selectable group
-const defaultRulesVersion = 4
+//   - 5: remove the redundant Microsoft group; remaining Microsoft services use
+//     the main node selector while Bing / GitHub keep their dedicated rules
+const defaultRulesVersion = 5
 
 const defaultRulesKey = "subscription.default_rules_version"
 
@@ -159,6 +160,9 @@ func (s *Service) syncDefaultTemplateRules() {
 	for i := range tpls {
 		updates := map[string]any{}
 		rules, rulesChanged := upgradeBingRule(tpls[i].Rules.V)
+		if upgraded, changed := upgradeMicrosoftRule(rules); changed {
+			rules, rulesChanged = upgraded, true
+		}
 		if merged, changed := mergeRules(rules, builtinRules()); changed {
 			rules, rulesChanged = merged, true
 		}
@@ -168,6 +172,10 @@ func (s *Service) syncDefaultTemplateRules() {
 		groups, groupsChanged := upgradeDefaultGroups(tpls[i].Groups.V)
 		var groupChanged bool
 		groups, groupChanged = addBingRewardsGroup(groups)
+		if groupChanged {
+			groupsChanged = true
+		}
+		groups, groupChanged = removeDefaultMicrosoftGroup(groups)
 		if groupChanged {
 			groupsChanged = true
 		}
@@ -204,6 +212,20 @@ func upgradeBingRule(have []string) ([]string, bool) {
 	return out, changed
 }
 
+func upgradeMicrosoftRule(have []string) ([]string, bool) {
+	const oldRule = "GEOSITE,microsoft,Ⓜ️ Microsoft"
+	const newRule = "GEOSITE,microsoft,🚀 节点选择"
+	out := slices.Clone(have)
+	changed := false
+	for i, line := range out {
+		if strings.EqualFold(strings.ReplaceAll(line, " ", ""), strings.ReplaceAll(oldRule, " ", "")) {
+			out[i] = newRule
+			changed = true
+		}
+	}
+	return out, changed
+}
+
 func addBingRewardsGroup(have []model.ProxyGroupSpec) ([]model.ProxyGroupSpec, bool) {
 	for _, g := range have {
 		if g.Name == "🎁 必应 / Rewards" {
@@ -221,15 +243,32 @@ func addBingRewardsGroup(have []model.ProxyGroupSpec) ([]model.ProxyGroupSpec, b
 	return append(out, g), true
 }
 
-// upgradeDefaultGroups flips Ⓜ️ Microsoft and 🎮 游戏服务 from the old seeded
-// [DIRECT, 🚀 节点选择] default to [🚀 节点选择, DIRECT] only when still untouched.
+func removeDefaultMicrosoftGroup(have []model.ProxyGroupSpec) ([]model.ProxyGroupSpec, bool) {
+	oldA := []string{"🚀 节点选择", "DIRECT"}
+	oldB := []string{"DIRECT", "🚀 节点选择"}
+	out := slices.Clone(have)
+	changed := false
+	kept := out[:0]
+	for _, g := range out {
+		if g.Name == "Ⓜ️ Microsoft" && g.Type == "select" && g.IncludeAll &&
+			(slices.Equal(g.Proxies, oldA) || slices.Equal(g.Proxies, oldB)) {
+			changed = true
+			continue
+		}
+		kept = append(kept, g)
+	}
+	return kept, changed
+}
+
+// upgradeDefaultGroups flips 🎮 游戏服务 from the old seeded [DIRECT,
+// 🚀 节点选择] default to [🚀 节点选择, DIRECT] only when still untouched.
 func upgradeDefaultGroups(have []model.ProxyGroupSpec) ([]model.ProxyGroupSpec, bool) {
 	sel := "🚀 节点选择"
 	oldDefault := []string{"DIRECT", sel}
 	out := slices.Clone(have)
 	changed := false
 	for i := range out {
-		if (out[i].Name == "Ⓜ️ Microsoft" || out[i].Name == "🎮 游戏服务") &&
+		if out[i].Name == "🎮 游戏服务" &&
 			out[i].Type == "select" && slices.Equal(out[i].Proxies, oldDefault) {
 			out[i].Proxies = []string{sel, "DIRECT"}
 			changed = true

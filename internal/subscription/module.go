@@ -287,7 +287,7 @@ func (s *Service) seedDefaultTemplate() {
 	}
 	t := model.SubscriptionTemplate{Name: "默认分流模板", Client: "any", Scope: "global", IsDefault: true, Version: 1,
 		Groups: model.J(builtinGroups()), Rules: model.J(builtinRules()), DNS: model.J(builtinDNS()),
-		Remark: "国内直连 / 海外代理 / AI / 流媒体 / 游戏 / 即时通信 / 社交 / Microsoft / Apple / Google / 广告拦截 / 局域网 / 兜底"}
+		Remark: "国内直连 / 海外代理 / AI / 流媒体 / 游戏 / 即时通信 / 社交 / 必应 / Apple / Google / 广告拦截 / 局域网 / 兜底"}
 	if err := s.d.DB.Create(&t).Error; err != nil {
 		slog.Error("seed default template failed", "err", err)
 	}
