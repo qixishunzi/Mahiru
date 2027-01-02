@@ -196,7 +196,7 @@ func upgradeBingRule(have []string) ([]string, bool) {
 	out := slices.Clone(have)
 	changed := false
 	for i, line := range out {
-		if strings.ToLower(strings.ReplaceAll(line, " ", "")) == strings.ToLower(strings.ReplaceAll(oldRule, " ", "")) {
+		if strings.EqualFold(strings.ReplaceAll(line, " ", ""), strings.ReplaceAll(oldRule, " ", "")) {
 			out[i] = newRule
 			changed = true
 		}
